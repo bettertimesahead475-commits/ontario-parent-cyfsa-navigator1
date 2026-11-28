@@ -98,6 +98,8 @@ export interface AnalyzerEnv extends FreeTrialEnv {
   ANALYZER_BASIC_PIPELINE?: string;
   /** Parallel Forensic section calls (1-6). Unset or invalid keeps the default of 3. */
   FORENSIC_SECTION_CONCURRENCY?: string;
+  /** Forensic output profile. Only 'compact' changes behaviour (shorter prose per item); unset keeps standard prompts. */
+  ANALYZER_FORENSIC_OUTPUT?: string;
   /** Secret for document fingerprints and cache keys. Reuse planning is skipped when unset. */
   REPORT_CACHE_SECRET?: string;
   /** Experimental Final Case Assessment consolidation. Only 'true' changes behaviour. */
@@ -742,6 +744,7 @@ export async function handleAnalyzeRequest(
       run = await forensicRunner({
         mode,
         maxConcurrency: forensicSectionConcurrency(env.FORENSIC_SECTION_CONCURRENCY),
+        outputProfile: env.ANALYZER_FORENSIC_OUTPUT === 'compact' ? 'compact' : 'standard',
         // Experimental, off unless ANALYZER_FORENSIC_REASONING=adaptive is set on the deployment. Basic never uses it.
         reasoning: isForensic && env.ANALYZER_FORENSIC_REASONING === 'adaptive' ? 'adaptive' : 'off',
         documentText,

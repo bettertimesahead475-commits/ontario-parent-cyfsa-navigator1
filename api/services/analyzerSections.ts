@@ -84,6 +84,11 @@ export interface SectionSpec {
   /** Output cap per mode. Item limits in `limits` keep normal output well below it. */
   maxTokens: { fast: number; full: number };
   limits: (mode: "fast" | "full") => string;
+  /**
+   * Shorter wording limits for the "compact" output profile (same keys, schema, item counts, guards and validation;
+   * only the prose per item is shorter). Output tokens dominate section latency, so this is the latency lever.
+   */
+  compactLimits?: (mode: "fast" | "full") => string;
   extraSchema?: string;
   validate: (raw: any, mode: "fast" | "full") => Validation;
 }
@@ -517,6 +522,9 @@ export const SECTION_SPECS: Record<SectionKey, SectionSpec> = {
     maxTokens: { fast: 3500, full: 8000 },
     limits: () =>
       "fileSummary: 5-8 sentences. Each Evidence Strength Index component explanation: at most 2 sentences.",
+    compactLimits: () =>
+      "fileSummary: 3-5 sentences. Each Evidence Strength Index component explanation: one short sentence (at most 20 words). " +
+      "completenessScoreMethod, method, calculation and limitations: one sentence each.",
     validate: (raw) => validateOverview(raw),
   },
   redFlags: {
@@ -528,6 +536,13 @@ export const SECTION_SPECS: Record<SectionKey, SectionSpec> = {
     limits: (mode) =>
       `At most ${mode === "fast" ? 6 : 10} red flags - choose the most significant. Each explanation: 3-5 sentences. ` +
       "phraseDetected must be copied verbatim from the document (an exact, contiguous passage); never paraphrase inside it. " +
+      "If the document contains no red flags, return an empty array.",
+    compactLimits: (mode) =>
+      `At most ${mode === "fast" ? 6 : 10} red flags - choose the most significant. ` +
+      "phraseDetected must be copied verbatim from the document (an exact, contiguous passage, as short as still decisive); never paraphrase inside it. " +
+      "Be terse: explanation at most 2 sentences (at most 45 words); verifyRequirement one clause (at most 15 words); " +
+      "parentActionStep at most 12 words; legalReference only the statute and section (for example \"CYFSA s. 74(2)\"), no commentary; " +
+      "locationInDocument only the page or paragraph label (at most 6 words). " +
       "If the document contains no red flags, return an empty array.",
     validate: (raw, mode) => validateRedFlags(raw, mode),
   },
@@ -542,6 +557,9 @@ export const SECTION_SPECS: Record<SectionKey, SectionSpec> = {
     maxTokens: { fast: 3500, full: 8000 },
     limits: (mode) =>
       `chronology: at most ${mode === "fast" ? 15 : 25} entries in date order, each one sentence. contradictions: at most 8; return [] if there are none.`,
+    compactLimits: (mode) =>
+      `chronology: at most ${mode === "fast" ? 15 : 25} entries in date order; each event one short sentence (at most 20 words); ` +
+      "locationInDocument only the page or paragraph label. contradictions: at most 5, each at most 2 short sentences; return [] if there are none.",
     validate: (raw, mode) => validateChronology(raw, mode),
   },
   guidance: {
@@ -551,6 +569,7 @@ export const SECTION_SPECS: Record<SectionKey, SectionSpec> = {
     fields: ["whatToVerify", "whatToAskALawyer", "whatIsMissing", "lawyerCaseBrief"],
     maxTokens: { fast: 3500, full: 7000 }, // Forensic guidance hit 4,000 on Opus 5 in production (both attempts).
     limits: () => "Each list: 3-5 items. Each item: at most 3 sentences.",
+    compactLimits: () => "Each list: 3-5 items. Each item: one sentence (at most 25 words).",
     validate: (raw) => validateGuidance(raw),
   },
   thresholds: {
@@ -560,6 +579,7 @@ export const SECTION_SPECS: Record<SectionKey, SectionSpec> = {
     fields: ["thresholdAnalysis"],
     maxTokens: { fast: 4000, full: 4500 },
     limits: () => "Exactly the 4 checkpoints listed, in that order. Each reasoning: 3-5 sentences.",
+    compactLimits: () => "Exactly the 4 checkpoints listed, in that order. Each reasoning: at most 2 sentences (at most 45 words).",
     validate: (raw) => validateThresholds(raw),
   },
   timeline: {
@@ -570,6 +590,9 @@ export const SECTION_SPECS: Record<SectionKey, SectionSpec> = {
     maxTokens: { fast: 5000, full: 5000 },
     limits: () =>
       "proceduralTimelineViolations: exactly the 4 checkpoints listed, each evaluation 2-3 sentences. charterAndHumanRightsIssues: exactly 3 items, each 2-3 sentences.",
+    compactLimits: () =>
+      "proceduralTimelineViolations: exactly the 4 checkpoints listed, each evaluation one sentence (at most 30 words). " +
+      "charterAndHumanRightsIssues: exactly 3 items, each one sentence (at most 30 words).",
     validate: (raw) => validateTimeline(raw),
   },
 };
@@ -601,8 +624,11 @@ export function neutralizeDocumentTags(text: string): string {
   return text.replace(tag, (m) => open + m.slice(1, -1) + close);
 }
 
-export function buildSectionPrompt(key: SectionKey, mode: "fast" | "full", documentText: string, retryNote?: string): string {
+export type OutputProfile = "standard" | "compact";
+
+export function buildSectionPrompt(key: SectionKey, mode: "fast" | "full", documentText: string, retryNote?: string, profile: OutputProfile = "standard"): string {
   const spec = SECTION_SPECS[key];
+  const limits = profile === "compact" && spec.compactLimits ? spec.compactLimits(mode) : spec.limits(mode);
   const schemaParts = spec.fields.map((f) => FIELD_SCHEMAS[f]).filter(Boolean);
   if (spec.extraSchema) schemaParts.push(spec.extraSchema);
   return [
@@ -621,7 +647,7 @@ export function buildSectionPrompt(key: SectionKey, mode: "fast" | "full", docum
     schemaParts.join(",\n"),
     "}",
     "",
-    `LIMITS: ${spec.limits(mode)}`,
+    `LIMITS: ${limits}`,
     "Every direct quotation must be copied verbatim from the document. Never present your own interpretation as a quotation.",
     retryNote ? `\nCORRECTION REQUIRED: ${retryNote}` : "",
   ].join("\n");
@@ -927,6 +953,11 @@ export interface SectionRunOptions {
   maxConcurrency?: number;
   /** Skip building complianceMatrix inside runSectionedAnalysis when the caller builds it afterward. */
   skipComplianceMatrix?: boolean;
+  /**
+   * "compact" asks for shorter prose per item (SectionSpec.compactLimits); keys, item counts, guards, verification and
+   * validation are unchanged. Default "standard" leaves every prompt exactly as before.
+   */
+  outputProfile?: OutputProfile;
 }
 
 export interface SectionRunResult {
@@ -971,7 +1002,7 @@ export async function runOneSection(
       result = await opts.generate(
         {
           system: ANALYZER_SYSTEM_PROMPT,
-          messages: [{ role: "user", content: [{ type: "text", text: buildSectionPrompt(key, opts.mode, opts.documentText, retryNote) }] }],
+          messages: [{ role: "user", content: [{ type: "text", text: buildSectionPrompt(key, opts.mode, opts.documentText, retryNote, opts.outputProfile ?? "standard") }] }],
           max_tokens: spec.maxTokens[opts.mode],
           timeoutMs,
           retries: opts.mode === "full" ? 0 : 1, // Forensic retries are owned by the section loop.
@@ -1145,7 +1176,8 @@ export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<Sec
 
 const VERDICTS = ["SUPPORTED", "OVERSTATED", "UNSUPPORTED", "MISQUOTED", "NEEDS_CONTEXT"] as const;
 
-export function buildVerificationPrompt(report: Record<string, any>, documentText: string): string {
+export function buildVerificationPrompt(report: Record<string, any>, documentText: string, profile: OutputProfile = "standard"): string {
+  const compact = profile === "compact";
   const findings = (report.redFlags || []).map((f: any) => ({
     id: f.id,
     severity: f.severity,
@@ -1181,9 +1213,9 @@ export function buildVerificationPrompt(report: Record<string, any>, documentTex
     "",
     "Return exactly one JSON object, no other text:",
     "{",
-    '  "findings": [{"id": "rf1", "verdict": "SUPPORTED|OVERSTATED|UNSUPPORTED|MISQUOTED|NEEDS_CONTEXT", "recommendedSeverity": "Affects Evidentiary Weight|Worth Raising With Counsel|CRITICAL", "note": "1-2 sentences citing the passage that decides it"}],',
-    '  "thresholds": [{"thresholdChecked": "exact name from the input", "verdict": "SUPPORTED|OVERSTATED|UNSUPPORTED|NEEDS_CONTEXT", "note": "1-2 sentences"}],',
-    '  "overallAssessment": "2-4 sentences on how reliable the findings are overall"',
+    '  "findings": [{"id": "rf1", "verdict": "SUPPORTED|OVERSTATED|UNSUPPORTED|MISQUOTED|NEEDS_CONTEXT", "recommendedSeverity": "Affects Evidentiary Weight|Worth Raising With Counsel|CRITICAL", "note": "' + (compact ? "one sentence (at most 20 words) citing the passage that decides it" : "1-2 sentences citing the passage that decides it") + '"}],',
+    '  "thresholds": [{"thresholdChecked": "exact name from the input", "verdict": "SUPPORTED|OVERSTATED|UNSUPPORTED|NEEDS_CONTEXT", "note": "' + (compact ? "one sentence (at most 20 words)" : "1-2 sentences") + '"}],',
+    '  "overallAssessment": "' + (compact ? "1-2 sentences" : "2-4 sentences") + ' on how reliable the findings are overall"',
     "}",
   ].join("\n");
 }
@@ -1287,7 +1319,7 @@ export async function runForensicVerification(
       const result = await opts.generate(
         {
           system: ANALYZER_SYSTEM_PROMPT,
-          messages: [{ role: "user", content: [{ type: "text", text: buildVerificationPrompt(report, opts.documentText) }] }],
+          messages: [{ role: "user", content: [{ type: "text", text: buildVerificationPrompt(report, opts.documentText, opts.outputProfile ?? "standard") }] }],
           max_tokens: 4000,
           timeoutMs: Math.min(90_000, remaining - 3_000),
           retries: 0,
