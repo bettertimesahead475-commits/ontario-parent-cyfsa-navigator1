@@ -12,6 +12,12 @@ Last updated: 2026-11-26 by Claude (backend); see `engineering/handoffs/claude-2
   payments-g-p-d (superseded by the sentinel fix and the migration-P package) and refund-settlement-ledger (a new
   feature that needs an unapplied table). PostgreSQL suites run only in CI (`postgres:16`), and their results for this
   RC haven't been checked yet because gh isn't authenticated. Nothing is deployed and no migrations are applied.
+  - Update: draft PR #214 is open (base `engineering/integration`). At `2caf113`, CI and both Cloudflare workflows are
+    green: 6,245 passed, including every PostgreSQL and PostgREST suite. Two PostgREST tests that reproduced fixed bugs
+    now assert the fixes.
+  - The owner authorised a USD 5 Stage 1 comparison. It is blocked because no Anthropic key is available outside
+    Cloudflare secrets. The harness and plan are in `eval/paid-comparison/` and
+    `engineering/reviews/paid-comparison-budget-20261128.md`.
 
 - 2026-11-26: review branch `engineering/claude-review` (c38d59a, 3781275) holds the 847c4e0 corrections and the
   pending quote-hit SQL fix. Not merged, not pushed. Commit isolation: `FILE_OWNERSHIP.md` ("Worktree and commit rules").
