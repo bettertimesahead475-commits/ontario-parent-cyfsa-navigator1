@@ -11,11 +11,11 @@ Branch `release/rc-20261128`, draft PR #214. Update this list in the same commit
 | T1 | Sync: `a6fd49f` (finding comparator and Stage 2 protocol) integrated | DONE (fast-forward) |
 | T2 | Parallel verification per red-flag part (with `ANALYZER_FORENSIC_REDFLAG_PARTS=2`) | DONE (model: 33.1 s; chronology is next) |
 | T3 | Chronology split with full document context (`ANALYZER_FORENSIC_CHRONOLOGY_PARTS=2`) | DONE (model 32.0 s; red-flag half + verification is the path again) |
-| T4 | Selective Sonnet for lower-complexity sections (flag; Opus kept for legal reasoning) | TODO |
-| T5 | Progressive report rendering: provisional and verified states | AUDIT |
+| T4 | Selective Sonnet (`ANALYZER_FORENSIC_LIGHT_SECTIONS`; only overview, chronology, guidance, timeline; red flags, thresholds and verification enforced on Opus) | DONE (unmeasured) |
+| T5 | Progressive rendering: honest progress label DONE; provisional content for queued Forensic NOT built (needs partial storage, a status-endpoint change and UI) | PARTIAL |
 | T6 | Basic → Forensic reuse | AUDITED: no Basic section matches its Forensic counterpart; about 0 s gain on the critical path; not built |
 | T7 | Read-only Cloudflare lineage, bindings and DB-target verification | DONE: prod `0cc59589`/`82dfe65`; DB `nxfhvebzzobegubefcda` verified from the live config; queue relay is max_concurrency 2; executor cpu_ms not verifiable |
-| T8 | Prove `rc-20261128-live-verify.sql` is strictly read-only; prepare the owner run | TODO |
+| T8 | `rc-20261128-live-verify.sql` proven read-only (test: 3 statements, read-only transaction, catalog-only FROM) | DONE; owner runs it |
 | T9 | Stage 2 protocol against the strongest optimisation (comparator, `--save-findings`) | TODO, unpaid |
 | T10 | Release-readiness report | TODO |
 

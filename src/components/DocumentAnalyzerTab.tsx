@@ -5434,7 +5434,9 @@ export default function DocumentAnalyzerTab() {
                               {completedSections.map(section => (
                                 <li key={section} className="flex items-center gap-1.5">
                                   <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                  <span>{REPORT_SECTION_LABELS[section] || section} checked and validated</span>
+                                  {/* At this point a section has only passed format validation: quotations and citations are checked when the
+                                      report completes, and Forensic findings are independently verified after that. */}
+                                  <span>{REPORT_SECTION_LABELS[section] || section} drafted{analysisMode === "full" ? " — awaiting independent verification" : " — quotes checked when the report is complete"}</span>
                                 </li>
                               ))}
                             </ul>

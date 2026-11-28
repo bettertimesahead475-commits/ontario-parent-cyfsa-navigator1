@@ -12,12 +12,13 @@ import { createMemoryLedgerStore } from "../../functions/api/_job-usage-ledger";
 import { committed } from "../../shared/analysisBudget";
 
 export type MeasurementKind = "REAL" | "SIMULATED";
-export type ArmId = "sectioned-standard" | "sectioned-compact" | "sectioned-compact-split" | "consolidated";
+export type ArmId = "sectioned-standard" | "sectioned-compact" | "sectioned-compact-split" | "sectioned-compact-split-light" | "consolidated";
 
-export const ARMS: Record<ArmId, { pipeline: "sectioned" | "consolidated"; outputProfile: "standard" | "compact"; description: string; maxConcurrency?: number; redFlagParts?: 2; chronologyParts?: 2 }> = {
+export const ARMS: Record<ArmId, { pipeline: "sectioned" | "consolidated"; outputProfile: "standard" | "compact"; description: string; maxConcurrency?: number; redFlagParts?: 2; chronologyParts?: 2; lightSections?: boolean }> = {
   "sectioned-standard": { pipeline: "sectioned", outputProfile: "standard", description: "Production today: 6 sections + Opus verification" },
   "sectioned-compact": { pipeline: "sectioned", outputProfile: "compact", description: "ANALYZER_FORENSIC_OUTPUT=compact" },
   "sectioned-compact-split": { pipeline: "sectioned", outputProfile: "compact", maxConcurrency: 6, redFlagParts: 2, chronologyParts: 2, description: "compact + red flags and chronology in two parts each (per-part verification) + FORENSIC_SECTION_CONCURRENCY=6" },
+  "sectioned-compact-split-light": { pipeline: "sectioned", outputProfile: "compact", maxConcurrency: 6, redFlagParts: 2, chronologyParts: 2, lightSections: true, description: "compact-split + overview, chronology, guidance, timeline on claude-sonnet-5 (red flags, thresholds, verification on Opus)" },
   consolidated: { pipeline: "consolidated", outputProfile: "standard", description: "ANALYZER_FORENSIC_PIPELINE=consolidated" },
 };
 
@@ -168,6 +169,7 @@ export async function runComparison(opts: ComparisonOptions): Promise<Comparison
       deadlineAt: now() + (opts.armDeadlineMs ?? 180_000), requestId: `paid-comparison-${arm}`, maxConcurrency: spec.maxConcurrency ?? 3,
       ...(spec.redFlagParts ? { redFlagParts: spec.redFlagParts } : {}),
       ...(spec.chronologyParts ? { chronologyParts: spec.chronologyParts } : {}),
+      ...(spec.lightSections ? { sectionModels: { overview: "claude-sonnet-5", chronology: "claude-sonnet-5", guidance: "claude-sonnet-5", timeline: "claude-sonnet-5" } } : {}),
       outputProfile: spec.outputProfile, skipComplianceMatrix: true,
     };
     const t0 = now();

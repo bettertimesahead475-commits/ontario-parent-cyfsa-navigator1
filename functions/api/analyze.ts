@@ -44,6 +44,7 @@ import {
 import {
   runSectionedAnalysis,
   sectionTitle,
+  LIGHT_SECTION_KEYS,
   type SectionKey,
   type SectionRunResult,
   type GenerateFn,
@@ -104,6 +105,8 @@ export interface AnalyzerEnv extends FreeTrialEnv {
   ANALYZER_FORENSIC_REDFLAG_PARTS?: string;
   /** Forensic chronology as two parallel calls. Only '2' changes behaviour; unset keeps one call. */
   ANALYZER_FORENSIC_CHRONOLOGY_PARTS?: string;
+  /** Comma list of Forensic sections to run on ANTHROPIC_QUICK_MODEL (only overview, chronology, guidance, timeline). Unset: all on Opus. */
+  ANALYZER_FORENSIC_LIGHT_SECTIONS?: string;
   /** Secret for document fingerprints and cache keys. Reuse planning is skipped when unset. */
   REPORT_CACHE_SECRET?: string;
   /** Experimental Final Case Assessment consolidation. Only 'true' changes behaviour. */
@@ -175,6 +178,15 @@ export interface AnalyzeDependencies {
 function clampBudget(raw: string | undefined, fallback: number): number {
   const n = Number(raw);
   return Number.isFinite(n) && n >= 10_000 && n <= 300_000 ? n : fallback;
+}
+
+/** Parses ANALYZER_FORENSIC_LIGHT_SECTIONS: only the light sections are accepted; unknown names are ignored. */
+export function forensicSectionModels(raw: string | undefined, lightModel: string): Partial<Record<SectionKey, string>> {
+  const out: Partial<Record<SectionKey, string>> = {};
+  for (const name of String(raw ?? '').split(',').map((s) => s.trim()).filter(Boolean)) {
+    if ((LIGHT_SECTION_KEYS as readonly string[]).includes(name)) out[name as SectionKey] = lightModel;
+  }
+  return out;
 }
 
 /** Forensic section concurrency from configuration: an integer 1-6, otherwise the default of 3. */
@@ -632,12 +644,14 @@ export async function handleAnalyzeRequest(
   const primaryModel = isForensic
     ? verificationModel
     : (env.ANTHROPIC_QUICK_MODEL || DEFAULT_QUICK_MODEL);
+  // Optional lighter model for Forensic extraction/summary sections; never red flags, thresholds or verification.
+  const sectionModels = isForensic ? forensicSectionModels(env.ANALYZER_FORENSIC_LIGHT_SECTIONS, env.ANTHROPIC_QUICK_MODEL || DEFAULT_QUICK_MODEL) : {};
   const generate = deps.generate || createCloudflareGenerateFn(env, authFetcher);
   // Queued jobs: every provider call is reserved against the job's cumulative usage ledger before it is sent.
   const budgetedGenerate = deps.trustedJob?.ledger ? withJobBudget(generate, deps.trustedJob.ledger) : generate;
   // Stage checkpoints (queued jobs only). Versions bind a checkpoint to the analyzer, prompt, models and legal reference.
   const sectionVersion = (m: 'fast' | 'full', pipeline: 'sectioned' | 'consolidated'): string =>
-    JSON.stringify(analysisVersionsFor(m, pipeline, { primaryModel, verificationModel }));
+    JSON.stringify({ ...analysisVersionsFor(m, pipeline, { primaryModel, verificationModel }), ...(m === 'full' && Object.keys(sectionModels).length ? { sectionModels } : {}) });
   const checkpoints = deps.trustedJob?.checkpoints;
   const resumeFrom = async (stages: readonly SectionKey[], version: string): Promise<Record<string, Record<string, any>>> =>
     checkpoints ? await checkpoints.load(stages, version) : {};
@@ -748,6 +762,7 @@ export async function handleAnalyzeRequest(
       run = await forensicRunner({
         mode,
         maxConcurrency: forensicSectionConcurrency(env.FORENSIC_SECTION_CONCURRENCY),
+        ...(Object.keys(sectionModels).length ? { sectionModels } : {}),
         outputProfile: env.ANALYZER_FORENSIC_OUTPUT === 'compact' ? 'compact' : 'standard',
         ...(env.ANALYZER_FORENSIC_REDFLAG_PARTS === '2' ? { redFlagParts: 2 as const } : {}),
         ...(env.ANALYZER_FORENSIC_CHRONOLOGY_PARTS === '2' ? { chronologyParts: 2 as const } : {}),
@@ -801,6 +816,7 @@ export async function handleAnalyzeRequest(
         requestId,
         analysisMode: mode,
         modelUsed: primaryModel,
+        ...(Object.keys(sectionModels).length ? { sectionModelsUsed: sectionModels } : {}),
         verificationModelUsed: isForensic ? verificationModel : undefined,
         analyzedAt: new Date().toISOString(),
       },

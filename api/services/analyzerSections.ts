@@ -969,6 +969,18 @@ export interface SectionRunOptions {
    * described in its half; part 2 also reports contradictions across the whole document. Merged in date order.
    */
   chronologyParts?: 1 | 2;
+  /**
+   * Forensic only. Per-section model for lower-complexity sections (see LIGHT_SECTION_KEYS). Red flags, thresholds and
+   * the independent verification always use primaryModel / verificationModel; any other key here is ignored.
+   */
+  sectionModels?: Partial<Record<SectionKey, string>>;
+}
+
+/** Sections that may run on a lighter model: extraction and summary work, not the legal-reasoning findings. */
+export const LIGHT_SECTION_KEYS: readonly SectionKey[] = ["overview", "chronology", "guidance", "timeline"];
+export function modelForSection(opts: SectionRunOptions, key: SectionKey): string {
+  const chosen = opts.sectionModels?.[key];
+  return chosen && LIGHT_SECTION_KEYS.includes(key) ? chosen : opts.primaryModel;
 }
 
 export interface SectionRunResult {
@@ -1000,6 +1012,7 @@ export async function runOneSection(
 ): Promise<{ value: Record<string, any>; attempts: number }> {
   const spec = SECTION_SPECS[key];
   const now = opts.now || Date.now;
+  const model = modelForSection(opts, key);
   let retryNote: string | undefined;
   let lastProblem = "";
   let lastProviderError: AnalyzerError | null = null;
@@ -1025,7 +1038,7 @@ ${part.promptSuffix}` : "") }] }],
           stage: part ? part.stage : `section:${key}`,
           mode: opts.mode,
         },
-        opts.primaryModel
+        model
       );
     } catch (err: any) {
       // Permanent provider failures (bad key, invalid model, rejected request) are never retried.
@@ -1038,7 +1051,7 @@ ${part.promptSuffix}` : "") }] }],
       if (attempt === 1) await new Promise((r) => setTimeout(r, 750 + Math.floor(Math.random() * 500)));
       continue;
     }
-    addUsage(usage, opts.primaryModel, result.usage);
+    addUsage(usage, model, result.usage);
     lastProviderError = null;
 
     if (result.stopReason === "max_tokens") {
