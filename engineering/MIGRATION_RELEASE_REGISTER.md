@@ -37,6 +37,18 @@ Disposable run: `npx vitest run tests/devin/*.pg.test.ts api/services/*free*` on
 (CI-pinned checksum): 8 files, 100/100 passed. A's and F's SQL scripts were run with `psql` on the same server. Live state above comes from
 the lead engineer's read-only check (2026-11-27 18:40 UTC); this session had no Supabase access and changed nothing.
 
+**RC `release/rc-20261128` (2026-11-28, Claude).**
+- Not in the table above, used by the RC, off by default:
+  - `create_navigator_analysis_ledger.sql` (usage ledger and checkpoints; `ANALYZER_JOB_LEDGER=on`);
+  - `create_navigator_report_cache.sql` (reuse planner and foundations).
+  - Do not set either flag until its migration's live state is confirmed.
+- Re-verify the live column before any apply: run `engineering/migration-qualification/rc-20261128-live-verify.sql`.
+  - It is read-only and uses catalog queries only.
+  - It gives one row per register entry and per runtime dependency of the RC.
+  - A migration whose objects are already present must not be re-applied.
+- Local PostgreSQL 16 (`en-US`, UTC), all `*.pg.test.ts`: 492 passed, 0 failed. The 51 PostgREST-backed tests were not run locally.
+- On Windows, SQL must be checked out LF (`.gitattributes`), or function fingerprints and the checksums below don't match.
+
 ## Deployment bindings (verified in Cloudflare, read-only, 2026-11-27)
 
 Project names are misleading: everything live uses the Supabase project **named** `cyfsa-navigator-staging`.
