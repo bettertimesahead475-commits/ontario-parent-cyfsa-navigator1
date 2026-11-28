@@ -102,6 +102,8 @@ export interface AnalyzerEnv extends FreeTrialEnv {
   ANALYZER_FORENSIC_OUTPUT?: string;
   /** Forensic red flags as two parallel calls. Only '2' changes behaviour; unset keeps one call. */
   ANALYZER_FORENSIC_REDFLAG_PARTS?: string;
+  /** Forensic chronology as two parallel calls. Only '2' changes behaviour; unset keeps one call. */
+  ANALYZER_FORENSIC_CHRONOLOGY_PARTS?: string;
   /** Secret for document fingerprints and cache keys. Reuse planning is skipped when unset. */
   REPORT_CACHE_SECRET?: string;
   /** Experimental Final Case Assessment consolidation. Only 'true' changes behaviour. */
@@ -748,6 +750,7 @@ export async function handleAnalyzeRequest(
         maxConcurrency: forensicSectionConcurrency(env.FORENSIC_SECTION_CONCURRENCY),
         outputProfile: env.ANALYZER_FORENSIC_OUTPUT === 'compact' ? 'compact' : 'standard',
         ...(env.ANALYZER_FORENSIC_REDFLAG_PARTS === '2' ? { redFlagParts: 2 as const } : {}),
+        ...(env.ANALYZER_FORENSIC_CHRONOLOGY_PARTS === '2' ? { chronologyParts: 2 as const } : {}),
         // Experimental, off unless ANALYZER_FORENSIC_REASONING=adaptive is set on the deployment. Basic never uses it.
         reasoning: isForensic && env.ANALYZER_FORENSIC_REASONING === 'adaptive' ? 'adaptive' : 'off',
         documentText,

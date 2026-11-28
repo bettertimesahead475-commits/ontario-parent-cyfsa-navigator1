@@ -72,10 +72,12 @@ const MEASURED_COMPACT_SECONDS: Record<string, number> = {
   "section:redFlags": 37.4, "section:chronology": 33.1, "section:guidance": 28.8, "section:timeline": 19.6,
   "section:overview": 20.6, "section:thresholds": 14.8, forensic_verification: 18.5,
   "section:redFlags:part1": 20.5, "section:redFlags:part2": 20.5,
+  // ESTIMATES: half the measured 3,201 chronology tokens; part 2 also carries the contradictions.
+  "section:chronology:part1": 19.7, "section:chronology:part2": 23.0,
 };
 
 // Virtual time (fake timers): the schedule is exact and independent of machine load.
-async function simulateCompact(maxConcurrency: number, redFlagParts?: 2) {
+async function simulateCompact(maxConcurrency: number, redFlagParts?: 2, chronologyParts?: 2) {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
   const t0 = Date.now();
   const generate = async (options: GenParams) => {
@@ -83,12 +85,12 @@ async function simulateCompact(maxConcurrency: number, redFlagParts?: 2) {
     // With the fan-out each verification covers about half the findings: ESTIMATE ~3 s to first token + ~820 tokens.
     const seconds = stage === "forensic_verification" && redFlagParts === 2 ? 11.5 : MEASURED_COMPACT_SECONDS[stage] ?? 0;
     await new Promise((r) => setTimeout(r, seconds * 1000));
-    const key = stage.startsWith("section:redFlags") ? "section:redFlags" : stage;
+    const key = stage.startsWith("section:redFlags") ? "section:redFlags" : stage.startsWith("section:chronology") ? "section:chronology" : stage;
     const body = stage === "forensic_verification" ? completeVerification(SECTIONS[stage] as any, options) : SECTIONS[key] ?? {};
     return { text: JSON.stringify(body), model: "simulated", durationMs: 0, stopReason: "end_turn" };
   };
   let done = false;
-  const run = runSectionedAnalysis({ mode: "full", documentText: DOC, primaryModel: "simulated", verificationModel: "simulated", requestId: `latency-compact-${maxConcurrency}-${redFlagParts ?? 1}`, deadlineAt: Date.now() + 180_000, generate, maxConcurrency, ...(redFlagParts ? { redFlagParts } : {}) })
+  const run = runSectionedAnalysis({ mode: "full", documentText: DOC, primaryModel: "simulated", verificationModel: "simulated", requestId: `latency-compact-${maxConcurrency}-${redFlagParts ?? 1}`, deadlineAt: Date.now() + 180_000, generate, maxConcurrency, ...(redFlagParts ? { redFlagParts } : {}), ...(chronologyParts ? { chronologyParts } : {}) })
     .finally(() => { done = true; });
   while (!done) await vi.advanceTimersByTimeAsync(100);
   await run;
@@ -102,10 +104,13 @@ describe(`Forensic compact latency model from REAL per-call timings (${MEASURED_
     const compact3 = await simulateCompact(3);
     const compact6 = await simulateCompact(6);
     const split6 = await simulateCompact(6, 2);
-    console.info(JSON.stringify({ tag: "[FORENSIC_COMPACT_MODEL]", kind: "SIMULATED", measuredRealCompactSeconds: 58.1, compact3, compact6, split6 }));
+    const splitBoth6 = await simulateCompact(6, 2, 2);
+    console.info(JSON.stringify({ tag: "[FORENSIC_COMPACT_MODEL]", kind: "SIMULATED", measuredRealCompactSeconds: 58.1, compact3, compact6, split6, splitBoth6 }));
     expect(Math.abs(compact3 - 58.1)).toBeLessThanOrEqual(0.5); // reproduces the real run's 58.1 s
     expect(compact6).toBeCloseTo(55.9, 0); // concurrency alone: redFlags 37.4 + verification 18.5
     // split half 20.5 + per-part verification ~11.5 = 32; chronology (33.1) is now the critical path.
     expect(split6).toBeCloseTo(33.1, 0);
+    // + chronology in two parts: red-flag half 20.5 + per-part verification 11.5 = 32.0 sets the path (guidance 28.8 next).
+    expect(splitBoth6).toBeCloseTo(32.0, 0);
   }, 30_000);
 });

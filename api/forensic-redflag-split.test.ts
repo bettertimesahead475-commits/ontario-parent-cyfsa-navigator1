@@ -152,3 +152,42 @@ describe("per-part verification with the red-flag fan-out", () => {
     expect(String(run.report.forensicVerification.reason)).toMatch(/verif/i);
   });
 });
+
+describe("ANALYZER_FORENSIC_CHRONOLOGY_PARTS=2", () => {
+  it("merges two date-ordered halves in date order, removes duplicates, keeps undated entries in their own part's order", async () => {
+    const { mergeChronologyParts } = await import("./services/analyzerSections");
+    const e = (date: string, event: string) => ({ date, event, locationInDocument: "p", evidenceClassification: "DOCUMENTARY" });
+    const a = [e("January 9, 2026", "Referral."), e("Undated", "Note filed."), e("June 21, 2026", "Anonymous call.")];
+    const b = [e("March 3, 2026", "Visit."), e("June 21, 2026", "Anonymous call."), e("September 4, 2026", "Photo.")];
+    const merged = mergeChronologyParts(a, b, 25);
+    // Jan 9, then the undated note (stays after its own part's previous entry), Mar 3, Jun 21 (once), Sep 4.
+    expect(merged.map((x) => x.event)).toEqual(["Referral.", "Note filed.", "Visit.", "Anonymous call.", "Photo."]);
+    expect(mergeChronologyParts(a, b, 3)).toHaveLength(3);
+  });
+
+  it("runs two chronology calls over the full document; only part 2 reports contradictions, from the whole document", async () => {
+    const stages: string[] = []; const prompts: Record<string, string> = {};
+    const generate = async (options: GenParams) => {
+      const stage = options.stage!; stages.push(stage); prompts[stage] = options.messages[0].content[0].text;
+      let body: unknown = SECTIONS[stage] ?? {};
+      if (stage === "section:redFlags") body = { redFlags: [] };
+      if (stage === "section:chronology:part1") body = { chronology: [{ date: "January 9, 2026", event: "Referral.", locationInDocument: "Para 1", evidenceClassification: "DOCUMENTARY" }], contradictions: [] };
+      if (stage === "section:chronology:part2") body = { chronology: [{ date: "September 4, 2026", event: "Photo provided.", locationInDocument: "Para 3", evidenceClassification: "DOCUMENTARY" }], contradictions: [{ description: "Dates differ between paragraphs 1 and 3." }] };
+      if (stage === "forensic_verification") body = completeVerification({ findings: [], thresholds: [], overallAssessment: "ok" }, options);
+      return { text: JSON.stringify(body), model: "m", durationMs: 0, stopReason: "end_turn" };
+    };
+    const run = await runSectionedAnalysis({ ...base(generate), chronologyParts: 2, maxConcurrency: 6 });
+    expect(stages).toEqual(expect.arrayContaining(["section:chronology:part1", "section:chronology:part2"]));
+    expect(stages).not.toContain("section:chronology");
+    expect(prompts["section:chronology:part1"]).toContain(DOC);
+    expect(prompts["section:chronology:part1"]).toContain("Return contradictions as an empty array");
+    expect(prompts["section:chronology:part2"]).toContain("compare the WHOLE document");
+    expect(run.report.chronology.map((x: any) => x.event)).toEqual(["Referral.", "Photo provided."]);
+    expect(run.report.contradictions).toHaveLength(1);
+  });
+
+  it("analyze.ts enables it only for the exact value '2'", () => {
+    const src = readFileSync("functions/api/analyze.ts", "utf8");
+    expect(src).toContain("...(env.ANALYZER_FORENSIC_CHRONOLOGY_PARTS === '2' ? { chronologyParts: 2 as const } : {}),");
+  });
+});

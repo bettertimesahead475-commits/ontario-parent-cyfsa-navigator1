@@ -14,10 +14,10 @@ import { committed } from "../../shared/analysisBudget";
 export type MeasurementKind = "REAL" | "SIMULATED";
 export type ArmId = "sectioned-standard" | "sectioned-compact" | "sectioned-compact-split" | "consolidated";
 
-export const ARMS: Record<ArmId, { pipeline: "sectioned" | "consolidated"; outputProfile: "standard" | "compact"; description: string; maxConcurrency?: number; redFlagParts?: 2 }> = {
+export const ARMS: Record<ArmId, { pipeline: "sectioned" | "consolidated"; outputProfile: "standard" | "compact"; description: string; maxConcurrency?: number; redFlagParts?: 2; chronologyParts?: 2 }> = {
   "sectioned-standard": { pipeline: "sectioned", outputProfile: "standard", description: "Production today: 6 sections + Opus verification" },
   "sectioned-compact": { pipeline: "sectioned", outputProfile: "compact", description: "ANALYZER_FORENSIC_OUTPUT=compact" },
-  "sectioned-compact-split": { pipeline: "sectioned", outputProfile: "compact", maxConcurrency: 6, redFlagParts: 2, description: "compact + ANALYZER_FORENSIC_REDFLAG_PARTS=2 + FORENSIC_SECTION_CONCURRENCY=6" },
+  "sectioned-compact-split": { pipeline: "sectioned", outputProfile: "compact", maxConcurrency: 6, redFlagParts: 2, chronologyParts: 2, description: "compact + red flags and chronology in two parts each (per-part verification) + FORENSIC_SECTION_CONCURRENCY=6" },
   consolidated: { pipeline: "consolidated", outputProfile: "standard", description: "ANALYZER_FORENSIC_PIPELINE=consolidated" },
 };
 
@@ -167,6 +167,7 @@ export async function runComparison(opts: ComparisonOptions): Promise<Comparison
       mode: "full", documentText: opts.documentText, primaryModel: opts.model, verificationModel: opts.model, generate: recording,
       deadlineAt: now() + (opts.armDeadlineMs ?? 180_000), requestId: `paid-comparison-${arm}`, maxConcurrency: spec.maxConcurrency ?? 3,
       ...(spec.redFlagParts ? { redFlagParts: spec.redFlagParts } : {}),
+      ...(spec.chronologyParts ? { chronologyParts: spec.chronologyParts } : {}),
       outputProfile: spec.outputProfile, skipComplianceMatrix: true,
     };
     const t0 = now();

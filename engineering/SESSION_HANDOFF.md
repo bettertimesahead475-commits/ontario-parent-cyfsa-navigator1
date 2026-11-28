@@ -10,7 +10,7 @@ Branch `release/rc-20261128`, draft PR #214. Update this list in the same commit
 |---|---|---|
 | T1 | Sync: `a6fd49f` (finding comparator and Stage 2 protocol) integrated | DONE (fast-forward) |
 | T2 | Parallel verification per red-flag part (with `ANALYZER_FORENSIC_REDFLAG_PARTS=2`) | DONE (model: 33.1 s; chronology is next) |
-| T3 | Chronology split with full document context (flag) | TODO |
+| T3 | Chronology split with full document context (`ANALYZER_FORENSIC_CHRONOLOGY_PARTS=2`) | DONE (model 32.0 s; red-flag half + verification is the path again) |
 | T4 | Selective Sonnet for lower-complexity sections (flag; Opus kept for legal reasoning) | TODO |
 | T5 | Progressive report rendering: provisional and verified states | AUDIT |
 | T6 | Basic → Forensic reuse | AUDITED: no Basic section matches its Forensic counterpart; about 0 s gain on the critical path; not built |

@@ -964,6 +964,11 @@ export interface SectionRunOptions {
    * Default (unset) is one call, unchanged.
    */
   redFlagParts?: 1 | 2;
+  /**
+   * Forensic only. 2 runs the chronology as two parallel calls over the same full document: each lists the events
+   * described in its half; part 2 also reports contradictions across the whole document. Merged in date order.
+   */
+  chronologyParts?: 1 | 2;
 }
 
 export interface SectionRunResult {
@@ -1126,6 +1131,55 @@ function capCritical(flags: any[]): void {
   }
 }
 
+/** The paragraph where the document is divided for parallel parts, and its opening words (shown to the model). */
+function partDivision(text: string): { cut: number; marker: string } {
+  const cut = documentMidpoint(text);
+  return { cut, marker: text.slice(cut, cut + 120).split("\n")[0].trim().slice(0, 90) };
+}
+
+const eventKey = (e: any) => (String(e?.date ?? "") + "|" + String(e?.event ?? "")).toLowerCase().replace(/[\s\u00a0]+/g, " ").trim();
+const dateValue = (e: any) => { const t = Date.parse(String(e?.date ?? "")); return Number.isFinite(t) ? t : null; };
+
+/**
+ * Merges two chronologies that are each in date order. Duplicate events are removed and the cap applies. When either
+ * head has no parseable date, part 1's entry goes first, so no undated entry moves out of its own part's order.
+ */
+export function mergeChronologyParts(a: any[], b: any[], max: number): any[] {
+  const out: any[] = [];
+  const seen = new Set<string>();
+  const push = (e: any) => { const k = eventKey(e); if (k === "|" || seen.has(k)) return; seen.add(k); out.push(e); };
+  let i = 0, j = 0;
+  while (i < a.length || j < b.length) {
+    if (j >= b.length) { push(a[i++]); continue; }
+    if (i >= a.length) { push(b[j++]); continue; }
+    const da = dateValue(a[i]), db = dateValue(b[j]);
+    if (da === null || db === null || da <= db) push(a[i++]); else push(b[j++]);
+  }
+  return out.slice(0, max);
+}
+
+/** Chronology as two parallel calls (see SectionRunOptions.chronologyParts). Either part failing fails the section. */
+export async function runChronologyInParts(opts: SectionRunOptions, usage: SectionRunResult["usageByModel"]): Promise<{ value: Record<string, any>; attempts: number }> {
+  const { marker } = partDivision(opts.documentText);
+  const max = opts.mode === "fast" ? 15 : 25;
+  const perPart = Math.ceil(max / 2) + 1;
+  const suffix = (n: 1 | 2) =>
+    `PART ${n} OF 2 (this overrides the entry limits above): the document is divided at the paragraph that begins "${marker}". ` +
+    (n === 1 ? "Part 1 is everything before that paragraph." : "Part 2 is that paragraph and everything after it.") +
+    ` Read the whole document for context, but list in chronology only events described in Part ${n}: at most ${perPart}, in date order. ` +
+    (n === 1
+      ? "Return contradictions as an empty array; they are produced from the whole document separately."
+      : "For contradictions, compare the WHOLE document (both parts) and list every material contradiction, within the contradictions limit above.");
+  const [a, b] = await Promise.all(([1, 2] as const).map((n) =>
+    runOneSection("chronology", opts, usage, { promptSuffix: suffix(n), stage: `section:chronology:part${n}` })));
+  const chronology = mergeChronologyParts(a.value.chronology ?? [], b.value.chronology ?? [], max);
+  const seenC = new Set<string>();
+  const contradictions = [...(b.value.contradictions ?? []), ...(a.value.contradictions ?? [])].filter((c: any) => {
+    const k = JSON.stringify(c).toLowerCase(); if (seenC.has(k)) return false; seenC.add(k); return true;
+  });
+  return { value: { ...b.value, chronology, contradictions }, attempts: Math.max(a.attempts, b.attempts) };
+}
+
 /** Red flags as two parallel calls (see SectionRunOptions.redFlagParts). Either part failing fails the section. */
 export async function runRedFlagsInParts(
   opts: SectionRunOptions,
@@ -1229,7 +1283,9 @@ export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<Sec
       try {
         const { value, attempts: n } = key === "redFlags" && opts.mode === "full" && opts.redFlagParts === 2
           ? await runRedFlagsInParts(opts, usageByModel, splitVerification ? (_n, flags) => { pendingParts.push(flags); startPartVerifications(); } : undefined)
-          : await runOneSection(key, opts, usageByModel);
+          : key === "chronology" && opts.mode === "full" && opts.chronologyParts === 2
+            ? await runChronologyInParts(opts, usageByModel)
+            : await runOneSection(key, opts, usageByModel);
         sectionTimingsMs[key] = now() - started;
         attempts[key] = n;
         // Timing metadata only: never log document text, prompts, findings, or identities.
