@@ -4,6 +4,56 @@
 plan is withdrawn as directed. This revision replaces it with a smaller staged comparison and a hard ceiling that counts
 retries and queue redeliveries.
 
+## Stage 1 results (REAL; owner-authorised USD 5; run 2026-11-28 22:11 UTC; metrics only)
+
+| | Standard | Compact |
+|---|---|---|
+| Wall clock | 128.7 s | 58.1 s (−54.9%) |
+| Calls | 7 | 7 |
+| Tokens in / out | 65,663 / 29,503 | 62,050 / 15,091 |
+| Cost at the guard's rate card / billed at USD 5/25 | 2.13 / ~1.07 | 1.38 / ~0.69 |
+| Red flags; quotes verified | 10; 10/10 | 10; 10/10 |
+| Verification; removed findings | completed; 0 | completed; 0 |
+| Verdicts | 9 SUPPORTED, 1 OVERSTATED | 8 SUPPORTED, 2 OVERSTATED |
+| Internal-reference citation matches (red flags / thresholds / timeline) | 3 / 0 / 3 | 2 / 4 / 3 |
+| Chronology entries / guidance items / thresholds | 25 / 21 / 4 | 25 / 20 / 4 |
+
+**Consolidated** was refused before its first call, so nothing was spent on it.
+- Its worst-case reservation was 40,692 output tokens (about USD 2.03 at the rate card), against USD 1.49 of headroom.
+- The measured output rate was about 80–96 tokens/s. At that rate, one stream of about 29.5k tokens takes about 5–6 minutes, far beyond its 170 s limit. It is not a viable latency path.
+
+Total charged to the guard: USD 3.5068 (rate card).
+
+**Verdict against the written decision rule.** Compact passes:
+- time (−54.9%);
+- finding count;
+- quotes;
+- verification;
+- citations: no wrong citation in either arm, and more internal-reference matches overall (9 against 6), although red flags have one fewer.
+
+One criterion was not verifiable: whether the same findings were kept. Stage 1 saved no text by design. The harness now has `--save-findings` (category, severity, quote and verdict, written outside the repository, for synthetic documents only) so this can be checked.
+
+**Compact critical path** (real per-call timings): redFlags 37.4 s, then verification 18.5 s. Overview had been waiting for a concurrency slot. All six in parallel would still take about 56 s.
+
+The SIMULATED model with the measured timings (`eval/perf/forensic-latency-model.test.ts`) reproduces the run within about 4 s:
+
+| Configuration | Modelled |
+|---|---|
+| Compact, 3 at a time | ≈ 58–62 s |
+| Compact, 6 at a time | ≈ 56–60 s |
+| Compact + `ANALYZER_FORENSIC_REDFLAG_PARTS=2`, 6 at a time | ≈ 39–43 s |
+
+After that, chronology (33 s) and guidance (29 s) are the floor.
+
+**Stage 2 proposal** (needs authorisation): one run each, synthetic document, `--save-findings`, in this order:
+1. `sectioned-compact-split`;
+2. `sectioned-compact`;
+3. `sectioned-standard`.
+
+The split arm runs first because seven parallel calls reserve about USD 3.2 at worst. Expected total at the rate card is about USD 5, or about USD 2.50 billed. Proposed cap: USD 7 at the rate card, at most about USD 3.50 billed.
+
+Stage 2 answers whether the same findings are kept (compact against standard, and split against compact) and the split's real latency. It is also the first real run at six concurrent streams on the executor.
+
 ## Current proposal (supersedes sections 1, 5 and 6 below; 2026-11-28, Claude): Stage 1, one document, three arms, USD 5 cap
 
 **Status: NOT AUTHORISED. Nothing has been run against a paid provider.**

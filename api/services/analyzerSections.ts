@@ -958,6 +958,12 @@ export interface SectionRunOptions {
    * validation are unchanged. Default "standard" leaves every prompt exactly as before.
    */
   outputProfile?: OutputProfile;
+  /**
+   * Forensic only. 2 runs the red-flag section as two parallel calls over the same full document, each reporting
+   * findings whose quotation lies in its half; the merged list is deduplicated and capped exactly as before.
+   * Default (unset) is one call, unchanged.
+   */
+  redFlagParts?: 1 | 2;
 }
 
 export interface SectionRunResult {
@@ -984,7 +990,8 @@ function addUsage(acc: SectionRunResult["usageByModel"], model: string, usage?: 
 export async function runOneSection(
   key: SectionKey,
   opts: SectionRunOptions,
-  usage: SectionRunResult["usageByModel"]
+  usage: SectionRunResult["usageByModel"],
+  part?: { promptSuffix: string; stage: string }
 ): Promise<{ value: Record<string, any>; attempts: number }> {
   const spec = SECTION_SPECS[key];
   const now = opts.now || Date.now;
@@ -1002,14 +1009,15 @@ export async function runOneSection(
       result = await opts.generate(
         {
           system: ANALYZER_SYSTEM_PROMPT,
-          messages: [{ role: "user", content: [{ type: "text", text: buildSectionPrompt(key, opts.mode, opts.documentText, retryNote, opts.outputProfile ?? "standard") }] }],
+          messages: [{ role: "user", content: [{ type: "text", text: buildSectionPrompt(key, opts.mode, opts.documentText, retryNote, opts.outputProfile ?? "standard") + (part ? `
+${part.promptSuffix}` : "") }] }],
           max_tokens: spec.maxTokens[opts.mode],
           timeoutMs,
           retries: opts.mode === "full" ? 0 : 1, // Forensic retries are owned by the section loop.
           allowTruncated: true, // A max_tokens stop is retried below with a shorter-answer instruction.
           ...(opts.reasoning === "adaptive" ? { enableThinking: true } : {}),
           requestId: opts.requestId,
-          stage: `section:${key}`,
+          stage: part ? part.stage : `section:${key}`,
           mode: opts.mode,
         },
         opts.primaryModel
@@ -1058,6 +1066,52 @@ export async function runOneSection(
       "Your document is safe and no partial report was saved as complete. Please retry.",
     true
   );
+}
+
+/** Index of the paragraph start nearest the middle of the text (falls back to the middle). */
+export function documentMidpoint(text: string): number {
+  const mid = Math.floor(text.length / 2);
+  const before = text.lastIndexOf("\n", mid);
+  const after = text.indexOf("\n", mid);
+  const candidates = [before, after].filter((i) => i > 0 && i < text.length - 1).map((i) => i + 1);
+  if (candidates.length === 0) return mid;
+  return candidates.reduce((best, i) => (Math.abs(i - mid) < Math.abs(best - mid) ? i : best));
+}
+
+const quoteKey = (q: unknown) => String(q ?? "").toLowerCase().replace(/[\s\u00a0]+/g, " ").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').trim();
+
+/** Merges the two halves: duplicate quotations removed, most severe first (stable), capped, ids made unique. */
+export function mergeRedFlagParts(parts: any[][], max: number): any[] {
+  const seen = new Set<string>();
+  const merged: any[] = [];
+  for (const list of parts) for (const f of list) {
+    const k = quoteKey(f.phraseDetected);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    merged.push(f);
+  }
+  return merged
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => ((SEVERITY_RANK[b.f.severity] ?? 0) - (SEVERITY_RANK[a.f.severity] ?? 0)) || a.i - b.i)
+    .slice(0, max)
+    .sort((a, b) => a.i - b.i)
+    .map(({ f }, i) => ({ ...f, id: `rf${i + 1}` }));
+}
+
+/** Red flags as two parallel calls (see SectionRunOptions.redFlagParts). Either part failing fails the section. */
+export async function runRedFlagsInParts(opts: SectionRunOptions, usage: SectionRunResult["usageByModel"]): Promise<{ value: Record<string, any>; attempts: number }> {
+  const cut = documentMidpoint(opts.documentText);
+  const marker = opts.documentText.slice(cut, cut + 120).split("\n")[0].trim().slice(0, 90);
+  const perPart = 6;
+  const suffix = (n: 1 | 2) =>
+    `PART ${n} OF 2 (this overrides the number of red flags above): the document is divided at the paragraph that begins "${marker}". ` +
+    (n === 1 ? "Part 1 is everything before that paragraph." : "Part 2 is that paragraph and everything after it.") +
+    ` Read the whole document for context, but report only red flags whose phraseDetected lies in Part ${n}: at most ${perPart}, the most significant in that part. ` +
+    `If Part ${n} contains no red flags, return an empty array.`;
+  const [a, b] = await Promise.all(([1, 2] as const).map((n) =>
+    runOneSection("redFlags", opts, usage, { promptSuffix: suffix(n), stage: `section:redFlags:part${n}` })));
+  const redFlags = mergeRedFlagParts([a.value.redFlags ?? [], b.value.redFlags ?? []], 10);
+  return { value: { ...a.value, redFlags }, attempts: Math.max(a.attempts, b.attempts) };
 }
 
 export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<SectionRunResult> {
@@ -1114,7 +1168,9 @@ export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<Sec
       // Log section starts as well as completions so a stalled provider call is identifiable.
       console.info(opts.mode === "full" ? '[FORENSIC_SECTION_STARTED]' : '[QUICK_SECTION_STARTED]', JSON.stringify({ section: key, elapsedMs: now() - started }));
       try {
-        const { value, attempts: n } = await runOneSection(key, opts, usageByModel);
+        const { value, attempts: n } = key === "redFlags" && opts.mode === "full" && opts.redFlagParts === 2
+          ? await runRedFlagsInParts(opts, usageByModel)
+          : await runOneSection(key, opts, usageByModel);
         sectionTimingsMs[key] = now() - started;
         attempts[key] = n;
         // Timing metadata only: never log document text, prompts, findings, or identities.

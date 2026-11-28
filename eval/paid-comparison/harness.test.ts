@@ -131,3 +131,18 @@ describe("harness review fixes (2026-11-28)", () => {
     expect((generate as any).mock.calls.every(([p]: any[]) => p.retries === 0)).toBe(true);
   });
 });
+
+describe("finding identities for the material-findings comparison (opt-in, synthetic documents)", () => {
+  it("records each finding (kept and removed) only when saveFindings is set", async () => {
+    const generate = vi.fn(async (params: any) => {
+      const flagged = { ...COMPLETE_ANALYSIS, redFlags: [{ id: "rf1", severity: "CRITICAL", category: "Hearsay", evidenceClassification: "HEARSAY", phraseDetected: "relayed to me by the intake worker", explanation: "e", verifyRequirement: "v", legalReference: "CYFSA s. 101", locationInDocument: "p" }] };
+      const body = isVerificationRequest(params) ? completeVerification({ findings: [{ id: "rf1", verdict: "UNSUPPORTED", note: "n" }], thresholds: [], overallAssessment: "a" }, params) : flagged;
+      return { text: JSON.stringify(body), usage: { input_tokens: 10, output_tokens: 10 }, model: "claude-opus-5", durationMs: 1, stopReason: "end_turn" };
+    }) as unknown as GenerateFn;
+    const doc = DOC + " The concern was relayed to me by the intake worker.";
+    const off = await runComparison({ kind: "SIMULATED", arms: ["sectioned-compact"], documentText: doc, generate, model: "claude-opus-5", capUsd: 50 });
+    expect(off.arms[0].findings).toBeUndefined();
+    const on = await runComparison({ kind: "SIMULATED", arms: ["sectioned-compact"], documentText: doc, generate, model: "claude-opus-5", capUsd: 50, saveFindings: true });
+    expect(on.arms[0].findings).toEqual([expect.objectContaining({ category: "Hearsay", quote: "relayed to me by the intake worker", verdict: "UNSUPPORTED", removed: true })]);
+  });
+});

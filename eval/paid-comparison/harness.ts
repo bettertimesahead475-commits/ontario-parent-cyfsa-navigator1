@@ -12,11 +12,12 @@ import { createMemoryLedgerStore } from "../../functions/api/_job-usage-ledger";
 import { committed } from "../../shared/analysisBudget";
 
 export type MeasurementKind = "REAL" | "SIMULATED";
-export type ArmId = "sectioned-standard" | "sectioned-compact" | "consolidated";
+export type ArmId = "sectioned-standard" | "sectioned-compact" | "sectioned-compact-split" | "consolidated";
 
-export const ARMS: Record<ArmId, { pipeline: "sectioned" | "consolidated"; outputProfile: "standard" | "compact"; description: string }> = {
+export const ARMS: Record<ArmId, { pipeline: "sectioned" | "consolidated"; outputProfile: "standard" | "compact"; description: string; maxConcurrency?: number; redFlagParts?: 2 }> = {
   "sectioned-standard": { pipeline: "sectioned", outputProfile: "standard", description: "Production today: 6 sections + Opus verification" },
   "sectioned-compact": { pipeline: "sectioned", outputProfile: "compact", description: "ANALYZER_FORENSIC_OUTPUT=compact" },
+  "sectioned-compact-split": { pipeline: "sectioned", outputProfile: "compact", maxConcurrency: 6, redFlagParts: 2, description: "compact + ANALYZER_FORENSIC_REDFLAG_PARTS=2 + FORENSIC_SECTION_CONCURRENCY=6" },
   consolidated: { pipeline: "consolidated", outputProfile: "standard", description: "ANALYZER_FORENSIC_PIPELINE=consolidated" },
 };
 
@@ -45,6 +46,17 @@ export interface ArmResult {
   sectionTimingsMs?: Record<string, number>;
   usageByModel?: SectionRunResult["usageByModel"];
   quality?: QualityMetrics;
+  /** Only with saveFindings (synthetic documents): what each finding is, so a lost finding can be identified. */
+  findings?: FindingIdentity[];
+}
+
+export interface FindingIdentity { category: string; severity: string; classification: string; quote: string; legalReference: string; verdict: string | null; removed: boolean }
+
+export function findingIdentities(report: Record<string, any>): FindingIdentity[] {
+  const one = (f: any, removed: boolean): FindingIdentity => ({ category: String(f.category ?? ""), severity: String(f.severity ?? ""), classification: String(f.evidenceClassification ?? ""), quote: String(f.phraseDetected ?? "").slice(0, 160), legalReference: String(f.legalReference ?? "").slice(0, 80), verdict: f.forensicVerification?.verdict ?? (removed ? "UNSUPPORTED" : null), removed });
+  const kept = Array.isArray(report.redFlags) ? report.redFlags.map((f: any) => one(f, false)) : [];
+  const removed = Array.isArray(report.auditTrail?.unsupportedFindings) ? report.auditTrail.unsupportedFindings.map((f: any) => one(f, true)) : [];
+  return [...kept, ...removed];
 }
 
 export interface QualityMetrics {
@@ -101,6 +113,8 @@ export interface ComparisonOptions {
   capUsd: number;
   /** Per-arm AI deadline, as production Forensic (default 180 s). */
   armDeadlineMs?: number;
+  /** Record finding identities (quotes come from the document): synthetic documents only; never written to the repository. */
+  saveFindings?: boolean;
   now?: () => number;
 }
 
@@ -151,7 +165,8 @@ export async function runComparison(opts: ComparisonOptions): Promise<Comparison
     const spec = ARMS[arm];
     const runOpts: SectionRunOptions = {
       mode: "full", documentText: opts.documentText, primaryModel: opts.model, verificationModel: opts.model, generate: recording,
-      deadlineAt: now() + (opts.armDeadlineMs ?? 180_000), requestId: `paid-comparison-${arm}`, maxConcurrency: 3,
+      deadlineAt: now() + (opts.armDeadlineMs ?? 180_000), requestId: `paid-comparison-${arm}`, maxConcurrency: spec.maxConcurrency ?? 3,
+      ...(spec.redFlagParts ? { redFlagParts: spec.redFlagParts } : {}),
       outputProfile: spec.outputProfile, skipComplianceMatrix: true,
     };
     const t0 = now();
@@ -159,7 +174,7 @@ export async function runComparison(opts: ComparisonOptions): Promise<Comparison
       const run = spec.pipeline === "consolidated" ? await runConsolidatedForensic(runOpts) : await runSectionedAnalysis(runOpts);
       // A runner can absorb a refused call (verification returns "incomplete"), so a refusal anywhere stops the run.
       if (budgetRefused) stoppedByBudget = true;
-      arms.push({ arm, kind: opts.kind, status: budgetRefused ? "budget_stopped" : "completed", wallClockMs: now() - t0, calls: calls.length - before, capHeadroomUsdBeforeArm: headroomUsd, sectionTimingsMs: run.sectionTimingsMs, usageByModel: run.usageByModel, quality: qualityOf(run.report) });
+      arms.push({ arm, kind: opts.kind, status: budgetRefused ? "budget_stopped" : "completed", wallClockMs: now() - t0, calls: calls.length - before, capHeadroomUsdBeforeArm: headroomUsd, sectionTimingsMs: run.sectionTimingsMs, usageByModel: run.usageByModel, quality: qualityOf(run.report), ...(opts.saveFindings ? { findings: findingIdentities(run.report) } : {}) });
     } catch (error: any) {
       const budget = error?.code === "ANALYSIS_BUDGET_EXHAUSTED" || budgetRefused;
       if (budget) stoppedByBudget = true;

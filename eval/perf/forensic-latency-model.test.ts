@@ -64,3 +64,37 @@ describe(`Forensic latency model (${MEASUREMENT_KIND}; not a production measurem
     expect(at6.modelledSeconds).toBeLessThanOrEqual(at3.modelledSeconds + 2);
   }, 30_000);
 });
+
+// Measured per-call durations from the REAL Stage 1 compact run (2026-11-28, claude-opus-5, 12.9 KB synthetic affidavit,
+// ../paid-comparison-stage1.json). The schedule below is SIMULATED on the real scheduler. The split red-flag half is an
+// ESTIMATE: about 3 s to first token plus half of the measured 3,353 output tokens at the measured ~96 tokens/s.
+const MEASURED_COMPACT_SECONDS: Record<string, number> = {
+  "section:redFlags": 37.4, "section:chronology": 33.1, "section:guidance": 28.8, "section:timeline": 19.6,
+  "section:overview": 20.6, "section:thresholds": 14.8, forensic_verification: 18.5,
+  "section:redFlags:part1": 20.5, "section:redFlags:part2": 20.5,
+};
+
+async function simulateCompact(maxConcurrency: number, redFlagParts?: 2) {
+  const t0 = Date.now();
+  const generate = async (options: GenParams) => {
+    const stage = options.stage!;
+    await new Promise((r) => setTimeout(r, (MEASURED_COMPACT_SECONDS[stage] ?? 0) * MS_PER_SECOND));
+    const key = stage.startsWith("section:redFlags") ? "section:redFlags" : stage;
+    const body = stage === "forensic_verification" ? completeVerification(SECTIONS[stage] as any, options) : SECTIONS[key] ?? {};
+    return { text: JSON.stringify(body), model: "simulated", durationMs: 0, stopReason: "end_turn" };
+  };
+  await runSectionedAnalysis({ mode: "full", documentText: DOC, primaryModel: "simulated", verificationModel: "simulated", requestId: `latency-compact-${maxConcurrency}-${redFlagParts ?? 1}`, deadlineAt: Date.now() + 120_000, generate, maxConcurrency, ...(redFlagParts ? { redFlagParts } : {}) });
+  return Math.round((Date.now() - t0) / MS_PER_SECOND);
+}
+
+describe(`Forensic compact latency model from REAL per-call timings (${MEASURED_COMPACT_SECONDS ? "SIMULATED schedule" : ""})`, () => {
+  it("reproduces the measured 58 s, and shows the split red-flag path is the remaining lever", async () => {
+    const compact3 = await simulateCompact(3);
+    const compact6 = await simulateCompact(6);
+    const split6 = await simulateCompact(6, 2);
+    console.info(JSON.stringify({ tag: "[FORENSIC_COMPACT_MODEL]", kind: "SIMULATED", measuredRealCompactSeconds: 58.1, compact3, compact6, split6 }));
+    expect(Math.abs(compact3 - 58)).toBeLessThanOrEqual(4); // the model matches the real run
+    expect(compact6).toBeGreaterThanOrEqual(53); // concurrency alone: redFlags 37.4 + verification 18.5
+    expect(split6).toBeLessThan(compact6 - 10); // split: ~20.5 + 18.5 against chronology 33.1
+  }, 30_000);
+});

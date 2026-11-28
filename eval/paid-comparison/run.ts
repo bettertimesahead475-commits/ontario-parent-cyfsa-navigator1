@@ -9,11 +9,11 @@ import path from "node:path";
 import { createCloudflareGenerateFn } from "../../functions/api/_analyzer-model-adapter";
 import { ARMS, assertAuthorized, runComparison, type ArmId } from "./harness";
 
-export function parseArgs(argv: string[]): { doc: string; out: string; cap: number; arms: ArmId[]; model: string; syntheticConfirmed: boolean } {
+export function parseArgs(argv: string[]): { doc: string; out: string; cap: number; arms: ArmId[]; model: string; syntheticConfirmed: boolean; saveFindings: boolean } {
   const get = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
   const arms = (get("arms") ?? "sectioned-standard,sectioned-compact,consolidated").split(",").map((a) => a.trim()) as ArmId[];
   for (const a of arms) if (!(a in ARMS)) throw new Error(`Unknown arm ${a}`);
-  return { doc: get("doc") ?? "", out: get("out") ?? "", cap: Number(get("cap")), arms, model: get("model") ?? "claude-opus-5", syntheticConfirmed: argv.includes("--synthetic-document") };
+  return { doc: get("doc") ?? "", out: get("out") ?? "", cap: Number(get("cap")), arms, model: get("model") ?? "claude-opus-5", syntheticConfirmed: argv.includes("--synthetic-document"), saveFindings: argv.includes("--save-findings") };
 }
 
 /** Results and documents stay out of the repository (control 5). */
@@ -30,7 +30,7 @@ async function main() {
   assertOutsideRepo(args.out, process.cwd());
   const documentText = readFileSync(args.doc, "utf8");
   const generate = createCloudflareGenerateFn({ ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, ANTHROPIC_API_URL: process.env.ANTHROPIC_API_URL });
-  const result = await runComparison({ kind: "REAL", arms: args.arms, documentText, generate, model: args.model, capUsd: args.cap });
+  const result = await runComparison({ kind: "REAL", arms: args.arms, documentText, generate, model: args.model, capUsd: args.cap, saveFindings: args.saveFindings && args.syntheticConfirmed });
   writeFileSync(args.out, JSON.stringify({ ...result, documentChars: documentText.length, model: args.model, ranAt: new Date().toISOString() }, null, 2));
   console.log(JSON.stringify({ kind: result.kind, spentUsd: result.spentUsd, capUsd: result.capUsd, arms: result.arms.map((a) => ({ arm: a.arm, status: a.status, wallClockMs: a.wallClockMs, calls: a.calls })) }));
 }
