@@ -1098,8 +1098,40 @@ export function mergeRedFlagParts(parts: any[][], max: number): any[] {
     .map(({ f }, i) => ({ ...f, id: `rf${i + 1}` }));
 }
 
+/** One verification record for the two halves: completed only if both completed; counts add up; reasons are kept. */
+export function combineVerificationResults(results: Record<string, any>[]): Record<string, any> {
+  const completed = results.every((r) => r.status === "completed");
+  const checked = results.reduce((n, r) => n + (Number(r.checkedFindings) || 0), 0);
+  const total = results.reduce((n, r) => n + (Number(r.totalFindings ?? r.checkedFindings) || 0), 0);
+  const assessments = results.map((r) => r.overallAssessment).filter((t) => typeof t === "string" && t.trim());
+  const reasons = results.map((r) => r.reason).filter((t) => typeof t === "string" && t.trim());
+  return {
+    status: completed ? "completed" : "incomplete",
+    checkedFindings: checked,
+    totalFindings: total,
+    ...(assessments.length ? { overallAssessment: assessments.join(" ") } : {}),
+    ...(completed ? {} : { reason: reasons.join(" ") || "Independent verification did not complete for every finding." }),
+    durationMs: Math.max(...results.map((r) => Number(r.durationMs) || 0)),
+    parts: results.length,
+  };
+}
+
+/** Never more than one CRITICAL per document (re-applied after the verified halves are merged). */
+function capCritical(flags: any[]): void {
+  let seen = false;
+  for (const f of flags) {
+    if (!f || f.severity !== "CRITICAL") continue;
+    if (seen) f.severity = "Worth Raising With Counsel";
+    seen = true;
+  }
+}
+
 /** Red flags as two parallel calls (see SectionRunOptions.redFlagParts). Either part failing fails the section. */
-export async function runRedFlagsInParts(opts: SectionRunOptions, usage: SectionRunResult["usageByModel"]): Promise<{ value: Record<string, any>; attempts: number }> {
+export async function runRedFlagsInParts(
+  opts: SectionRunOptions,
+  usage: SectionRunResult["usageByModel"],
+  onPart?: (part: 1 | 2, flags: any[]) => void
+): Promise<{ value: Record<string, any>; attempts: number }> {
   const cut = documentMidpoint(opts.documentText);
   const marker = opts.documentText.slice(cut, cut + 120).split("\n")[0].trim().slice(0, 90);
   const perPart = 6;
@@ -1108,8 +1140,14 @@ export async function runRedFlagsInParts(opts: SectionRunOptions, usage: Section
     (n === 1 ? "Part 1 is everything before that paragraph." : "Part 2 is that paragraph and everything after it.") +
     ` Read the whole document for context, but report only red flags whose phraseDetected lies in Part ${n}: at most ${perPart}, the most significant in that part. ` +
     `If Part ${n} contains no red flags, return an empty array.`;
-  const [a, b] = await Promise.all(([1, 2] as const).map((n) =>
-    runOneSection("redFlags", opts, usage, { promptSuffix: suffix(n), stage: `section:redFlags:part${n}` })));
+  const [a, b] = await Promise.all(([1, 2] as const).map(async (n) => {
+    const r = await runOneSection("redFlags", opts, usage, { promptSuffix: suffix(n), stage: `section:redFlags:part${n}` });
+    // Part-local ids (a1.., b1..) keep verdicts and audit entries of the two halves apart until the final merge.
+    const prefix = n === 1 ? "a" : "b";
+    r.value.redFlags = (r.value.redFlags ?? []).map((f: any, i: number) => ({ ...f, id: prefix + (i + 1) }));
+    onPart?.(n, r.value.redFlags);
+    return r;
+  }));
   const redFlags = mergeRedFlagParts([a.value.redFlags ?? [], b.value.redFlags ?? []], 10);
   return { value: { ...a.value, redFlags }, attempts: Math.max(a.attempts, b.attempts) };
 }
@@ -1150,7 +1188,28 @@ export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<Sec
   const wantsVerification = opts.mode === "full" && Boolean(opts.verificationModel);
   const verificationInputs = new Set(["redFlags", "thresholds"]);
   let verificationTask: Promise<{ result: Record<string, any>; subset: Record<string, any> }> | null = null;
+  // With the red-flag fan-out, each half is verified as soon as it and the thresholds exist (thresholds go with the
+  // first half to start, so they are verified once). Falls back to one verification when red flags come from a checkpoint.
+  const splitVerification = wantsVerification && opts.redFlagParts === 2 && keys.includes("redFlags");
+  const pendingParts: any[][] = [];
+  const partTasks: Promise<{ result: Record<string, any>; subset: Record<string, any> }>[] = [];
+  let thresholdsAssigned = false;
+  const startPartVerifications = () => {
+    if (!splitVerification || outcomes.length > 0) return;
+    const thresholdsReady = "thresholds" in sectionTimingsMs || (report.thresholdAnalysis !== undefined && "thresholdAnalysis" in (opts.initialSections || {}));
+    if (!thresholdsReady) return;
+    while (pendingParts.length > 0) {
+      const flags = pendingParts.shift()!;
+      const subset: Record<string, any> = structuredClone({ redFlags: flags, thresholdAnalysis: thresholdsAssigned ? [] : report.thresholdAnalysis ?? [] });
+      thresholdsAssigned = true;
+      applyReportGuards(subset, opts.documentText, { skipComplianceMatrix: true });
+      if (partTasks.length === 0) opts.onVerificationStart?.();
+      console.info('[FORENSIC_VERIFICATION_STARTED]', JSON.stringify({ elapsedMs: now() - started, part: partTasks.length + 1 }));
+      partTasks.push(runForensicVerification(subset, opts, usageByModel).then((result) => ({ result, subset })));
+    }
+  };
   const maybeStartVerification = () => {
+    if (splitVerification) { startPartVerifications(); return; }
     if (!wantsVerification || verificationTask !== null || outcomes.length > 0) return;
     const have = (k: string) => k in sectionTimingsMs || (k === "redFlags" ? report.redFlags !== undefined && "redFlags" in (opts.initialSections || {}) : report.thresholdAnalysis !== undefined && "thresholdAnalysis" in (opts.initialSections || {}));
     if (![...verificationInputs].every(have)) return;
@@ -1169,7 +1228,7 @@ export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<Sec
       console.info(opts.mode === "full" ? '[FORENSIC_SECTION_STARTED]' : '[QUICK_SECTION_STARTED]', JSON.stringify({ section: key, elapsedMs: now() - started }));
       try {
         const { value, attempts: n } = key === "redFlags" && opts.mode === "full" && opts.redFlagParts === 2
-          ? await runRedFlagsInParts(opts, usageByModel)
+          ? await runRedFlagsInParts(opts, usageByModel, splitVerification ? (_n, flags) => { pendingParts.push(flags); startPartVerifications(); } : undefined)
           : await runOneSection(key, opts, usageByModel);
         sectionTimingsMs[key] = now() - started;
         attempts[key] = n;
@@ -1190,7 +1249,27 @@ export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<Sec
   if (failure) {
     // Never leave an in-flight verification dangling; its outcome is discarded with the failed run.
     if (verificationTask !== null) await (verificationTask as Promise<unknown>).catch(() => undefined);
+    await Promise.all(partTasks.map((t) => t.catch(() => undefined)));
     throw failure;
+  }
+
+  if (splitVerification) {
+    startPartVerifications(); // thresholds finished after both halves
+    const parts = await Promise.all(partTasks);
+    const withThresholds = parts.find((p) => Array.isArray(p.subset.thresholdAnalysis) && p.subset.thresholdAnalysis.length > 0) ?? parts[0];
+    const merged = mergeRedFlagParts(parts.map((p) => p.subset.redFlags ?? []), 10);
+    capCritical(merged);
+    report.redFlags = merged;
+    report.thresholdAnalysis = withThresholds?.subset.thresholdAnalysis ?? report.thresholdAnalysis;
+    const unsupported = parts.flatMap((p) => p.subset.auditTrail?.unsupportedFindings ?? []);
+    for (const p of parts) if (p.subset.auditTrail) report.auditTrail = { ...(report.auditTrail || {}), ...p.subset.auditTrail };
+    if (unsupported.length) report.auditTrail = { ...(report.auditTrail || {}), unsupportedFindings: unsupported };
+    report.forensicVerification = combineVerificationResults(parts.map((p) => p.result));
+    applyCitationGuards(report, { skipThresholds: true });
+    if (!opts.skipComplianceMatrix && !report.complianceMatrix) {
+      try { report.complianceMatrix = buildComplianceMatrixFromReport(report, opts.documentText); } catch { /* matrix is optional */ }
+    }
+    return { report, usageByModel, sectionTimingsMs, attempts };
   }
 
   if (wantsVerification) {

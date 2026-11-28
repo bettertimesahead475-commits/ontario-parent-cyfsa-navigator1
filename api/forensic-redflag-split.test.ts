@@ -90,3 +90,65 @@ describe("ANALYZER_FORENSIC_REDFLAG_PARTS=2", () => {
     expect(src).toContain("...(env.ANALYZER_FORENSIC_REDFLAG_PARTS === '2' ? { redFlagParts: 2 as const } : {}),");
   });
 });
+
+describe("per-part verification with the red-flag fan-out", () => {
+  function timedProvider(opts: { part2DelayMs?: number; verdictFor?: (id: string) => string; failPart2Verification?: boolean; criticalBoth?: boolean } = {}) {
+    const t0 = Date.now();
+    const events: { stage: string; at: number; findingIds: string[]; thresholds: number }[] = [];
+    const generate = async (options: GenParams) => {
+      const stage = options.stage!;
+      const text = options.messages[0].content[0].text as string;
+      if (stage === "section:redFlags:part2") await new Promise((r) => setTimeout(r, opts.part2DelayMs ?? 0));
+      let body: unknown = SECTIONS[stage] ?? {};
+      const sev = opts.criticalBoth ? "CRITICAL" : "Worth Raising With Counsel";
+      if (stage === "section:redFlags:part1") body = { redFlags: [flag("rf1", "relayed to me by the intake worker", sev), flag("rf2", "An anonymous caller reported yelling")] };
+      if (stage === "section:redFlags:part2") body = { redFlags: [flag("rf1", "The photograph is undated", sev), flag("rf2", "does not state the level")] };
+      if (stage === "forensic_verification") {
+        const findings = JSON.parse(text.slice(text.indexOf("<findings>") + 10, text.indexOf("</findings>")));
+        const ids: string[] = findings.redFlags.map((f: any) => f.id);
+        events.push({ stage, at: Date.now() - t0, findingIds: ids, thresholds: findings.thresholdAnalysis.length });
+        if (opts.failPart2Verification && ids.some((id) => id.startsWith("b"))) return { text: "not json", model: "v", durationMs: 0, stopReason: "end_turn" };
+        body = completeVerification({ findings: ids.map((id) => ({ id, verdict: opts.verdictFor?.(id) ?? "SUPPORTED", recommendedSeverity: sev, note: "n" })), thresholds: [], overallAssessment: `ok ${ids.join(",")}` }, options);
+      } else {
+        events.push({ stage, at: Date.now() - t0, findingIds: [], thresholds: 0 });
+      }
+      return { text: JSON.stringify(body), model: "m", durationMs: 0, stopReason: "end_turn" };
+    };
+    return { generate, events };
+  }
+
+  it("verifies each half as soon as it is ready; thresholds are verified once; the record covers every finding", async () => {
+    const p = timedProvider({ part2DelayMs: 60 });
+    const run = await runSectionedAnalysis({ ...base(p.generate), redFlagParts: 2, maxConcurrency: 6 });
+    const verifications = p.events.filter((e) => e.stage === "forensic_verification");
+    expect(verifications).toHaveLength(2);
+    const thresholdCount = run.report.thresholdAnalysis.length;
+    expect(thresholdCount).toBeGreaterThan(0);
+    expect(verifications.map((v) => v.thresholds).sort((x, y) => x - y)).toEqual([0, thresholdCount]); // verified exactly once
+    const part2Done = p.events.find((e) => e.stage === "section:redFlags:part2")!.at;
+    expect(verifications[0].at).toBeLessThan(part2Done + 1); // part 1 was being verified while part 2 still ran
+    expect(run.report.forensicVerification).toMatchObject({ status: "completed", checkedFindings: 4 + thresholdCount, totalFindings: 4 + thresholdCount, parts: 2 });
+    expect(run.report.redFlags.map((f: any) => f.id)).toEqual(["rf1", "rf2", "rf3", "rf4"]);
+    expect(run.report.redFlags.every((f: any) => f.forensicVerification?.verdict === "SUPPORTED" && f.quoteVerified === true)).toBe(true);
+  });
+
+  it("a finding judged UNSUPPORTED in one half is removed and kept in the audit trail", async () => {
+    const p = timedProvider({ verdictFor: (id) => (id === "b2" ? "UNSUPPORTED" : "SUPPORTED") });
+    const run = await runSectionedAnalysis({ ...base(p.generate), redFlagParts: 2, maxConcurrency: 6 });
+    expect(run.report.redFlags.map((f: any) => f.phraseDetected)).not.toContain("does not state the level");
+    expect(run.report.auditTrail?.unsupportedFindings?.map((f: any) => f.phraseDetected)).toContain("does not state the level");
+  });
+
+  it("keeps at most one CRITICAL across both halves", async () => {
+    const p = timedProvider({ criticalBoth: true });
+    const run = await runSectionedAnalysis({ ...base(p.generate), redFlagParts: 2, maxConcurrency: 6 });
+    expect(run.report.redFlags.filter((f: any) => f.severity === "CRITICAL")).toHaveLength(1);
+  });
+
+  it("if one half's verification does not complete, the combined record is incomplete and says why", async () => {
+    const p = timedProvider({ failPart2Verification: true });
+    const run = await runSectionedAnalysis({ ...base(p.generate), redFlagParts: 2, maxConcurrency: 6 });
+    expect(run.report.forensicVerification.status).toBe("incomplete");
+    expect(String(run.report.forensicVerification.reason)).toMatch(/verif/i);
+  });
+});
