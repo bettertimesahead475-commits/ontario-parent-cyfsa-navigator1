@@ -60,7 +60,8 @@ function setup(h: () => Harness) {
   const approve = (ref: string, plan = 'Premium') => admin('payments/approve', { referenceNumber: ref, amountReceived: PRICES[plan] });
   const reissue = (ref: string) => admin('payments/reissue-code', { referenceNumber: ref, reason: 'customer lost the code' });
   const refund = (ref: string) => admin('payments/refund', { referenceNumber: ref, reason: 'customer requested a refund' });
-  const restore = (sessionId: string) => admin('credits/restore', { sessionId, credits: 1, reason: 'restore a used credit' });
+  // expectedUsed is the balance the admin saw; the restore refuses if it changed (stale-restore guard, #202).
+  const restore = (sessionId: string, expectedUsed: number) => admin('credits/restore', { sessionId, credits: 1, expectedUsed, reason: 'restore a used credit' });
   const sessions = () => h().q<{ id: string; tier: string; expires_at: Date; revoked_at: Date | null }>(
     'select id, tier, expires_at, revoked_at from public.navigator_paid_sessions where firebase_uid = $1 order by issued_at', [uid]);
   const live = async () => (await sessions()).filter((s) => !s.revoked_at && s.expires_at.getTime() > Date.now());
@@ -445,7 +446,9 @@ describe.skipIf(!enabled)('Migration E through PostgREST and the payment handler
     await t.noOverlap();
   });
 
-  it('reproduces the approval/refund race: approval can issue a live code after refund has finished', async () => {
+  // Formerly "reproduces the approval/refund race" (the defect: approval issued a live code after the refund finished).
+  // Fixed by the post-insert settlement guard (#191 sentinel); this now asserts the fix through the real handlers.
+  it('approval racing a refund that finishes first: the new code is cancelled, approval is refused, nothing activates', async () => {
     const ref = await t.order();
     const gate = t.gate((hop) => hop.method === 'POST' && hop.target === 'access_codes');
     const approving = t.approve(ref);
@@ -458,33 +461,48 @@ describe.skipIf(!enabled)('Migration E through PostgREST and the payment handler
       gate.release();
     }
     const approval = await approving;
-    expect(approval.status).toBe(200);
-    expect(await t.redeemableCodes(ref)).toBe(1);
+    expect(approval.status).toBe(409);
+    expect(approval.body.code).toBe('PAYMENT_REFUNDED');
+    expect(approval.body.accessCode).toBeUndefined();
+    expect(await t.redeemableCodes(ref)).toBe(0);
     expect((await t.claim(ref)).body.code).toBe('ORDER_CLOSED');
-    expect((await t.activate(approval.body.accessCode)).status).toBe(200);
-    expect(await t.live()).toHaveLength(1);
+    expect(await t.live()).toHaveLength(0);
   });
 
-  it('reproduces a manual restore racing a new reserve: a finalized analysis can be left uncharged', async () => {
+  // Formerly "reproduces a manual restore racing a new reserve" (the defect: a restore read the balance, a reservation
+  // landed, and the restore's write left a finalized analysis uncharged). Fixed by #202: paid_restore_credits is one
+  // serialized call that refuses while a reservation is pending and refuses a stale displayed balance.
+  it('manual restore cannot leave an analysis uncharged: refused while a reservation is pending or the balance is stale', async () => {
     const ref = await t.order();
     expect((await t.activate((await t.approve(ref)).body.accessCode)).status).toBe(200);
     const [session] = await t.live();
-    const gate = t.gate((hop) => hop.method === 'GET' && hop.target === 'free_usage' && hop.search.get('email')?.startsWith('like.') === true, 'after');
-    const restoring = t.restore(session.id);
-    await gate.reached;
-    try {
-      const [reservation] = await h.q<{ status: string }>(
-        "select public.paid_reserve_credit($1,'new-request','total',5,now(),'15 minutes','60 seconds')->>'status' as status", [session.id]);
-      expect(reservation.status).toBe('reserved');
-    } finally {
-      gate.release();
-    }
-    const result = await restoring;
-    expect(result.status).toBe(200);
-    expect(result.body.creditsRestored).toBe(1);
-    expect(await h.q("select public.paid_finalize_credit($1,'new-request',now())->>'status' as status", [session.id]))
-      .toEqual([{ status: 'consumed' }]);
-    expect(await h.q('select analyses_used from public.free_usage where uid = $1', [`paid_session_${session.id}_total`]))
-      .toEqual([{ analyses_used: 0 }]);
+    const counter = `paid_session_${session.id}_total`;
+    const used = async () => (await h.q<{ analyses_used: number }>('select analyses_used from public.free_usage where uid = $1', [counter]))[0]?.analyses_used ?? 0;
+    const reserve = async (request: string) => (await h.q<{ r: { status: string; reservation_id: string } }>(
+      "select public.paid_reserve_credit($1,$2,'total',5,now(),'15 minutes','60 seconds') as r", [session.id, request]))[0].r;
+    expect((await reserve('done-1')).status).toBe('reserved');
+    expect(await h.q("select public.paid_finalize_credit($1,'done-1',now())->>'status' as status", [session.id])).toEqual([{ status: 'consumed' }]);
+    const afterFinalize = await used();
+    expect(afterFinalize).toBeGreaterThanOrEqual(1);
+
+    const pending = await reserve('pending-1');
+    expect(pending.status).toBe('reserved');
+    const duringReservation = await used();
+    const refusedPending = await t.restore(session.id, duringReservation);
+    expect(refusedPending.status).toBe(409);
+    expect(refusedPending.body.code).toBe('RESERVATION_PENDING');
+    expect(await used()).toBe(duringReservation);
+    await h.q("select public.paid_release_credit($1,'pending-1',$2,now())", [session.id, pending.reservation_id]);
+    expect(await used()).toBe(afterFinalize);
+
+    const stale = await t.restore(session.id, afterFinalize + 3);
+    expect(stale.status).toBe(409);
+    expect(stale.body.code).toBe('CONCURRENT_UPDATE');
+    expect(await used()).toBe(afterFinalize);
+
+    const restored = await t.restore(session.id, afterFinalize);
+    expect(restored.status).toBe(200);
+    expect(restored.body.creditsRestored).toBe(1);
+    expect(await used()).toBe(afterFinalize - 1);
   });
 });
