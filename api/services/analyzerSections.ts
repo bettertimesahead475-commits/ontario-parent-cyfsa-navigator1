@@ -541,7 +541,7 @@ export const SECTION_SPECS: Record<SectionKey, SectionSpec> = {
       `At most ${mode === "fast" ? 6 : 10} red flags - choose the most significant. ` +
       "phraseDetected must be copied verbatim from the document (an exact, contiguous passage, as short as still decisive); never paraphrase inside it. " +
       "Be terse: explanation at most 2 sentences (at most 45 words); verifyRequirement one clause (at most 15 words); " +
-      "parentActionStep at most 12 words; legalReference only the statute and section (for example \"CYFSA s. 74(2)\"), no commentary; " +
+      "parentActionStep at most 12 words; legalReference follows its schema rule (a section only if verified, otherwise the unverified notice), with no added commentary; " +
       "locationInDocument only the page or paragraph label (at most 6 words). " +
       "If the document contains no red flags, return an empty array.",
     validate: (raw, mode) => validateRedFlags(raw, mode),

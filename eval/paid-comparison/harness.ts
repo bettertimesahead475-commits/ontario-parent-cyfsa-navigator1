@@ -40,6 +40,8 @@ export interface ArmResult {
   errorCode?: string;
   wallClockMs: number;
   calls: number;
+  /** Cap minus committed spend (settled + open reservations) when the arm started. */
+  capHeadroomUsdBeforeArm?: number;
   sectionTimingsMs?: Record<string, number>;
   usageByModel?: SectionRunResult["usageByModel"];
   quality?: QualityMetrics;
@@ -52,6 +54,8 @@ export interface QualityMetrics {
   verdicts: Record<string, number>;
   removedByVerification: number;
   citationStatuses: Record<string, number>;
+  thresholdCitationStatuses: Record<string, number>;
+  timelineCitationStatuses: Record<string, number>;
   chronologyEntries: number;
   guidanceItems: number;
   thresholds: number;
@@ -61,15 +65,19 @@ export interface QualityMetrics {
 /** Deterministic, text-free quality signals. Scoring of substance is done by the human review, not here. */
 export function qualityOf(report: Record<string, any>): QualityMetrics {
   const flags: any[] = Array.isArray(report.redFlags) ? report.redFlags : [];
+  const removed: any[] = Array.isArray(report.auditTrail?.unsupportedFindings) ? report.auditTrail.unsupportedFindings : [];
   const count = (values: unknown[]) => values.reduce<Record<string, number>>((acc, v) => { const k = String(v ?? "none"); acc[k] = (acc[k] ?? 0) + 1; return acc; }, {});
   const len = (v: unknown) => (v === undefined ? 0 : JSON.stringify(v).length);
   return {
     redFlags: flags.length,
     quotesVerified: flags.filter((f) => f.quoteVerified === true).length,
     verificationStatus: report.forensicVerification?.status ?? null,
-    verdicts: count(flags.map((f) => f.forensicVerification?.verdict)),
-    removedByVerification: Array.isArray(report.auditTrail) ? report.auditTrail.length : 0,
-    citationStatuses: count(flags.map((f) => f.citationStatus ?? f.legalReferenceStatus)),
+    // Findings verification judged UNSUPPORTED are moved out of redFlags into auditTrail.unsupportedFindings.
+    verdicts: count([...flags.map((f) => f.forensicVerification?.verdict), ...removed.map(() => "UNSUPPORTED")]),
+    removedByVerification: removed.length,
+    citationStatuses: count(flags.map((f) => f.citationStatus)),
+    thresholdCitationStatuses: count((Array.isArray(report.thresholdAnalysis) ? report.thresholdAnalysis : []).map((t: any) => t.citationStatus)),
+    timelineCitationStatuses: count((Array.isArray(report.proceduralTimelineViolations) ? report.proceduralTimelineViolations : []).map((t: any) => t.citationStatus)),
     chronologyEntries: Array.isArray(report.chronology) ? report.chronology.length : 0,
     guidanceItems: ["whatToVerify", "whatToAskALawyer", "whatIsMissing", "lawyerCaseBrief"].reduce((n, k) => n + (Array.isArray(report[k]) ? report[k].length : 0), 0),
     thresholds: Array.isArray(report.thresholdAnalysis) ? report.thresholdAnalysis.length : 0,
@@ -107,7 +115,11 @@ export interface ComparisonResult {
   calls: CallRecord[];
 }
 
+/** Only the production Forensic model: its thinking can be disabled, so max_tokens is the true output bound. */
+export const ALLOWED_MODELS = new Set(["claude-opus-5"]);
+
 export async function runComparison(opts: ComparisonOptions): Promise<ComparisonResult> {
+  if (!ALLOWED_MODELS.has(opts.model)) throw new Error(`Refused: model ${opts.model} is not approved for the paid comparison.`);
   const now = opts.now ?? (() => Date.now());
   const owner = "paid-comparison";
   const store = createMemoryLedgerStore({ currentOwner: () => owner });
@@ -115,19 +127,23 @@ export async function runComparison(opts: ComparisonOptions): Promise<Comparison
   const limits = { maxDeliveries: 1, cumulativeDeadlineMs: 60 * 60 * 1000, maxInputTokens: 10_000_000, maxOutputTokens: 10_000_000, maxCostUsd: opts.capUsd };
   const budgeted = withJobBudget(opts.generate, { store, jobId, workerToken: owner, limits, now });
   const calls: CallRecord[] = [];
+  const committedUsd = () => { const st = store.snapshot(jobId); return st ? committed(st).costUsd : 0; };
   const arms: ArmResult[] = [];
   let stoppedByBudget = false;
 
   for (const arm of opts.arms) {
     if (stoppedByBudget) { arms.push({ arm, kind: opts.kind, status: "not_run", wallClockMs: 0, calls: 0 }); continue; }
     const before = calls.length;
+    let budgetRefused = false;
+    const headroomUsd = opts.capUsd - committedUsd();
     const recording: GenerateFn = async (params, model) => {
       const startMs = now();
       try {
-        const r = await budgeted(params, model);
+        const r = await budgeted({ ...params, retries: 0 }, model);
         calls.push({ arm, stage: params.stage ?? "unknown", model: r.model ?? model, startMs, durationMs: now() - startMs, inputTokens: r.usage?.input_tokens ?? null, outputTokens: r.usage?.output_tokens ?? null, stopReason: r.stopReason ?? null, outcome: "ok" });
         return r;
       } catch (error: any) {
+        if (error?.code === "ANALYSIS_BUDGET_EXHAUSTED") budgetRefused = true;
         calls.push({ arm, stage: params.stage ?? "unknown", model, startMs, durationMs: now() - startMs, inputTokens: null, outputTokens: null, stopReason: null, outcome: "error", errorCode: error?.code ?? error?.name ?? "ERROR" });
         throw error;
       }
@@ -141,11 +157,13 @@ export async function runComparison(opts: ComparisonOptions): Promise<Comparison
     const t0 = now();
     try {
       const run = spec.pipeline === "consolidated" ? await runConsolidatedForensic(runOpts) : await runSectionedAnalysis(runOpts);
-      arms.push({ arm, kind: opts.kind, status: "completed", wallClockMs: now() - t0, calls: calls.length - before, sectionTimingsMs: run.sectionTimingsMs, usageByModel: run.usageByModel, quality: qualityOf(run.report) });
+      // A runner can absorb a refused call (verification returns "incomplete"), so a refusal anywhere stops the run.
+      if (budgetRefused) stoppedByBudget = true;
+      arms.push({ arm, kind: opts.kind, status: budgetRefused ? "budget_stopped" : "completed", wallClockMs: now() - t0, calls: calls.length - before, capHeadroomUsdBeforeArm: headroomUsd, sectionTimingsMs: run.sectionTimingsMs, usageByModel: run.usageByModel, quality: qualityOf(run.report) });
     } catch (error: any) {
-      const budget = error?.code === "ANALYSIS_BUDGET_EXHAUSTED";
+      const budget = error?.code === "ANALYSIS_BUDGET_EXHAUSTED" || budgetRefused;
       if (budget) stoppedByBudget = true;
-      arms.push({ arm, kind: opts.kind, status: budget ? "budget_stopped" : "failed", errorCode: error?.code ?? error?.name ?? "ERROR", wallClockMs: now() - t0, calls: calls.length - before });
+      arms.push({ arm, kind: opts.kind, status: budget ? "budget_stopped" : "failed", errorCode: error?.code ?? error?.name ?? "ERROR", wallClockMs: now() - t0, calls: calls.length - before, capHeadroomUsdBeforeArm: headroomUsd });
     }
   }
   const state = store.snapshot(jobId);

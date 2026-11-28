@@ -99,3 +99,35 @@ describe('provider calls are reserved and settled through the job ledger', () =>
     warn.mockRestore();
   });
 });
+
+describe('the reservation is a true worst case (independent review, 2026-11-28)', () => {
+  const reservedOutput = async (p: Record<string, unknown>, model: string) => {
+    const { store, ctx } = fixture();
+    await started(store);
+    let seen = -1;
+    const generate = vi.fn(async () => { seen = store.snapshot(JOB)!.reservations['call-1'].estOutputTokens; return ok(); }) as any;
+    await withJobBudget(generate, { ...ctx, limits: { ...LIMITS, maxOutputTokens: 1_000_000 } })(p as any, model);
+    return seen;
+  };
+
+  it('covers the thinking headroom the adapter adds for models that cannot disable thinking', async () => {
+    expect(await reservedOutput(params(8000), 'claude-opus-5')).toBe(8000);
+    expect(await reservedOutput(params(8000), 'claude-opus-5-5')).toBe(16000);
+    expect(await reservedOutput({ ...params(8000), enableThinking: true }, 'claude-opus-5')).toBe(16000);
+  });
+
+  it('covers every adapter attempt sent under one reservation', async () => {
+    expect(await reservedOutput({ ...params(8000), retries: 1 }, 'claude-opus-5')).toBe(16000);
+    expect(await reservedOutput({ ...params(8000), retries: 0 }, 'claude-opus-5')).toBe(8000);
+  });
+
+  it('a missing or zero usage report settles at the estimate, never at zero', async () => {
+    const { store, ctx } = fixture();
+    await started(store);
+    const generate = vi.fn(async () => ({ ...ok(), usage: { input_tokens: 0, output_tokens: 0 } })) as any;
+    await withJobBudget(generate, ctx)(params(8000), 'claude-opus-5');
+    const settled = committed(store.snapshot(JOB)!);
+    expect(settled.outputTokens).toBe(8000);
+    expect(settled.inputTokens).toBeGreaterThan(0);
+  });
+});

@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { GenerateFn } from "../../api/services/analyzerSections";
 import { COMPLETE_ANALYSIS, VERIFICATION_RESULT, completeVerification, isVerificationRequest } from "../../api/analyzerTestFixtures";
 import { assertAuthorized, runComparison } from "./harness";
+import { AnalyzerError } from "../../api/services/analyzerErrors";
 import { assertOutsideRepo, parseArgs } from "./run";
 
 const DOC = "SYNTHETIC-DOC-MARKER " + "Page text. The worker stated the child was left alone on March 3, 2026, and no record supports this. ".repeat(150);
@@ -84,5 +85,49 @@ describe("paid run authorisation and data controls", () => {
     expect(a.arms).toEqual(["sectioned-standard", "sectioned-compact", "consolidated"]);
     expect(a.syntheticConfirmed).toBe(false);
     expect(() => parseArgs(["--arms", "sectioned-6x"])).toThrow(/Unknown arm/);
+  });
+});
+
+describe("harness review fixes (2026-11-28)", () => {
+  const FLAG_DOC = DOC + " The school concern was relayed to me by the intake worker.";
+  const withFlags = (verdict: string) => vi.fn(async (params: any) => {
+    const flagged = { ...COMPLETE_ANALYSIS, redFlags: [{ id: "rf1", severity: "Worth Raising With Counsel", category: "Hearsay", evidenceClassification: "HEARSAY", phraseDetected: "relayed to me by the intake worker", explanation: "Second-hand report.", verifyRequirement: "Request intake notes.", legalReference: "CYFSA s. 101", locationInDocument: "Paragraph 3" }] };
+    const body = isVerificationRequest(params)
+      ? completeVerification({ findings: [{ id: "rf1", verdict, recommendedSeverity: "Worth Raising With Counsel", note: "n" }], thresholds: [], overallAssessment: "a" }, params)
+      : flagged;
+    return { text: JSON.stringify(body), usage: { input_tokens: 10, output_tokens: 10 }, model: "claude-opus-5", durationMs: 1, stopReason: "end_turn" };
+  }) as unknown as GenerateFn;
+
+  it("counts findings verification removed as UNSUPPORTED (a lost finding is visible, not zero)", async () => {
+    const r = await runComparison({ kind: "SIMULATED", arms: ["sectioned-standard"], documentText: FLAG_DOC, generate: withFlags("UNSUPPORTED"), model: "claude-opus-5", capUsd: 50 });
+    expect(r.arms[0].quality?.redFlags).toBe(0);
+    expect(r.arms[0].quality?.removedByVerification).toBe(1);
+    expect(r.arms[0].quality?.verdicts.UNSUPPORTED).toBe(1);
+    const kept = await runComparison({ kind: "SIMULATED", arms: ["sectioned-standard"], documentText: FLAG_DOC, generate: withFlags("SUPPORTED"), model: "claude-opus-5", capUsd: 50 });
+    expect(kept.arms[0].quality).toMatchObject({ redFlags: 1, quotesVerified: 1, removedByVerification: 0 });
+    expect(kept.arms[0].quality?.citationStatuses).toBeDefined();
+    expect(kept.arms[0].quality?.thresholdCitationStatuses).toBeDefined();
+  });
+
+  it("a budget refusal absorbed by verification still stops the comparison", async () => {
+    const base = simulated();
+    const generate = vi.fn(async (params: any, model: string) => {
+      if (isVerificationRequest(params)) throw new AnalyzerError("ANALYSIS_BUDGET_EXHAUSTED", 422, "budget", false);
+      return (base as any)(params, model);
+    }) as unknown as GenerateFn;
+    const r = await runComparison({ kind: "SIMULATED", arms: ["sectioned-standard", "consolidated"], documentText: DOC, generate, model: "claude-opus-5", capUsd: 50 });
+    expect(r.arms.map((a) => a.status)).toEqual(["budget_stopped", "not_run"]);
+    expect(r.stoppedByBudget).toBe(true);
+    expect(r.arms[0].capHeadroomUsdBeforeArm).toBe(50);
+  });
+
+  it("refuses any model other than the production Forensic model", async () => {
+    await expect(runComparison({ kind: "SIMULATED", arms: ["sectioned-standard"], documentText: DOC, generate: simulated(), model: "claude-opus-5-5", capUsd: 50 })).rejects.toThrow(/not approved/);
+  });
+
+  it("adapter retries are never sent under one reservation", async () => {
+    const generate = simulated();
+    await runComparison({ kind: "SIMULATED", arms: ["sectioned-standard"], documentText: DOC, generate, model: "claude-opus-5", capUsd: 50 });
+    expect((generate as any).mock.calls.every(([p]: any[]) => p.retries === 0)).toBe(true);
   });
 });

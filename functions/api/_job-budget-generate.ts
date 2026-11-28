@@ -9,6 +9,8 @@ import type { GenerateFn, GenerateResult } from '../../api/services/analyzerSect
 import { AnalyzerError } from '../../api/services/analyzerErrors';
 import { costUsd, reserveCall, settleCall, type BudgetLimits } from '../../shared/analysisBudget';
 import { mutateLedger, type LedgerStore } from './_job-usage-ledger';
+import { effectiveMaxTokens } from './_analyzer-model-adapter';
+import { resolveAnthropicWireModel } from '../../api/services/analyzerModels';
 
 export interface JobBudgetContext {
   store: LedgerStore;
@@ -37,8 +39,12 @@ export function withJobBudget(generate: GenerateFn, ctx: JobBudgetContext): Gene
   const newId = ctx.newId ?? (() => crypto.randomUUID());
   return async (params, model): Promise<GenerateResult> => {
     const id = newId();
-    const estInputTokens = estimateInputTokens(params);
-    const estOutputTokens = params.max_tokens ?? 8192;
+    // The adapter may re-send the request (`retries`) under this one reservation and adds thinking headroom to
+    // max_tokens on some models, so the worst case covers every attempt at the output cap actually sent.
+    const attempts = 1 + Math.max(0, Math.floor(params.retries ?? 0));
+    const wireModel = resolveAnthropicWireModel(model);
+    const estInputTokens = estimateInputTokens(params) * attempts;
+    const estOutputTokens = effectiveMaxTokens(wireModel, params.max_tokens, Boolean((params as { enableThinking?: boolean }).enableThinking)) * attempts;
     const estCostUsd = costUsd(model, estInputTokens, estOutputTokens);
     const reserved = await mutateLedger(ctx.store, ctx.jobId, ctx.workerToken, (s) =>
       reserveCall(s, { id, stage: params.stage ?? 'unknown', model, estInputTokens, estOutputTokens, estCostUsd }, now(), ctx.limits)
@@ -61,8 +67,10 @@ export function withJobBudget(generate: GenerateFn, ctx: JobBudgetContext): Gene
       await settle({ inputTokens: estInputTokens, outputTokens: estOutputTokens, costUsd: estCostUsd });
       throw error;
     }
-    const inputTokens = result.usage?.input_tokens ?? estInputTokens;
-    const outputTokens = result.usage?.output_tokens ?? estOutputTokens;
+    // A missing or zero usage report (e.g. the stream's usage event never arrived) settles at the estimate, never at 0.
+    const reported = (value: number | undefined, estimate: number) => (typeof value === 'number' && value > 0 ? value : estimate);
+    const inputTokens = reported(result.usage?.input_tokens, estInputTokens);
+    const outputTokens = reported(result.usage?.output_tokens, estOutputTokens);
     await settle({ inputTokens, outputTokens, costUsd: costUsd(model, inputTokens, outputTokens) });
     return result;
   };
