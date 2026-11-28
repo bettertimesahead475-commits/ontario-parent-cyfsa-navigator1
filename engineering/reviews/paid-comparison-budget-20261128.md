@@ -4,6 +4,53 @@
 plan is withdrawn as directed. This revision replaces it with a smaller staged comparison and a hard ceiling that counts
 retries and queue redeliveries.
 
+## Current proposal (supersedes sections 1, 5 and 6 below; 2026-11-28, Claude): Stage 1, one document, three arms, USD 5 cap
+
+**Status: NOT AUTHORISED. Nothing has been run against a paid provider.**
+
+**Arms.** One run each. No concurrency arm: the simulation shows 3 → 6 saves about 6 s.
+
+| Arm | What runs |
+|---|---|
+| `sectioned-standard` | Production today |
+| `sectioned-compact` | `ANALYZER_FORENSIC_OUTPUT=compact` (same keys, items, guards and verification; shorter prose) |
+| `consolidated` | `ANALYZER_FORENSIC_PIPELINE=consolidated` |
+
+Code analysis predicts consolidated is slower, because all output comes from one serial stream and verification runs strictly after it. It is included to confirm that.
+
+**Document and model.** `eval/paid-comparison/synthetic-affidavit-13k.txt`: synthetic, 12.9 KB, close to the 14.7 KB incident document. Model `claude-opus-5`, as in production.
+
+**Harness.** `eval/paid-comparison/` builds the section 6 controls.
+- A shared spend guard (`withJobBudget` and an in-memory ledger) reserves each call's worst case before sending it, so a call that would pass the cap is never sent.
+- Pipelines are called directly: no queue, no cross-arm fallback, and a budget refusal stops the whole comparison.
+- It records per-call provider usage and timings, plus `sectionTimingsMs`.
+- Its quality metrics contain no text: red flags, verified quotes, verification verdicts and removals, citation statuses, and item counts.
+- Results are labelled `REAL`, and it refuses to write them inside the repository.
+- It refuses to start unless `PAID_COMPARISON_AUTHORIZED=approved-usd-<cap>` matches the cap and `--synthetic-document` is passed.
+- Tested with a simulated provider (`harness.test.ts`, 7 tests).
+
+**Price.**
+- Claude Opus 5 standard rate is USD 5 per million input tokens and 25 per million output (Claude API reference, cached 2026-11-03).
+- The guard deliberately counts the USD 10/50 rate card in `shared/analysisBudget.ts`, so real spend is about half of what it counts.
+
+**Expected and worst-case cost.**
+- **Expected:** about 34k input and 12k output tokens for the standard arm, less for compact, similar for consolidated. That is about USD 1.20–1.50 at the rate the guard counts, or about USD 0.60–0.75 billed.
+- **Worst case without a cap:** about USD 15 (rate card) if every call hits `max_tokens` and retries.
+- **Hard cap:** USD 5 (rate card), about USD 2.50 billed at most. If it is reached, the remaining arms do not run.
+
+**Command (owner-approved only).** `--out` must be a path outside the repository:
+`PAID_COMPARISON_AUTHORIZED=approved-usd-5 ANTHROPIC_API_KEY=… npx tsx eval/paid-comparison/run.ts --doc eval/paid-comparison/synthetic-affidavit-13k.txt --out ../paid-comparison-stage1.json --cap 5 --synthetic-document`
+
+**Decision rule, written before the run.** Adopt compact for production if all of these hold:
+- the critical path, as wall clock, falls by at least 30%;
+- the red-flag count is within 1 of standard;
+- every quote is verified;
+- no citation status is worse;
+- verification completes;
+- the owner's reading of the two red-flag lists finds no material finding lost.
+
+Otherwise stay on standard. Consolidated is adopted only if it is faster and passes the same checks.
+
 ## 1. What is compared (Stage 1 only)
 
 | Arm | Pipeline | Calls per run (normal) | Source |
