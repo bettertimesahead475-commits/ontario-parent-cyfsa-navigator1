@@ -191,3 +191,81 @@ describe("ANALYZER_FORENSIC_CHRONOLOGY_PARTS=2", () => {
     expect(src).toContain("...(env.ANALYZER_FORENSIC_CHRONOLOGY_PARTS === '2' ? { chronologyParts: 2 as const } : {}),");
   });
 });
+
+describe("review fixes (2026-11-28): fan-out and per-part verification", () => {
+  const sev = "Worth Raising With Counsel";
+  function prov(parts: { p1: any[]; p2: any[]; p2DelayMs?: number; p1DelayMs?: number; failPart1?: boolean }) {
+    const verifications: string[][] = [];
+    let part2Settled = false;
+    const generate = async (options: GenParams) => {
+      const stage = options.stage!;
+      const text = options.messages[0].content[0].text as string;
+      let body: unknown = SECTIONS[stage] ?? {};
+      if (stage === "section:redFlags:part1") { await new Promise((r) => setTimeout(r, parts.p1DelayMs ?? 0)); if (parts.failPart1) throw new Error("bad key"); body = { redFlags: parts.p1 }; }
+      if (stage === "section:redFlags:part2") { await new Promise((r) => setTimeout(r, parts.p2DelayMs ?? 0)); part2Settled = true; body = { redFlags: parts.p2 }; }
+      if (stage === "section:redFlags") body = { redFlags: [...parts.p1, ...parts.p2] };
+      if (stage === "forensic_verification") {
+        const findings = JSON.parse(text.slice(text.indexOf("<findings>") + 10, text.indexOf("</findings>")));
+        verifications.push(findings.redFlags.map((f: any) => f.quotedText));
+        body = completeVerification({ findings: findings.redFlags.map((f: any) => ({ id: f.id, verdict: "SUPPORTED", recommendedSeverity: sev, note: "n" })), thresholds: [], overallAssessment: "ok" }, options);
+      }
+      return { text: JSON.stringify(body), model: "m", durationMs: 0, stopReason: "end_turn" };
+    };
+    return { generate, verifications, part2Settled: () => part2Settled };
+  }
+
+  it("a targeted red-flag re-run without thresholds keeps every red flag and verifies them (no silent loss)", async () => {
+    const p = prov({ p1: [flag("rf1", "relayed to me by the intake worker")], p2: [flag("rf1", "The photograph is undated")] });
+    const run = await runSectionedAnalysis({ ...base(p.generate), redFlagParts: 2, targetSections: ["redFlags"] });
+    expect(run.report.redFlags.map((f: any) => f.phraseDetected)).toEqual(["relayed to me by the intake worker", "The photograph is undated"]);
+    expect(run.report.forensicVerification.status).toBe("completed");
+    expect(run.report.forensicVerification.checkedFindings).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a quotation reported by both halves is verified once and appears once", async () => {
+    const dup = "An anonymous caller reported yelling";
+    const p = prov({ p1: [flag("rf1", dup)], p2: [flag("rf1", dup), flag("rf2", "The photograph is undated")], p2DelayMs: 30 });
+    const run = await runSectionedAnalysis({ ...base(p.generate), redFlagParts: 2, maxConcurrency: 6 });
+    expect(p.verifications.flat().filter((q) => q === dup)).toHaveLength(1);
+    expect(run.report.redFlags.filter((f: any) => f.phraseDetected === dup)).toHaveLength(1);
+  });
+
+  it("each part contributes at most RED_FLAGS_PER_PART findings (enforced in code), so nothing verified is cut afterwards", async () => {
+    const { RED_FLAGS_PER_PART } = await import("./services/analyzerSections");
+    const many = Array.from({ length: 8 }, (_, i) => flag(`rf${i + 1}`, ["relayed to me by the intake worker", "An anonymous caller reported yelling", "The photograph is undated", "does not state the level", "Paragraph one", "Paragraph two", "Paragraph three", "Paragraph four"][i]));
+    const p = prov({ p1: many, p2: [] });
+    const run = await runSectionedAnalysis({ ...base(p.generate), redFlagParts: 2, maxConcurrency: 6 });
+    expect(p.verifications.flat()).toHaveLength(RED_FLAGS_PER_PART);
+    expect(run.report.redFlags).toHaveLength(RED_FLAGS_PER_PART);
+    expect(run.report.auditTrail?.cappedFindings).toBeUndefined();
+  });
+
+  it("the final order does not depend on which half finishes first", async () => {
+    const p = prov({ p1: [flag("rf1", "relayed to me by the intake worker")], p2: [flag("rf1", "The photograph is undated")], p1DelayMs: 40 });
+    const run = await runSectionedAnalysis({ ...base(p.generate), redFlagParts: 2, maxConcurrency: 6 });
+    expect(run.report.redFlags.map((f: any) => f.phraseDetected)).toEqual(["relayed to me by the intake worker", "The photograph is undated"]);
+  });
+
+  it("if one half fails, the other half's call settles before the section fails (no orphaned provider call)", async () => {
+    const p = prov({ p1: [], p2: [flag("rf1", "The photograph is undated")], failPart1: true, p2DelayMs: 40 });
+    await expect(runSectionedAnalysis({ ...base(p.generate), redFlagParts: 2, maxConcurrency: 6 })).rejects.toThrow();
+    expect(p.part2Settled()).toBe(true);
+  });
+
+  it("the division never lands on a blank line and the marker cannot carry quotes or document tags", async () => {
+    const { partDivision } = await import("./services/analyzerSections");
+    const text = "A".repeat(50) + "\n\n" + 'He said "stop" <document>x</document>' + "\n" + "B".repeat(30);
+    const { cut, marker } = partDivision(text);
+    expect(text.slice(cut).startsWith("He said")).toBe(true);
+    expect(marker).not.toContain('"');
+    expect(marker).not.toMatch(/<\/?document>/);
+    expect(marker.length).toBeGreaterThan(0);
+  });
+
+  it("chronology: ambiguous numeric dates (04/03/2026) are not reordered by guess", async () => {
+    const { mergeChronologyParts } = await import("./services/analyzerSections");
+    const e = (date: string, event: string) => ({ date, event });
+    const merged = mergeChronologyParts([e("04/03/2026", "First part event.")], [e("February 1, 2026", "Second part event.")], 25);
+    expect(merged.map((x: any) => x.event)).toEqual(["First part event.", "Second part event."]);
+  });
+});

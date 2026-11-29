@@ -1086,20 +1086,52 @@ ${part.promptSuffix}` : "") }] }],
   );
 }
 
-/** Index of the paragraph start nearest the middle of the text (falls back to the middle). */
+/**
+ * Start of the non-blank line nearest the middle of the text, so the division always has a visible first line to
+ * name. Falls back to the middle when the text has no usable line break.
+ */
 export function documentMidpoint(text: string): number {
   const mid = Math.floor(text.length / 2);
-  const before = text.lastIndexOf("\n", mid);
-  const after = text.indexOf("\n", mid);
-  const candidates = [before, after].filter((i) => i > 0 && i < text.length - 1).map((i) => i + 1);
-  if (candidates.length === 0) return mid;
-  return candidates.reduce((best, i) => (Math.abs(i - mid) < Math.abs(best - mid) ? i : best));
+  let best = -1;
+  let start = 0;
+  while (start < text.length) {
+    const end = text.indexOf("\n", start);
+    const lineEnd = end < 0 ? text.length : end;
+    if (start > 0 && text.slice(start, lineEnd).trim() !== "" && (best < 0 || Math.abs(start - mid) < Math.abs(best - mid))) best = start;
+    if (end < 0) break;
+    start = end + 1;
+  }
+  return best > 0 ? best : mid;
 }
 
-const quoteKey = (q: unknown) => String(q ?? "").toLowerCase().replace(/[\s\u00a0]+/g, " ").replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').trim();
+/** The division point for parallel parts and its opening words, neutralised so document text cannot steer the prompt. */
+export function partDivision(text: string): { cut: number; marker: string } {
+  const cut = documentMidpoint(text);
+  const firstLine = text.slice(cut, cut + 200).split("\n")[0];
+  const marker = neutralizeDocumentTags(firstLine)
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .replace(/["“”]/g, "'")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 90);
+  return { cut, marker: marker || "(the paragraph at the middle of the document)" };
+}
 
-/** Merges the two halves: duplicate quotations removed, most severe first (stable), capped, ids made unique. */
-export function mergeRedFlagParts(parts: any[][], max: number): any[] {
+const quoteKey = (q: unknown) => String(q ?? "").toLowerCase().replace(/[\s ]+/g, " ").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').trim();
+
+/** Most severe first, stable. */
+function bySeverity(flags: any[]): any[] {
+  return flags
+    .map((f, i) => ({ f, i }))
+    .sort((a, b) => ((SEVERITY_RANK[b.f.severity] ?? 0) - (SEVERITY_RANK[a.f.severity] ?? 0)) || a.i - b.i)
+    .map(({ f }) => f);
+}
+
+/**
+ * Merges the halves in part order: duplicate quotations removed, the most severe kept within the cap, document order
+ * restored, ids made unique. Returns what the cap dropped so it can be recorded rather than lost silently.
+ */
+export function mergeRedFlagPartsWithOverflow(parts: any[][], max: number): { kept: any[]; dropped: any[] } {
   const seen = new Set<string>();
   const merged: any[] = [];
   for (const list of parts) for (const f of list) {
@@ -1108,16 +1140,23 @@ export function mergeRedFlagParts(parts: any[][], max: number): any[] {
     seen.add(k);
     merged.push(f);
   }
-  return merged
-    .map((f, i) => ({ f, i }))
-    .sort((a, b) => ((SEVERITY_RANK[b.f.severity] ?? 0) - (SEVERITY_RANK[a.f.severity] ?? 0)) || a.i - b.i)
-    .slice(0, max)
-    .sort((a, b) => a.i - b.i)
-    .map(({ f }, i) => ({ ...f, id: `rf${i + 1}` }));
+  const ranked = bySeverity(merged);
+  const keep = new Set(ranked.slice(0, max));
+  return {
+    kept: merged.filter((f) => keep.has(f)).map((f, i) => ({ ...f, id: `rf${i + 1}` })),
+    dropped: merged.filter((f) => !keep.has(f)),
+  };
 }
 
-/** One verification record for the two halves: completed only if both completed; counts add up; reasons are kept. */
+export function mergeRedFlagParts(parts: any[][], max: number): any[] {
+  return mergeRedFlagPartsWithOverflow(parts, max).kept;
+}
+
+/** One verification record for the halves: completed only if every half completed; counts add up; reasons are kept. */
 export function combineVerificationResults(results: Record<string, any>[]): Record<string, any> {
+  if (results.length === 0) {
+    return { status: "incomplete", checkedFindings: 0, totalFindings: 0, reason: "Independent verification did not run for these findings.", durationMs: 0, parts: 0 };
+  }
   const completed = results.every((r) => r.status === "completed");
   const checked = results.reduce((n, r) => n + (Number(r.checkedFindings) || 0), 0);
   const total = results.reduce((n, r) => n + (Number(r.totalFindings ?? r.checkedFindings) || 0), 0);
@@ -1129,7 +1168,7 @@ export function combineVerificationResults(results: Record<string, any>[]): Reco
     totalFindings: total,
     ...(assessments.length ? { overallAssessment: assessments.join(" ") } : {}),
     ...(completed ? {} : { reason: reasons.join(" ") || "Independent verification did not complete for every finding." }),
-    durationMs: Math.max(...results.map((r) => Number(r.durationMs) || 0)),
+    durationMs: Math.max(0, ...results.map((r) => Number(r.durationMs) || 0)),
     parts: results.length,
   };
 }
@@ -1139,23 +1178,31 @@ function capCritical(flags: any[]): void {
   let seen = false;
   for (const f of flags) {
     if (!f || f.severity !== "CRITICAL") continue;
-    if (seen) f.severity = "Worth Raising With Counsel";
+    if (seen) {
+      f.originalSeverity = f.originalSeverity ?? "CRITICAL";
+      f.severity = "Worth Raising With Counsel";
+      f.severityCapReason = f.severityCapReason ?? "Only one finding per document is rated CRITICAL; this one is the next level.";
+    }
     seen = true;
   }
 }
 
-/** The paragraph where the document is divided for parallel parts, and its opening words (shown to the model). */
-function partDivision(text: string): { cut: number; marker: string } {
-  const cut = documentMidpoint(text);
-  return { cut, marker: text.slice(cut, cut + 120).split("\n")[0].trim().slice(0, 90) };
-}
-
-const eventKey = (e: any) => (String(e?.date ?? "") + "|" + String(e?.event ?? "")).toLowerCase().replace(/[\s\u00a0]+/g, " ").trim();
-const dateValue = (e: any) => { const t = Date.parse(String(e?.date ?? "")); return Number.isFinite(t) ? t : null; };
+const eventKey = (e: any) => (String(e?.date ?? "") + "|" + String(e?.event ?? "")).toLowerCase().replace(/[\s ]+/g, " ").trim();
+/**
+ * A date the merge may order by. Numeric day/month forms (04/03/2026) are ambiguous in Ontario documents, so they are
+ * treated as unordered rather than guessed. ISO dates are read as UTC midnight, like written dates on Workers.
+ */
+const dateValue = (e: any) => {
+  const raw = String(e?.date ?? "").trim();
+  if (!raw || /^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$/.test(raw)) return null;
+  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
+  const t = iso ? Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3])) : Date.parse(raw + (/\d{4}$/.test(raw) ? " UTC" : ""));
+  return Number.isFinite(t) ? t : null;
+};
 
 /**
  * Merges two chronologies that are each in date order. Duplicate events are removed and the cap applies. When either
- * head has no parseable date, part 1's entry goes first, so no undated entry moves out of its own part's order.
+ * head has no orderable date, part 1's entry goes first, so no undated entry moves out of its own part's order.
  */
 export function mergeChronologyParts(a: any[], b: any[], max: number): any[] {
   const out: any[] = [];
@@ -1171,20 +1218,27 @@ export function mergeChronologyParts(a: any[], b: any[], max: number): any[] {
   return out.slice(0, max);
 }
 
+/** Runs both parts; if either fails, waits for the other to settle (no orphaned provider call) and then fails. */
+async function bothParts<T>(run: (n: 1 | 2) => Promise<T>): Promise<[T, T]> {
+  const settled = await Promise.allSettled([run(1), run(2)]);
+  const failed = settled.find((s) => s.status === "rejected") as PromiseRejectedResult | undefined;
+  if (failed) throw failed.reason;
+  return [(settled[0] as PromiseFulfilledResult<T>).value, (settled[1] as PromiseFulfilledResult<T>).value];
+}
+
 /** Chronology as two parallel calls (see SectionRunOptions.chronologyParts). Either part failing fails the section. */
 export async function runChronologyInParts(opts: SectionRunOptions, usage: SectionRunResult["usageByModel"]): Promise<{ value: Record<string, any>; attempts: number }> {
   const { marker } = partDivision(opts.documentText);
   const max = opts.mode === "fast" ? 15 : 25;
   const perPart = Math.ceil(max / 2) + 1;
   const suffix = (n: 1 | 2) =>
-    `PART ${n} OF 2 (this overrides the entry limits above): the document is divided at the paragraph that begins "${marker}". ` +
-    (n === 1 ? "Part 1 is everything before that paragraph." : "Part 2 is that paragraph and everything after it.") +
+    `PART ${n} OF 2 (this overrides the entry limits above): the document is divided at the line that begins "${marker}". ` +
+    (n === 1 ? "Part 1 is everything before that line." : "Part 2 is that line and everything after it.") +
     ` Read the whole document for context, but list in chronology only events described in Part ${n}: at most ${perPart}, in date order. ` +
     (n === 1
       ? "Return contradictions as an empty array; they are produced from the whole document separately."
       : "For contradictions, compare the WHOLE document (both parts) and list every material contradiction, within the contradictions limit above.");
-  const [a, b] = await Promise.all(([1, 2] as const).map((n) =>
-    runOneSection("chronology", opts, usage, { promptSuffix: suffix(n), stage: `section:chronology:part${n}` })));
+  const [a, b] = await bothParts((n) => runOneSection("chronology", opts, usage, { promptSuffix: suffix(n), stage: `section:chronology:part${n}` }));
   const chronology = mergeChronologyParts(a.value.chronology ?? [], b.value.chronology ?? [], max);
   const seenC = new Set<string>();
   const contradictions = [...(b.value.contradictions ?? []), ...(a.value.contradictions ?? [])].filter((c: any) => {
@@ -1193,28 +1247,34 @@ export async function runChronologyInParts(opts: SectionRunOptions, usage: Secti
   return { value: { ...b.value, chronology, contradictions }, attempts: Math.max(a.attempts, b.attempts) };
 }
 
-/** Red flags as two parallel calls (see SectionRunOptions.redFlagParts). Either part failing fails the section. */
+/** Findings each red-flag part may contribute (enforced in code, not only requested): two parts never exceed the cap of 10. */
+export const RED_FLAGS_PER_PART = 5;
+
+/**
+ * Red flags as two parallel calls (see SectionRunOptions.redFlagParts). Either part failing fails the section.
+ * onPart receives each part, already limited to RED_FLAGS_PER_PART (most severe kept) and with part-local ids.
+ */
 export async function runRedFlagsInParts(
   opts: SectionRunOptions,
   usage: SectionRunResult["usageByModel"],
   onPart?: (part: 1 | 2, flags: any[]) => void
 ): Promise<{ value: Record<string, any>; attempts: number }> {
-  const cut = documentMidpoint(opts.documentText);
-  const marker = opts.documentText.slice(cut, cut + 120).split("\n")[0].trim().slice(0, 90);
-  const perPart = 6;
+  const { marker } = partDivision(opts.documentText);
   const suffix = (n: 1 | 2) =>
-    `PART ${n} OF 2 (this overrides the number of red flags above): the document is divided at the paragraph that begins "${marker}". ` +
-    (n === 1 ? "Part 1 is everything before that paragraph." : "Part 2 is that paragraph and everything after it.") +
-    ` Read the whole document for context, but report only red flags whose phraseDetected lies in Part ${n}: at most ${perPart}, the most significant in that part. ` +
+    `PART ${n} OF 2 (this overrides the number of red flags above): the document is divided at the line that begins "${marker}". ` +
+    (n === 1 ? "Part 1 is everything before that line." : "Part 2 is that line and everything after it.") +
+    ` Read the whole document for context, but report only red flags whose phraseDetected lies in Part ${n}: at most ${RED_FLAGS_PER_PART}, the most significant in that part. ` +
     `If Part ${n} contains no red flags, return an empty array.`;
-  const [a, b] = await Promise.all(([1, 2] as const).map(async (n) => {
+  const [a, b] = await bothParts(async (n) => {
     const r = await runOneSection("redFlags", opts, usage, { promptSuffix: suffix(n), stage: `section:redFlags:part${n}` });
     // Part-local ids (a1.., b1..) keep verdicts and audit entries of the two halves apart until the final merge.
     const prefix = n === 1 ? "a" : "b";
-    r.value.redFlags = (r.value.redFlags ?? []).map((f: any, i: number) => ({ ...f, id: prefix + (i + 1) }));
+    const limited = bySeverity(r.value.redFlags ?? []).slice(0, RED_FLAGS_PER_PART);
+    const order = new Set(limited);
+    r.value.redFlags = (r.value.redFlags ?? []).filter((f: any) => order.has(f)).map((f: any, i: number) => ({ ...f, id: prefix + (i + 1) }));
     onPart?.(n, r.value.redFlags);
     return r;
-  }));
+  });
   const redFlags = mergeRedFlagParts([a.value.redFlags ?? [], b.value.redFlags ?? []], 10);
   return { value: { ...a.value, redFlags }, attempts: Math.max(a.attempts, b.attempts) };
 }
@@ -1257,22 +1317,26 @@ export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<Sec
   let verificationTask: Promise<{ result: Record<string, any>; subset: Record<string, any> }> | null = null;
   // With the red-flag fan-out, each half is verified as soon as it and the thresholds exist (thresholds go with the
   // first half to start, so they are verified once). Falls back to one verification when red flags come from a checkpoint.
-  const splitVerification = wantsVerification && opts.redFlagParts === 2 && keys.includes("redFlags");
-  const pendingParts: any[][] = [];
-  const partTasks: Promise<{ result: Record<string, any>; subset: Record<string, any> }>[] = [];
+  // Only when the thresholds will exist in this run (run now or supplied); otherwise one verification covers the report.
+  const thresholdsAvailable = keys.includes("thresholds") || (report.thresholdAnalysis !== undefined && "thresholdAnalysis" in (opts.initialSections || {}));
+  const splitVerification = wantsVerification && opts.redFlagParts === 2 && keys.includes("redFlags") && thresholdsAvailable;
+  const pendingParts: { part: 1 | 2; flags: any[] }[] = [];
+  const partTasks: { part: 1 | 2; task: Promise<{ result: Record<string, any>; subset: Record<string, any> }> }[] = [];
+  // A quotation reported by both halves is verified once: the later half drops what the earlier half already reported.
+  const arrivedQuotes = new Set<string>();
   let thresholdsAssigned = false;
   const startPartVerifications = () => {
     if (!splitVerification || outcomes.length > 0) return;
     const thresholdsReady = "thresholds" in sectionTimingsMs || (report.thresholdAnalysis !== undefined && "thresholdAnalysis" in (opts.initialSections || {}));
     if (!thresholdsReady) return;
     while (pendingParts.length > 0) {
-      const flags = pendingParts.shift()!;
+      const { part, flags } = pendingParts.shift()!;
       const subset: Record<string, any> = structuredClone({ redFlags: flags, thresholdAnalysis: thresholdsAssigned ? [] : report.thresholdAnalysis ?? [] });
       thresholdsAssigned = true;
       applyReportGuards(subset, opts.documentText, { skipComplianceMatrix: true });
       if (partTasks.length === 0) opts.onVerificationStart?.();
       console.info('[FORENSIC_VERIFICATION_STARTED]', JSON.stringify({ elapsedMs: now() - started, part: partTasks.length + 1 }));
-      partTasks.push(runForensicVerification(subset, opts, usageByModel).then((result) => ({ result, subset })));
+      partTasks.push({ part, task: runForensicVerification(subset, opts, usageByModel).then((result) => ({ result, subset })) });
     }
   };
   const maybeStartVerification = () => {
@@ -1295,7 +1359,11 @@ export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<Sec
       console.info(opts.mode === "full" ? '[FORENSIC_SECTION_STARTED]' : '[QUICK_SECTION_STARTED]', JSON.stringify({ section: key, elapsedMs: now() - started }));
       try {
         const { value, attempts: n } = key === "redFlags" && opts.mode === "full" && opts.redFlagParts === 2
-          ? await runRedFlagsInParts(opts, usageByModel, splitVerification ? (_n, flags) => { pendingParts.push(flags); startPartVerifications(); } : undefined)
+          ? await runRedFlagsInParts(opts, usageByModel, splitVerification ? (n, flags) => {
+              const fresh = flags.filter((f: any) => { const k = quoteKey(f.phraseDetected); if (!k || arrivedQuotes.has(k)) return false; arrivedQuotes.add(k); return true; });
+              pendingParts.push({ part: n, flags: fresh });
+              startPartVerifications();
+            } : undefined)
           : key === "chronology" && opts.mode === "full" && opts.chronologyParts === 2
             ? await runChronologyInParts(opts, usageByModel)
             : await runOneSection(key, opts, usageByModel);
@@ -1318,22 +1386,26 @@ export async function runSectionedAnalysis(opts: SectionRunOptions): Promise<Sec
   if (failure) {
     // Never leave an in-flight verification dangling; its outcome is discarded with the failed run.
     if (verificationTask !== null) await (verificationTask as Promise<unknown>).catch(() => undefined);
-    await Promise.all(partTasks.map((t) => t.catch(() => undefined)));
+    await Promise.all(partTasks.map((t) => t.task.catch(() => undefined)));
     throw failure;
   }
 
   if (splitVerification) {
     startPartVerifications(); // thresholds finished after both halves
-    const parts = await Promise.all(partTasks);
+    // Merge in part order (not completion order) so the result does not depend on which half finished first.
+    const ordered = [...partTasks].sort((x, y) => x.part - y.part);
+    const parts = await Promise.all(ordered.map((t) => t.task));
     const withThresholds = parts.find((p) => Array.isArray(p.subset.thresholdAnalysis) && p.subset.thresholdAnalysis.length > 0) ?? parts[0];
-    const merged = mergeRedFlagParts(parts.map((p) => p.subset.redFlags ?? []), 10);
+    const { kept: merged, dropped } = mergeRedFlagPartsWithOverflow(parts.map((p) => p.subset.redFlags ?? []), 10);
     capCritical(merged);
     report.redFlags = merged;
     report.thresholdAnalysis = withThresholds?.subset.thresholdAnalysis ?? report.thresholdAnalysis;
     const unsupported = parts.flatMap((p) => p.subset.auditTrail?.unsupportedFindings ?? []);
     for (const p of parts) if (p.subset.auditTrail) report.auditTrail = { ...(report.auditTrail || {}), ...p.subset.auditTrail };
     if (unsupported.length) report.auditTrail = { ...(report.auditTrail || {}), unsupportedFindings: unsupported };
-    report.forensicVerification = combineVerificationResults(parts.map((p) => p.result));
+    // Verified but over the cap: recorded, never dropped silently (cannot occur while RED_FLAGS_PER_PART x 2 <= 10).
+    if (dropped.length) report.auditTrail = { ...(report.auditTrail || {}), cappedFindings: dropped };
+    report.forensicVerification = { ...combineVerificationResults(parts.map((p) => p.result)), ...(dropped.length ? { notShownFindings: dropped.length } : {}) };
     applyCitationGuards(report, { skipThresholds: true });
     if (!opts.skipComplianceMatrix && !report.complianceMatrix) {
       try { report.complianceMatrix = buildComplianceMatrixFromReport(report, opts.documentText); } catch { /* matrix is optional */ }

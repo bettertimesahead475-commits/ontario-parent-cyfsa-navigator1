@@ -645,13 +645,21 @@ export async function handleAnalyzeRequest(
     ? verificationModel
     : (env.ANTHROPIC_QUICK_MODEL || DEFAULT_QUICK_MODEL);
   // Optional lighter model for Forensic extraction/summary sections; never red flags, thresholds or verification.
-  const sectionModels = isForensic ? forensicSectionModels(env.ANALYZER_FORENSIC_LIGHT_SECTIONS, env.ANTHROPIC_QUICK_MODEL || DEFAULT_QUICK_MODEL) : {};
+  // The consolidated pipeline ignores per-section models, so they apply (and are recorded) only on the sectioned path.
+  const sectionModels = isForensic && env.ANALYZER_FORENSIC_PIPELINE !== 'consolidated' ? forensicSectionModels(env.ANALYZER_FORENSIC_LIGHT_SECTIONS, env.ANTHROPIC_QUICK_MODEL || DEFAULT_QUICK_MODEL) : {};
+  // Everything that changes what a Forensic section contains is part of its checkpoint version, so a resume never mixes configurations.
+  const forensicConfig: Record<string, unknown> = {
+    ...(env.ANALYZER_FORENSIC_OUTPUT === 'compact' ? { outputProfile: 'compact' } : {}),
+    ...(env.ANALYZER_FORENSIC_REDFLAG_PARTS === '2' ? { redFlagParts: 2 } : {}),
+    ...(env.ANALYZER_FORENSIC_CHRONOLOGY_PARTS === '2' ? { chronologyParts: 2 } : {}),
+    ...(Object.keys(sectionModels).length ? { sectionModels } : {}),
+  };
   const generate = deps.generate || createCloudflareGenerateFn(env, authFetcher);
   // Queued jobs: every provider call is reserved against the job's cumulative usage ledger before it is sent.
   const budgetedGenerate = deps.trustedJob?.ledger ? withJobBudget(generate, deps.trustedJob.ledger) : generate;
   // Stage checkpoints (queued jobs only). Versions bind a checkpoint to the analyzer, prompt, models and legal reference.
   const sectionVersion = (m: 'fast' | 'full', pipeline: 'sectioned' | 'consolidated'): string =>
-    JSON.stringify({ ...analysisVersionsFor(m, pipeline, { primaryModel, verificationModel }), ...(m === 'full' && Object.keys(sectionModels).length ? { sectionModels } : {}) });
+    JSON.stringify({ ...analysisVersionsFor(m, pipeline, { primaryModel, verificationModel }), ...(m === 'full' && Object.keys(forensicConfig).length ? { forensicConfig } : {}) });
   const checkpoints = deps.trustedJob?.checkpoints;
   const resumeFrom = async (stages: readonly SectionKey[], version: string): Promise<Record<string, Record<string, any>>> =>
     checkpoints ? await checkpoints.load(stages, version) : {};
@@ -807,7 +815,7 @@ export async function handleAnalyzeRequest(
     const report: Record<string, any> = {
       ...run.report,
       modelMetadata: {
-        engineName: isForensic ? 'Claude Opus' : 'Claude Sonnet',
+        engineName: isForensic ? (Object.keys(sectionModels).length ? 'Claude Opus (some sections Claude Sonnet)' : 'Claude Opus') : 'Claude Sonnet',
         mode,
         modeName: isForensic ? 'Forensic In-Depth Scan' : 'Quick Document Review',
         durationMs: Date.now() - pipelineStartedAt,

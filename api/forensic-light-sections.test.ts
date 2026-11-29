@@ -36,6 +36,8 @@ describe("ANALYZER_FORENSIC_LIGHT_SECTIONS: a lighter model only where legal rea
   it("analyze.ts records the per-section models in the report metadata and in the checkpoint version", () => {
     const src = readFileSync("functions/api/analyze.ts", "utf8");
     expect(src).toContain("sectionModelsUsed: sectionModels");
-    expect(src).toContain("...(m === 'full' && Object.keys(sectionModels).length ? { sectionModels } : {})");
+    expect(src).toContain("...(m === 'full' && Object.keys(forensicConfig).length ? { forensicConfig } : {})");
+    // The consolidated pipeline ignores per-section models, so none are applied or recorded there.
+    expect(src).toContain("isForensic && env.ANALYZER_FORENSIC_PIPELINE !== 'consolidated' ? forensicSectionModels(");
   });
 });
