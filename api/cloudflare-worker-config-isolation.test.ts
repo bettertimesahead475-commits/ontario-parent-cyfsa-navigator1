@@ -42,8 +42,13 @@ describe('Cloudflare analyzer worker release isolation', () => {
     expect(retired.vars.ANALYZER_ENABLED).toBe('false');
   });
 
-  it('sets explicit CPU limits on active queue consumer executors to prevent default exceededResources crashes', () => {
-    expect(stagingExecutor.limits?.cpu_ms).toBeGreaterThanOrEqual(30000);
+  // The live executor's account is on the Workers Free plan, which rejects limits.cpu_ms (API code 100328, 2026-11-29):
+  // a config with it cannot be deployed. Restoring it is a deliberate change made together with the plan upgrade.
+  it('the live executor config sets no CPU limit while the account is on the Workers Free plan', () => {
+    expect(stagingExecutor.limits?.cpu_ms).toBeUndefined();
+  });
+
+  it('the (undeployed) production consumer config keeps its explicit CPU limit for a paid plan', () => {
     expect(production.limits?.cpu_ms).toBeGreaterThanOrEqual(30000);
   });
 });

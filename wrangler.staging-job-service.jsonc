@@ -2,9 +2,8 @@
   "name": "cyfsa-analyzer-queue-consumer",
   "main": "workers/staging-job-service-entrypoint.js",
   "compatibility_date": "2026-11-04",
-  "limits": {
-    "cpu_ms": 30000
-  },
+  // No "limits.cpu_ms": the account is on the Workers Free plan, which rejects CPU limits (API code 100328, 2026-11-29).
+  // Upgrading to Workers Paid (owner decision) and restoring "cpu_ms": 30000 is the fix for exceededCpu kills.
   "workers_dev": false,
   "preview_urls": false,
   "keep_vars": true,
