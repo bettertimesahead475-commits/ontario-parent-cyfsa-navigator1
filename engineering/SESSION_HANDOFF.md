@@ -16,7 +16,7 @@ Branch `release/rc-20261128`, draft PR #214. Update this list in the same commit
 | T6 | Basic → Forensic reuse | AUDITED: no Basic section matches its Forensic counterpart; about 0 s gain on the critical path; not built |
 | T7 | Read-only Cloudflare lineage, bindings and DB-target verification | DONE: prod `0cc59589`/`82dfe65`; DB `nxfhvebzzobegubefcda` verified from the live config; queue relay is max_concurrency 2; executor cpu_ms not verifiable |
 | T8 | `rc-20261128-live-verify.sql` proven read-only (test: 3 statements, read-only transaction, catalog-only FROM) | DONE; owner runs it |
-| T9 | Stage 2 protocol against the strongest optimisation (comparator, `--save-findings`) | TODO, unpaid |
+| T9 | Stage 2 protocol: arms, `--repeat`, offline `compare.ts`, cost (USD 11 rate card) | DONE; needs authorisation |
 | T10 | Release-readiness report | TODO |
 
 Paid API runs, production deploys, live migrations, refunds and destructive operations all need explicit owner authorisation.

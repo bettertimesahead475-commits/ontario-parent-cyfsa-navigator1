@@ -13,7 +13,10 @@ export function parseArgs(argv: string[]): { doc: string; out: string; cap: numb
   const get = (name: string) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
   const arms = (get("arms") ?? "sectioned-standard,sectioned-compact,consolidated").split(",").map((a) => a.trim()) as ArmId[];
   for (const a of arms) if (!(a in ARMS)) throw new Error(`Unknown arm ${a}`);
-  return { doc: get("doc") ?? "", out: get("out") ?? "", cap: Number(get("cap")), arms, model: get("model") ?? "claude-opus-5", syntheticConfirmed: argv.includes("--synthetic-document"), saveFindings: argv.includes("--save-findings") };
+  const repeat = Math.max(1, Math.min(3, Math.floor(Number(get("repeat") ?? 1)) || 1));
+  // Repetitions are interleaved (A B C A B C) so slow periods at the provider do not fall on one arm.
+  const ordered = Array.from({ length: repeat }, () => arms).flat();
+  return { doc: get("doc") ?? "", out: get("out") ?? "", cap: Number(get("cap")), arms: ordered, model: get("model") ?? "claude-opus-5", syntheticConfirmed: argv.includes("--synthetic-document"), saveFindings: argv.includes("--save-findings") };
 }
 
 /** Results and documents stay out of the repository (control 5). */

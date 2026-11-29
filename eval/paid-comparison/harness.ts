@@ -37,6 +37,8 @@ export interface CallRecord {
 
 export interface ArmResult {
   arm: ArmId;
+  /** 1-based repetition of this arm within the comparison (arms may be listed more than once). */
+  repetition: number;
   kind: MeasurementKind;
   status: "completed" | "failed" | "budget_stopped" | "not_run";
   errorCode?: string;
@@ -146,8 +148,11 @@ export async function runComparison(opts: ComparisonOptions): Promise<Comparison
   const arms: ArmResult[] = [];
   let stoppedByBudget = false;
 
+  const seenArms = new Map<ArmId, number>();
   for (const arm of opts.arms) {
-    if (stoppedByBudget) { arms.push({ arm, kind: opts.kind, status: "not_run", wallClockMs: 0, calls: 0 }); continue; }
+    const repetition = (seenArms.get(arm) ?? 0) + 1;
+    seenArms.set(arm, repetition);
+    if (stoppedByBudget) { arms.push({ arm, repetition, kind: opts.kind, status: "not_run", wallClockMs: 0, calls: 0 }); continue; }
     const before = calls.length;
     let budgetRefused = false;
     const headroomUsd = opts.capUsd - committedUsd();
@@ -177,11 +182,11 @@ export async function runComparison(opts: ComparisonOptions): Promise<Comparison
       const run = spec.pipeline === "consolidated" ? await runConsolidatedForensic(runOpts) : await runSectionedAnalysis(runOpts);
       // A runner can absorb a refused call (verification returns "incomplete"), so a refusal anywhere stops the run.
       if (budgetRefused) stoppedByBudget = true;
-      arms.push({ arm, kind: opts.kind, status: budgetRefused ? "budget_stopped" : "completed", wallClockMs: now() - t0, calls: calls.length - before, capHeadroomUsdBeforeArm: headroomUsd, sectionTimingsMs: run.sectionTimingsMs, usageByModel: run.usageByModel, quality: qualityOf(run.report), ...(opts.saveFindings ? { findings: findingIdentities(run.report) } : {}) });
+      arms.push({ arm, repetition, kind: opts.kind, status: budgetRefused ? "budget_stopped" : "completed", wallClockMs: now() - t0, calls: calls.length - before, capHeadroomUsdBeforeArm: headroomUsd, sectionTimingsMs: run.sectionTimingsMs, usageByModel: run.usageByModel, quality: qualityOf(run.report), ...(opts.saveFindings ? { findings: findingIdentities(run.report) } : {}) });
     } catch (error: any) {
       const budget = error?.code === "ANALYSIS_BUDGET_EXHAUSTED" || budgetRefused;
       if (budget) stoppedByBudget = true;
-      arms.push({ arm, kind: opts.kind, status: budget ? "budget_stopped" : "failed", errorCode: error?.code ?? error?.name ?? "ERROR", wallClockMs: now() - t0, calls: calls.length - before, capHeadroomUsdBeforeArm: headroomUsd });
+      arms.push({ arm, repetition, kind: opts.kind, status: budget ? "budget_stopped" : "failed", errorCode: error?.code ?? error?.name ?? "ERROR", wallClockMs: now() - t0, calls: calls.length - before, capHeadroomUsdBeforeArm: headroomUsd });
     }
   }
   const state = store.snapshot(jobId);
