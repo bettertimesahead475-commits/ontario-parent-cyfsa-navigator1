@@ -49,7 +49,13 @@ const utf8Base64 = (text: string) => {
   for (const b of bytes) binary += String.fromCodePoint(b);
   return btoa(binary);
 };
-const base64Url = (text: string) => utf8Base64(text).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+/** Base64url without padding. Trailing '=' removed by a linear scan (no backtracking regular expression). */
+const base64Url = (text: string) => {
+  const b64 = utf8Base64(text).replaceAll('+', '-').replaceAll('/', '_');
+  let end = b64.length;
+  while (end > 0 && b64.charCodeAt(end - 1) === 61) end--;
+  return b64.slice(0, end);
+};
 
 /** RFC 2822 message. Header values never contain CR/LF (checked), and the subject is RFC 2047 encoded. */
 export function buildRawMessage(from: string, message: OutgoingEmail, replyTo?: string): string {

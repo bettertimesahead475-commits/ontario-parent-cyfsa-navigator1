@@ -3,7 +3,7 @@
 // Run before declaring a release candidate. Blocked, unknown or malformed P0 rows make readiness fail on purpose.
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
-import { p0Rows, CODE_PATHS, REGISTER, REPO_ROOT } from './register-lib.mjs';
+import { p0Rows, CODE_PATHS, REGISTER, REPO_ROOT, gitCommand } from './register-lib.mjs';
 
 const failures = [];
 if (!existsSync(REGISTER)) {
@@ -15,9 +15,11 @@ if (!existsSync(REGISTER)) {
 }
 
 try {
-  const changed = execFileSync('git', ['status', '--porcelain', '--untracked-files=no', '--', ...CODE_PATHS], {
+  const git = gitCommand();
+  const changed = execFileSync(git.file, ['status', '--porcelain', '--untracked-files=no', '--', ...CODE_PATHS], {
     encoding: 'utf8',
     cwd: REPO_ROOT,
+    env: git.env,
   }).trim();
   if (changed) failures.push('uncommitted production-code changes');
 } catch {

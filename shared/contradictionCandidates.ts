@@ -77,7 +77,7 @@ export function findContradictionCandidates(statements: StatementRecord[]): Cont
       if (!contextKnown) alternatives.push('The surrounding context of one or both statements is not in the record.');
 
       out.push({
-        id: `CC-${[a.id, b.id].sort().join('|')}`,
+        id: `CC-${[a.id, b.id].sort((x, y) => (x < y ? -1 : x > y ? 1 : 0)).join('|')}`,
         kind: 'DIRECT_CONFLICT_CANDIDATE',
         statementIds: [a.id, b.id],
         status: 'CANDIDATE_REQUIRES_REVIEW',

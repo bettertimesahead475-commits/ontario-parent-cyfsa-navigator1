@@ -55,7 +55,7 @@ function totp(seed) {
   const normalized = seed.toUpperCase().replace(/[\s=]/g, '');
   if (!/^[A-Z2-7]{16,}$/.test(normalized)) throw new Error('Invalid dedicated Google QA TOTP format.');
   const bits = [...normalized].map(ch => alphabet.indexOf(ch).toString(2).padStart(5, '0')).join('');
-  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map(b => parseInt(b, 2)));
+  const key = Buffer.from((bits.match(/.{8}/g) ?? []).map(b => Number.parseInt(b, 2)));
   const counter = Buffer.alloc(8);
   counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
   const digest = createHmac('sha1', key).update(counter).digest();

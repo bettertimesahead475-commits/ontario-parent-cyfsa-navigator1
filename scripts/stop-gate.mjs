@@ -8,7 +8,7 @@
 // Release readiness is a separate check: scripts/release-readiness.mjs.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, existsSync } from 'node:fs';
-import { p0Rows, CODE_PATHS, REGISTER, REPO_ROOT } from './register-lib.mjs';
+import { p0Rows, CODE_PATHS, REGISTER, REPO_ROOT, gitCommand } from './register-lib.mjs';
 
 const actionable = [];
 const notes = [];
@@ -27,9 +27,11 @@ if (!existsSync(REGISTER)) {
 }
 
 try {
-  const changed = execFileSync('git', ['status', '--porcelain', '--untracked-files=no', '--', ...CODE_PATHS], {
+  const git = gitCommand();
+  const changed = execFileSync(git.file, ['status', '--porcelain', '--untracked-files=no', '--', ...CODE_PATHS], {
     encoding: 'utf8',
     cwd: REPO_ROOT,
+    env: git.env,
   }).trim();
   if (changed) {
     const count = changed.split(/\r?\n/).length;

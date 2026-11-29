@@ -32,3 +32,15 @@ describe("Stage 2 offline comparison", () => {
     expect(parseArgs(["--arms", "sectioned-compact", "--repeat", "9"]).arms).toHaveLength(3);
   });
 });
+
+describe("compare CLI input path (SonarCloud S8707)", () => {
+  it("accepts only a .json file name in the repository's parent folder; traversal and other files are refused", async () => {
+    const { resolveResultsPath } = await import("./compare");
+    const path = await import("node:path");
+    const repo = path.resolve("/work/repo");
+    expect(resolveResultsPath("results.json", repo)).toBe(path.resolve("/work/results.json"));
+    expect(resolveResultsPath("../../etc/results.json", repo)).toBe(path.resolve("/work/results.json")); // directories stripped
+    expect(() => resolveResultsPath("secrets.txt", repo)).toThrow(/Refused/);
+    expect(() => resolveResultsPath("", repo)).toThrow(/Refused/);
+  });
+});

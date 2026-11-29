@@ -18,8 +18,8 @@
     "ANTHROPIC_FORENSIC_MODEL": "claude-opus-5",
     "QUICK_ANALYSIS_BUDGET_MS": "100000",
     "FORENSIC_ANALYSIS_BUDGET_MS": "180000",
-    // Stage 1 paid comparison (2026-11-28): compact cut Forensic from 128.7 s to 58.1 s; same finding count, all quotes verified, verification completed. Finding-by-finding equivalence not yet compared.
-    "ANALYZER_FORENSIC_OUTPUT": "compact",
+    // Forensic output stays "standard": Stage 2 (2026-11-29, REAL) found compact missed one more issue per run than standard and
+    // produced one unverified quote; the split/light configuration missed the central allegation once. Not qualified for production.
     "ANALYZER_JOB_CHECKPOINTS": "on",
     "ANALYZER_MAX_JOB_CLAIMS": "4"
   },

@@ -2,9 +2,22 @@
 // cleanly is returned as an unknown-status P0, which the gate and the release check both treat as open.
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
+import { existsSync } from 'node:fs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = resolve(here, '..');
+
+/** git from a fixed install location, run with a fixed PATH of system directories (not the caller's PATH). */
+export function gitCommand() {
+  const windows = process.platform === 'win32';
+  const candidates = windows
+    ? ['C:\\Program Files\\Git\\cmd\\git.exe', 'C:\\Program Files\\Git\\bin\\git.exe']
+    : ['/usr/bin/git', '/usr/local/bin/git', '/opt/homebrew/bin/git'];
+  const file = candidates.find((c) => existsSync(c));
+  if (!file) throw new Error('git was not found in a fixed install location.');
+  const path = windows ? 'C:\\Windows\\System32;C:\\Program Files\\Git\\cmd' : '/usr/bin:/bin:/usr/local/bin';
+  return { file, env: { ...process.env, PATH: path } };
+}
 export const REGISTER = resolve(REPO_ROOT, 'engineering/TASK_REGISTER.md');
 export const CODE_PATHS = ['src', 'api', 'functions', 'workers', 'shared'];
 

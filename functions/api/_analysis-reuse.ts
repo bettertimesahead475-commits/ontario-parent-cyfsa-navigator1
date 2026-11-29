@@ -102,7 +102,7 @@ function contentLabel(text: string): string {
  */
 export function legalReferenceMetadata(): { legalReferenceVersion: string; legalEffectiveDate: string } {
   const rules = ALL_PARENT_ASSISTANCE_RULES;
-  const dates = rules.map((r) => r.effectiveDate).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  const dates = rules.map((r) => r.effectiveDate).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
   if (dates.length !== rules.length) throw new Error('Legal reference rules have a missing or malformed effectiveDate.');
   return {
     legalReferenceVersion: `parent-assistance-${contentLabel(JSON.stringify(rules))}`,

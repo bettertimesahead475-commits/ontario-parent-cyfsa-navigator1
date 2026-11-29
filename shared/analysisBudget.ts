@@ -172,7 +172,7 @@ export function staleReservations(state: LedgerState, now: number, ttlMs: number
   return Object.values(state.reservations)
     .filter((r) => r.state === 'open' && now - r.openedAt > ttlMs)
     .map((r) => r.id)
-    .sort();
+    .sort((x, y) => (x < y ? -1 : x > y ? 1 : 0));
 }
 
 /**

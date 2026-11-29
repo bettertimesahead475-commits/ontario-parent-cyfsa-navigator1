@@ -1,7 +1,9 @@
 // Offline: reads a saved comparison result (outside the repository) and compares findings arm by arm with the
 // finding-level comparator. No network, no provider, no cost.
 //   npx tsx eval/paid-comparison/compare.ts ../paid-comparison-stage2.json
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ArmResult, ComparisonResult } from "./harness";
 import { compareFindings, materialOmissions } from "./finding-compare";
 
@@ -45,9 +47,31 @@ export function summarize(result: ComparisonResult, baselineArm = "sectioned-sta
   return out;
 }
 
-if (process.argv[1] && /paid-comparison[\/]compare\.ts$/.test(process.argv[1])) {
-  const file = process.argv[2];
-  if (!file) { console.error("Usage: compare.ts <results.json>"); process.exit(1); }
+/**
+ * Results live outside the repository, in its parent folder (the harness refuses to write them inside it). The input
+ * must be a .json file there; the full comparison (with finding quotations) is written next to it, never logged.
+ */
+export function resolveResultsPath(arg: string, repoRoot: string): string {
+  const base = path.resolve(repoRoot, "..");
+  const full = path.resolve(base, path.basename(String(arg ?? "")));
+  if (!full.startsWith(base + path.sep) || !full.endsWith(".json")) {
+    throw new Error("Refused: give the results file name (a .json file in the repository's parent folder).");
+  }
+  return full;
+}
+
+const isEntryPoint = (() => {
+  try { return Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url); } catch { return false; }
+})();
+if (isEntryPoint) {
+  const file = resolveResultsPath(process.argv[2], process.cwd());
   const result = JSON.parse(readFileSync(file, "utf8")) as ComparisonResult;
-  console.log(JSON.stringify({ kind: result.kind, spentUsd: result.spentUsd, pairs: summarize(result) }, null, 2));
+  const pairs = summarize(result);
+  const out = file.slice(0, -".json".length) + ".compare.json";
+  writeFileSync(out, JSON.stringify({ kind: result.kind, spentUsd: result.spentUsd, pairs }, null, 2));
+  // Console: counts only, no finding text.
+  console.log(JSON.stringify({
+    kind: result.kind, spentUsd: result.spentUsd, written: path.basename(out),
+    pairs: pairs.map((p) => ({ baseline: p.baseline, candidate: p.candidate, matched: p.matched, materialOmissions: p.materialOmissions.length, additions: p.additions, severityChanges: p.severityChanges, supportedToOverstated: p.supportedToOverstated, legalReferenceChanges: p.legalReferenceChanges, wallClockMs: p.wallClockMs })),
+  }, null, 2));
 }

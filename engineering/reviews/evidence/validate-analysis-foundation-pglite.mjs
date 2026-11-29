@@ -4,9 +4,16 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 
-const repo = process.argv[2];
-const UP = readFileSync(`${repo}/supabase/migrations_pending_approval/create_navigator_analysis_foundation.sql`, 'utf8');
-const DOWN = readFileSync(`${repo}/supabase/migrations_pending_approval/rollback_navigator_analysis_foundation.sql`, 'utf8');
+import { resolve, sep } from 'node:path';
+const repo = resolve(process.argv[2] ?? '.');
+/** Reads a file only from inside the repository given on the command line. */
+const repoFile = (rel) => {
+  const full = resolve(repo, rel);
+  if (!full.startsWith(repo + sep)) throw new Error('Refused: path outside the repository.');
+  return readFileSync(full, 'utf8');
+};
+const UP = repoFile('supabase/migrations_pending_approval/create_navigator_analysis_foundation.sql');
+const DOWN = repoFile('supabase/migrations_pending_approval/rollback_navigator_analysis_foundation.sql');
 const db = new PGlite();
 const results = [];
 const check = (name, ok, detail = '') => { results.push({ name, ok, detail }); };
