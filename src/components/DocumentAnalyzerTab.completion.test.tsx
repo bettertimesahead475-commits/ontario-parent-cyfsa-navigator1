@@ -166,6 +166,87 @@ describe("Document Analyzer Deep Scan recovery", () => {
     expect(button("Run Deep Scan").disabled).toBe(false);
     expect(deepScanPosts()).toHaveLength(0);
   });
+
+  it("reuses a report saved by another tab after this tab rendered Check existing scan", async () => {
+    localStorage.setItem(jobKey, "req_1791000000000_abcdef");
+    mockApiFetch.mockResolvedValue(jsonResponse(200, {}));
+    render(<DocumentAnalyzerTab />);
+    const check = button("Check existing scan");
+
+    localStorage.setItem("OPA_DEEPSCAN_REPORTS_test-account", JSON.stringify({ [fileId]: deepReport }));
+    localStorage.removeItem(jobKey);
+    fireEvent.click(check);
+
+    expect(await screen.findAllByText(deepReport.documentTitle)).not.toHaveLength(0);
+    expect(button("⚡ Quick Review")).toBeTruthy();
+    expect(mockApiFetch.mock.calls.filter(([url]) => String(url).startsWith("/api/analyze/job/"))).toHaveLength(0);
+    expect(deepScanPosts()).toHaveLength(0);
+  });
+
+  it("does not submit from a stale Check existing scan button even if the job ID is gone", async () => {
+    localStorage.setItem(jobKey, "req_1791000000000_abcdef");
+    mockApiFetch.mockResolvedValue(jsonResponse(200, {}));
+    render(<DocumentAnalyzerTab />);
+    const check = button("Check existing scan");
+
+    localStorage.removeItem(jobKey);
+    fireEvent.click(check);
+
+    await screen.findByText("There is no longer a saved scan to check.");
+    expect(deepScanPosts()).toHaveLength(0);
+  });
+
+  it("keeps newer uploads when opening another tab's saved Deep Scan report", async () => {
+    localStorage.setItem(jobKey, "req_1791000000000_abcdef");
+    mockApiFetch.mockResolvedValue(jsonResponse(200, {}));
+    render(<DocumentAnalyzerTab />);
+    const check = button("Check existing scan");
+
+    const progressKey = "OPA_DOC_ANALYZER_PROGRESS_test-account";
+    const newerFile = { ...file, id: "newer-file", name: "newer-upload.txt", content: "New synthetic evidence" };
+    const newerProgress = JSON.parse(localStorage.getItem(progressKey)!);
+    localStorage.setItem(progressKey, JSON.stringify({ ...newerProgress, organizedFiles: [file, newerFile] }));
+    localStorage.setItem("OPA_DEEPSCAN_REPORTS_test-account", JSON.stringify({ [fileId]: deepReport }));
+    localStorage.removeItem(jobKey);
+    fireEvent.click(check);
+
+    expect(await screen.findAllByText(deepReport.documentTitle)).not.toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem(progressKey)!).organizedFiles).toEqual([
+      { ...file, analysisReport: deepReport },
+      newerFile,
+    ]);
+  });
+
+  it.each([
+    [401, "SIGN_IN_REQUIRED", "Authentication required to run document analysis."],
+    [429, "RATE_LIMITED", "Too many requests. Please wait a moment and try again. Nothing was charged."],
+  ])("clears the job ID after an explicit POST rejection (%s %s)", async (status, code, message) => {
+    mockApiFetch.mockImplementation(async (url: string) =>
+      url === "/api/deep-scan" ? jsonResponse(status, { code, error: message }) : jsonResponse(200, {})
+    );
+    render(<DocumentAnalyzerTab />);
+
+    fireEvent.click(button("Run Deep Scan"));
+
+    await screen.findByText(message);
+    expect(localStorage.getItem(jobKey)).toBeNull();
+    expect(button("Run Deep Scan").disabled).toBe(false);
+    expect(deepScanPosts()).toHaveLength(1);
+  });
+
+  it("retains the job ID after an ambiguous POST timeout", async () => {
+    mockApiFetch.mockImplementation(async (url: string) =>
+      url === "/api/deep-scan" ? jsonResponse(504, {}) : jsonResponse(200, {})
+    );
+    render(<DocumentAnalyzerTab />);
+
+    fireEvent.click(button("Run Deep Scan"));
+
+    await screen.findByText(/couldn't confirm whether the Deep Scan finished/i);
+    expect(localStorage.getItem(jobKey)).toBeTruthy();
+    expect(button("Check existing scan").disabled).toBe(false);
+    expect(deepScanPosts()).toHaveLength(1);
+  });
 });
 afterEach(() => {
   cleanup();

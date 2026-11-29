@@ -649,7 +649,7 @@ export default function DocumentAnalyzerTab() {
     }
   };
 
-  const triggerDeepScan = async (file: OrganizedFile) => {
+  const triggerDeepScan = async (file: OrganizedFile, checkExistingOnly: boolean) => {
     if (deepScanInFlightRef.current || deepScanReports[file.id] || isReportForensic(file.analysisReport)) return;
     deepScanInFlightRef.current = true;
     setIsDeepScanning(true);
@@ -658,11 +658,40 @@ export default function DocumentAnalyzerTab() {
 
     try {
       const jobKey = deepScanJobKey(file.id);
-      if (!jobKey) throw new Error("Sign in to run or check a Deep Scan.");
+      const reportKey = getUserKey("OPA_DEEPSCAN_REPORTS");
+      if (!jobKey || !reportKey) throw new Error("Sign in to run or check a Deep Scan.");
       const isCancelled = () => !deepScanMountedRef.current || deepScanJobKey(file.id) !== jobKey;
       let scanId = localStorage.getItem(jobKey);
       let documentTextToScan = file.content;
       const onStage = (stage: string, percent: number, message: string) => setDeepScanProgress({ stage, percent, message });
+      const preserveQuickReview = () => {
+        if (!file.analysisReport || quickReviewSnapshots[file.id]) return;
+        const snapshots = { ...quickReviewSnapshots, [file.id]: file.analysisReport };
+        setQuickReviewSnapshots(snapshots);
+        try {
+          localStorage.setItem(getUserKey("OPA_QUICK_REVIEW_SNAPSHOTS") || "OPA_QUICK_REVIEW_SNAPSHOTS", JSON.stringify(snapshots));
+        } catch (error) { console.warn("Unable to persist Quick Review snapshot", error); }
+      };
+      const showReport = (report: AnalysisReport, savedFiles?: OrganizedFile[]) => {
+        setDeepScanReports(prev => ({ ...prev, [file.id]: report }));
+        setActiveReportMode("deep");
+        setSelectedReport(report);
+        setOrganizedFiles(prev => (savedFiles ?? prev).map(f => f.id === file.id ? { ...f, analysisReport: report } : f));
+      };
+      const readSavedReports = () => JSON.parse(localStorage.getItem(reportKey) || "{}");
+      const reuseSavedReport = () => {
+        const report = readSavedReports()?.[file.id];
+        if (!report) return false;
+        const progressKey = getUserKey("OPA_DOC_ANALYZER_PROGRESS");
+        const savedFiles = progressKey && JSON.parse(localStorage.getItem(progressKey) || "null")?.organizedFiles;
+        preserveQuickReview();
+        showReport(report, Array.isArray(savedFiles) ? savedFiles : undefined);
+        return true;
+      };
+      if (reuseSavedReport()) return;
+      if (checkExistingOnly && !scanId) {
+        throw new Error("There is no longer a saved scan to check.");
+      }
       const forgetFailedScan = () => {
         if (localStorage.getItem(jobKey) === scanId) localStorage.removeItem(jobKey);
       };
@@ -701,17 +730,12 @@ export default function DocumentAnalyzerTab() {
           documentTextToScan = extractResult.extractedText;
           setOrganizedFiles(prev => prev.map(f => f.id === file.id
             ? { ...f, sourcePages: extractResult.pages, originalContent: f.originalContent ?? f.content, content: extractResult.extractedText } : f));
+          scanId = localStorage.getItem(jobKey);
+          if (reuseSavedReport()) return;
         }
-        scanId = localStorage.getItem(jobKey);
       }
 
-      if (file.analysisReport && !quickReviewSnapshots[file.id]) {
-        const snapshots = { ...quickReviewSnapshots, [file.id]: file.analysisReport };
-        setQuickReviewSnapshots(snapshots);
-        try {
-          localStorage.setItem(getUserKey("OPA_QUICK_REVIEW_SNAPSHOTS") || "OPA_QUICK_REVIEW_SNAPSHOTS", JSON.stringify(snapshots));
-        } catch (error) { console.warn("Unable to persist Quick Review snapshot", error); }
-      }
+      preserveQuickReview();
 
       let data: any;
       if (scanId) {
@@ -753,8 +777,12 @@ export default function DocumentAnalyzerTab() {
             if (error instanceof ApiResponseError && (error.code === "ANALYSIS_IN_PROGRESS" || error.code === "ANALYSIS_ALREADY_COMPLETED")) {
               data = await followScan(scanId);
             } else {
-              if (error instanceof ApiResponseError && error.status >= 400 && error.status < 500 &&
-                  ["INVALID_REQUEST", "INVALID_ANALYSIS_MODE", "DOCUMENT_UNEXTRACTED", "UPGRADE_REQUIRED", "CREDIT_LIMIT_REACHED", "SESSION_INVALID"].includes(error.code ?? "")) {
+              if (!response.ok && error instanceof ApiResponseError && (
+                (error.status === 401 && error.code === "SIGN_IN_REQUIRED") ||
+                (error.status === 429 && error.code === "RATE_LIMITED") ||
+                (error.status >= 400 && error.status < 500 &&
+                  ["INVALID_REQUEST", "INVALID_ANALYSIS_MODE", "DOCUMENT_UNEXTRACTED", "UPGRADE_REQUIRED", "CREDIT_LIMIT_REACHED", "SESSION_INVALID"].includes(error.code ?? ""))
+              )) {
                 forgetFailedScan();
               }
               throw error;
@@ -791,26 +819,14 @@ export default function DocumentAnalyzerTab() {
         }
       }
 
-      const updated = { ...deepScanReports, [file.id]: report };
-      setDeepScanReports(updated);
       try {
-        const reportKey = getUserKey("OPA_DEEPSCAN_REPORTS")!;
-        const savedReports = JSON.parse(localStorage.getItem(reportKey) || "{}");
-        localStorage.setItem(reportKey, JSON.stringify({ ...savedReports, [file.id]: report }));
+        localStorage.setItem(reportKey, JSON.stringify({ ...readSavedReports(), [file.id]: report }));
         if (localStorage.getItem(jobKey) === scanId) localStorage.removeItem(jobKey);
       } catch (err) {
         console.warn("Unable to persist Deep Scan report", err);
       }
 
-      // Preserve Quick Review report, set Deep Scan as active view
-      setActiveReportMode("deep");
-      setSelectedReport(report);
-      setOrganizedFiles(prev => prev.map(f => {
-        if (f.id === file.id) {
-          return { ...f, analysisReport: report };
-        }
-        return f;
-      }));
+      showReport(report);
     } catch (err: any) {
       if (!deepScanMountedRef.current) return;
       console.error("[deep scan] request failed:", err);
@@ -3218,7 +3234,8 @@ export default function DocumentAnalyzerTab() {
   const currentDeepReport = activeSelectedFile
     ? (deepScanReports[activeSelectedFile.id] || (isReportForensic(activeSelectedFile.analysisReport) ? activeSelectedFile.analysisReport : null))
     : null;
-  const deepScanActionLabel = activeSelectedFile && hasSavedDeepScanJob(activeSelectedFile.id) ? "Check existing scan" : "Run Deep Scan";
+  const checkExistingDeepScan = Boolean(activeSelectedFile && hasSavedDeepScanJob(activeSelectedFile.id));
+  const deepScanActionLabel = checkExistingDeepScan ? "Check existing scan" : "Run Deep Scan";
 
   const displayedReport = (activeReportMode === "deep" && currentDeepReport)
     ? currentDeepReport
@@ -4131,7 +4148,7 @@ export default function DocumentAnalyzerTab() {
                           <div className="shrink-0">
                             <button
                               type="button"
-                              onClick={() => triggerDeepScan(activeSelectedFile)}
+                              onClick={() => triggerDeepScan(activeSelectedFile, checkExistingDeepScan)}
                               disabled={isDeepScanning}
                               className="px-4 py-2.5 bg-brand-600 hover:bg-brand-500 disabled:bg-slate-700 text-white font-semibold text-xs rounded-xl transition shadow-sm hover:shadow-md cursor-pointer flex items-center gap-1.5 uppercase tracking-wide shrink-0 font-display"
                             >
@@ -4341,7 +4358,7 @@ export default function DocumentAnalyzerTab() {
                           {!currentDeepReport && (
                             <button
                               type="button"
-                              onClick={() => triggerDeepScan(activeSelectedFile)}
+                              onClick={() => triggerDeepScan(activeSelectedFile, checkExistingDeepScan)}
                               disabled={isDeepScanning}
                               className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 disabled:bg-slate-700 text-white font-semibold text-xs rounded-xl transition shadow-xs hover:shadow-md cursor-pointer flex items-center gap-1.5 uppercase tracking-wide shrink-0 font-display"
                             >
@@ -5375,7 +5392,7 @@ export default function DocumentAnalyzerTab() {
                                 <p className="text-purple-800 text-[11px] mt-0.5">Run Forensic Deep Scan to reveal what CAS omitted from the document and construct structured hearing objections.</p>
                               </div>
                               <button
-                                onClick={() => triggerDeepScan(activeSelectedFile)}
+                                onClick={() => triggerDeepScan(activeSelectedFile, checkExistingDeepScan)}
                                 disabled={isDeepScanning}
                                 className="px-3.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-bold text-xs shrink-0 cursor-pointer transition-all"
                               >
