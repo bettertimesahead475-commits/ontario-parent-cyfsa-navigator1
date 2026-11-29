@@ -196,6 +196,27 @@ describe("Document Analyzer Deep Scan recovery", () => {
     expect(deepScanPosts()).toHaveLength(0);
   });
 
+  it("keeps newer uploads when opening another tab's saved Deep Scan report", async () => {
+    localStorage.setItem(jobKey, "req_1791000000000_abcdef");
+    mockApiFetch.mockResolvedValue(jsonResponse(200, {}));
+    render(<DocumentAnalyzerTab />);
+    const check = button("Check existing scan");
+
+    const progressKey = "OPA_DOC_ANALYZER_PROGRESS_test-account";
+    const newerFile = { ...file, id: "newer-file", name: "newer-upload.txt", content: "New synthetic evidence" };
+    const newerProgress = JSON.parse(localStorage.getItem(progressKey)!);
+    localStorage.setItem(progressKey, JSON.stringify({ ...newerProgress, organizedFiles: [file, newerFile] }));
+    localStorage.setItem("OPA_DEEPSCAN_REPORTS_test-account", JSON.stringify({ [fileId]: deepReport }));
+    localStorage.removeItem(jobKey);
+    fireEvent.click(check);
+
+    expect(await screen.findAllByText(deepReport.documentTitle)).not.toHaveLength(0);
+    expect(JSON.parse(localStorage.getItem(progressKey)!).organizedFiles).toEqual([
+      { ...file, analysisReport: deepReport },
+      newerFile,
+    ]);
+  });
+
   it.each([
     [401, "SIGN_IN_REQUIRED", "Authentication required to run document analysis."],
     [429, "RATE_LIMITED", "Too many requests. Please wait a moment and try again. Nothing was charged."],

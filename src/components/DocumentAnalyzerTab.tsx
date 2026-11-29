@@ -672,18 +672,20 @@ export default function DocumentAnalyzerTab() {
           localStorage.setItem(getUserKey("OPA_QUICK_REVIEW_SNAPSHOTS") || "OPA_QUICK_REVIEW_SNAPSHOTS", JSON.stringify(snapshots));
         } catch (error) { console.warn("Unable to persist Quick Review snapshot", error); }
       };
-      const showReport = (report: AnalysisReport) => {
+      const showReport = (report: AnalysisReport, savedFiles?: OrganizedFile[]) => {
         setDeepScanReports(prev => ({ ...prev, [file.id]: report }));
         setActiveReportMode("deep");
         setSelectedReport(report);
-        setOrganizedFiles(prev => prev.map(f => f.id === file.id ? { ...f, analysisReport: report } : f));
+        setOrganizedFiles(prev => (savedFiles ?? prev).map(f => f.id === file.id ? { ...f, analysisReport: report } : f));
       };
       const readSavedReports = () => JSON.parse(localStorage.getItem(reportKey) || "{}");
       const reuseSavedReport = () => {
         const report = readSavedReports()?.[file.id];
         if (!report) return false;
+        const progressKey = getUserKey("OPA_DOC_ANALYZER_PROGRESS");
+        const savedFiles = progressKey && JSON.parse(localStorage.getItem(progressKey) || "null")?.organizedFiles;
         preserveQuickReview();
-        showReport(report);
+        showReport(report, Array.isArray(savedFiles) ? savedFiles : undefined);
         return true;
       };
       if (reuseSavedReport()) return;
