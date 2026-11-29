@@ -4,14 +4,12 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFileSync } from 'node:fs';
 
-import { resolve, sep } from 'node:path';
-const repo = resolve(process.argv[2] ?? '.');
-/** Reads a file only from inside the repository given on the command line. */
-const repoFile = (rel) => {
-  const full = resolve(repo, rel);
-  if (!full.startsWith(repo + sep)) throw new Error('Refused: path outside the repository.');
-  return readFileSync(full, 'utf8');
-};
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+// The repository root is fixed by this script's own location (engineering/reviews/evidence/), not taken from arguments.
+const repo = resolve(fileURLToPath(new URL('.', import.meta.url)), '..', '..', '..');
+/** Reads one of this script's fixed migration files from the repository. */
+const repoFile = (rel) => readFileSync(resolve(repo, rel), 'utf8');
 const UP = repoFile('supabase/migrations_pending_approval/create_navigator_report_cache.sql');
 const DOWN = repoFile('supabase/migrations_pending_approval/rollback_navigator_report_cache.sql');
 const db = new PGlite();

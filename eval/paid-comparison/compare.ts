@@ -69,9 +69,6 @@ if (isEntryPoint) {
   const pairs = summarize(result);
   const out = file.slice(0, -".json".length) + ".compare.json";
   writeFileSync(out, JSON.stringify({ kind: result.kind, spentUsd: result.spentUsd, pairs }, null, 2));
-  // Console: counts only, no finding text.
-  console.log(JSON.stringify({
-    kind: result.kind, spentUsd: result.spentUsd, written: path.basename(out),
-    pairs: pairs.map((p) => ({ baseline: p.baseline, candidate: p.candidate, matched: p.matched, materialOmissions: p.materialOmissions.length, additions: p.additions, severityChanges: p.severityChanges, supportedToOverstated: p.supportedToOverstated, legalReferenceChanges: p.legalReferenceChanges, wallClockMs: p.wallClockMs })),
-  }, null, 2));
+  // Nothing derived from the results is logged: read the written .compare.json file.
+  console.log("Comparison written next to the results file, with the suffix .compare.json.");
 }
