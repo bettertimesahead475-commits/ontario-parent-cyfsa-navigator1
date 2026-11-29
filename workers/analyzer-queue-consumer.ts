@@ -38,9 +38,19 @@ export interface ConsumerEnv extends AnalyzerEnv {
   ANALYZER_JOBS_REQUEUE?: AnalyzerQueueBinding;
   /** 'on' enables the per-job usage ledger, stage checkpoints and failure-class redelivery. Unset: the previous behaviour. */
   ANALYZER_JOB_LEDGER?: string;
+  /** 'on' saves and reuses stage checkpoints without the usage ledger (storage only, no migration). The ledger implies it. */
+  ANALYZER_JOB_CHECKPOINTS?: string;
+  /** Hard cap on runs (claims) of one job, with or without the ledger. Default 4. */
+  ANALYZER_MAX_JOB_CLAIMS?: string;
   /** Injected stores (tests). Production uses the RPC ledger and the durable checkpoint bucket. */
   ledgerStore?: LedgerStore;
   checkpointStore?: CheckpointStore;
+}
+
+export const DEFAULT_MAX_JOB_CLAIMS = 4;
+export function maxJobClaims(env: ConsumerEnv): number {
+  const n = Number(env.ANALYZER_MAX_JOB_CLAIMS);
+  return Number.isInteger(n) && n >= 1 && n <= 6 ? n : DEFAULT_MAX_JOB_CLAIMS;
 }
 
 function ledgerEnabled(env: ConsumerEnv): boolean {
@@ -189,6 +199,15 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
       return;
     }
 
+    // Hard cap on runs per job. Lease expiry and dead-letter requeues each start a claim, so without it a job that keeps
+    // failing ran 7-8 times (incident req_1795899695912_wbtt59h9gu). Checked after report recovery, before any provider work.
+    if (typeof job.attempt_count === 'number' && job.attempt_count > maxJobClaims(env)) {
+      console.warn('[ANALYZER_CLAIM_CAP_REACHED]', JSON.stringify({ mode: job.mode, jobAttempt: job.attempt_count, cap: maxJobClaims(env) }));
+      await markPermanentFailure(env, job, token, 'ANALYZER_RETRIES_EXHAUSTED', 'The analysis could not be completed after several attempts. Your document is safe and no credit was used. Please start it again.');
+      message.ack();
+      return;
+    }
+
     // A redelivered free job is another provider run: it spends from the entitlement's lifetime run budget, so a
     // job that keeps failing transiently stops and returns the entitlement. An unreachable ledger defers to the
     // queue's own max_retries rather than failing a run that may still complete.
@@ -227,6 +246,12 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
           await checkpointStore.save(job.job_id, stage, { version, value });
           await mutateLedger(ledger, job.job_id, token, (state) => ({ ok: true as const, state: recordCheckpoint(state, stage, checkpointDigest(value)) }));
         },
+      };
+    } else if (env.ANALYZER_JOB_CHECKPOINTS === 'on') {
+      const checkpointStore = env.checkpointStore ?? createDurableCheckpointStore(env);
+      checkpointBundle = {
+        load: async (stages, version) => loadCheckpoints(checkpointStore, job.job_id, stages, version),
+        save: async (stage, value, version) => { await checkpointStore.save(job.job_id, stage, { version, value }); },
       };
     }
 

@@ -19,7 +19,9 @@
     "QUICK_ANALYSIS_BUDGET_MS": "100000",
     "FORENSIC_ANALYSIS_BUDGET_MS": "180000",
     // Stage 1 paid comparison (2026-11-28): compact cut Forensic from 128.7 s to 58.1 s; same finding count, all quotes verified, verification completed. Finding-by-finding equivalence not yet compared.
-    "ANALYZER_FORENSIC_OUTPUT": "compact"
+    "ANALYZER_FORENSIC_OUTPUT": "compact",
+    "ANALYZER_JOB_CHECKPOINTS": "on",
+    "ANALYZER_MAX_JOB_CLAIMS": "4"
   },
   "queues": {
     "producers": [

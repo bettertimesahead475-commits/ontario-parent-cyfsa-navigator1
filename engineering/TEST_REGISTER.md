@@ -13,6 +13,8 @@ npx tsc --noEmit -p .                                         # type check
 
 | Date | Commit | Result | Notes |
 |---|---|---|---|
+| 2026-11-29 | 2e953be + `7023a1f` (#215) + `d97d341` (checkpoints without ledger, 4-run cap) | 393 files passed / 25 skipped; 5,759 tests passed / 0 failed / 655 skipped | tsc clean; `npm run build`, Pages Functions build and executor `wrangler deploy --dry-run` OK. `queue-checkpoints-claim-cap.test.ts` 7/7 (4 fail on the unpatched consumer). Ledger migration preflight/apply/rollback on disposable PostgreSQL 17: 4/4 |
+| 2026-11-29 | 2e953be + incident fix (`devin/1795971731-incident-wbtt59h9gu`) | 392 files passed / 24 skipped; 5,752 tests passed / 0 failed / 651 skipped | tsc clean after `npm ci` (Node 22.23.5); new `analysisJobPageResume.test.tsx` 4/4 (3 fail on unpatched `api.ts`). Mocked only: no browser or production behaviour proven |
 | 2026-11-25 | b141293 (production) | 4,230 passed / 478 skipped | tsc clean |
 | 2026-11-25 | a7c6b47 (eval, injection fix) | 4,281 passed / 0 failed / 478 skipped | vitest now also runs src/**/*.test.ts and eval/** |
 | 2026-11-25 | c82e971 (review fixes, network guard) | 4,265 passed / 0 failed / 478 skipped | tsc clean; no test reaches an external host |

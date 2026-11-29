@@ -341,17 +341,51 @@ export async function pollAnalysisJob(
   const OUTAGE_TOLERANCE_MS = options.outageToleranceMs ?? 5 * 60 * 1000;
   let lastSuccessfulRead = Date.now();
   const outageExceeded = () => Date.now() - lastSuccessfulRead > OUTAGE_TOLERANCE_MS;
-  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  // A frozen tab or sleeping device runs no timers (2026-11-28 incident: status reads stopped at 21:07:01 and the
+  // terminal failure saved at 21:30:08 was never read). When the page becomes visible, is restored or comes back
+  // online, the current wait ends early so the next read happens at once.
+  let wake: (() => void) | null = null;
+  const onResume = () => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    wake?.();
+  };
+  const sleep = (ms: number) => new Promise<void>((r) => {
+    const timer = setTimeout(() => { wake = null; r(); }, ms);
+    wake = () => { clearTimeout(timer); wake = null; r(); };
+  });
   // Exponential backoff with jitter, capped, and never past the overall wait limit.
   const backoff = (attempt: number, capMs: number) => {
     const base = Math.min(capMs, intervalMs * 2 ** Math.max(0, attempt - 1));
     const jittered = base * (0.8 + Math.random() * 0.4);
     return Math.max(1, Math.min(jittered, maxWaitMs - (Date.now() - started)));
   };
+  const hasDocument = typeof document !== "undefined";
+  const hasWindow = typeof window !== "undefined";
+  if (hasDocument) document.addEventListener("visibilitychange", onResume);
+  if (hasWindow) {
+    window.addEventListener("online", onResume);
+    window.addEventListener("pageshow", onResume);
+  }
+  try {
+    return await followJob();
+  } finally {
+    if (hasDocument) document.removeEventListener("visibilitychange", onResume);
+    if (hasWindow) {
+      window.removeEventListener("online", onResume);
+      window.removeEventListener("pageshow", onResume);
+    }
+  }
 
+  async function followJob(): Promise<AnalysisJobOutcome> {
+  // The wait window can pass while the page is not running at all. One status read is made after it passes, so a
+  // job that completed or failed meanwhile is reported as such rather than as RECOVERY_TIMEOUT.
+  let finalReadDone = false;
   while (true) {
     if (options.isCancelled?.()) throw new ApiResponseError("Cancelled.", 0, "CANCELLED", false);
-    if (Date.now() - started > maxWaitMs) {
+    const windowPassed = Date.now() - started > maxWaitMs;
+    if (windowPassed && !finalReadDone) {
+      finalReadDone = true;
+    } else if (windowPassed) {
       throw new ApiResponseError(
         "We couldn't confirm whether this analysis finished. Your document is safe. Check your saved reports, or reconnect to this analysis.",
         504,
@@ -361,7 +395,8 @@ export async function pollAnalysisJob(
     }
     let res: JobStatusRead;
     try {
-      res = await readJobStatus(fetcher, jobId, Math.max(1, Math.min(20_000, maxWaitMs - (Date.now() - started))));
+      const remainingMs = maxWaitMs - (Date.now() - started);
+      res = await readJobStatus(fetcher, jobId, remainingMs > 0 ? Math.max(1, Math.min(20_000, remainingMs)) : 20_000);
       networkFailures = 0;
     } catch {
       ++networkFailures;
@@ -441,5 +476,6 @@ export async function pollAnalysisJob(
     // ~1 s; a 5 s cap added up to 5 s to every queued analysis (99.4 s executor vs 110.5 s seen by the browser).
     quietPolls = 0;
     await sleep(Math.max(1, Math.min(Math.min(intervalMs, ACTIVE_JOB_POLL_MS) * (0.9 + Math.random() * 0.2), maxWaitMs - (Date.now() - started))));
+  }
   }
 }
