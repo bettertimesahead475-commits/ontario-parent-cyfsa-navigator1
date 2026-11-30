@@ -24,6 +24,7 @@ function fakeDb(seed: Record<string, Row[]> = {}) {
     if (op === 'lte') return String(row[col]) <= v;
     if (op === 'gt') return String(row[col]) > v;
     if (expr === 'is.null') return row[col] == null;
+    if (expr === 'not.is.null') return row[col] != null;
     throw new Error('unsupported ' + expr);
   };
   const auditNames: string[] = [];
@@ -234,6 +235,111 @@ describe('outbox processing', () => {
     expect(second.sent).toHaveLength(0);
   });
 
+  it.each(['truncated JSON', '{}', 'null', '{"id":42}', '{"id":" "}'])('quarantines a Gmail HTTP 200 with body %s without resending', async (body) => {
+    const db = fakeDb({ access_codes: [await liveCode('ABCD-EFGH-JKMN')] });
+    await queue(db, { kind: 'access_code', accessCode: 'ABCD-EFGH-JKMN' });
+    const send = vi.fn(() => new Response(body, { status: 200 }));
+    const fetcher: typeof fetch = (url, init) => {
+      if (String(url) === 'https://oauth2.googleapis.com/token') return Promise.resolve(Response.json({ access_token: 'synthetic-token' }));
+      if (String(url) === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') return Promise.resolve(send());
+      return db.fetcher(url, init);
+    };
+    const mailer = gmailMailer({
+      GMAIL_SENDER_ADDRESS: 'sender@example.test', GMAIL_OAUTH_CLIENT_ID: 'synthetic-client',
+      GMAIL_OAUTH_CLIENT_SECRET: 'synthetic-secret', GMAIL_OAUTH_REFRESH_TOKEN: 'synthetic-refresh',
+    }, fetcher);
+
+    expect(await processOutbox(ON, mailer, fetcher, NOW)).toMatchObject({ unknown: 1, sent: 0, retrying: 0, failed: 0 });
+    expect(db.tables.transactional_email_outbox[0]).toMatchObject({
+      status: 'unknown', attempts: 1, last_error: 'GMAIL_UNCONFIRMED_RESPONSE', secret_payload: null, locked_at: null,
+    });
+    expect(await processOutbox(ON, mailer, fetcher, new Date(NOW.getTime() + 60 * 60_000))).toMatchObject({ sent: 0, retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  async function gmailRetryFixture(reply: () => Response) {
+    const db = fakeDb();
+    await queue(db);
+    const send = vi.fn(reply);
+    const mailer = gmailMailer({
+      GMAIL_SENDER_ADDRESS: 'sender@example.test', GMAIL_OAUTH_CLIENT_ID: 'synthetic-client',
+      GMAIL_OAUTH_CLIENT_SECRET: 'synthetic-secret', GMAIL_OAUTH_REFRESH_TOKEN: 'synthetic-refresh',
+    }, async (url) => {
+      if (String(url) === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'synthetic-token' });
+      if (String(url) === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') return send();
+      throw new Error('Unexpected Gmail adapter request');
+    });
+    const drain = async (at: Date, responseAt = at) => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(responseAt.getTime());
+      try {
+        return await processOutbox(ON, mailer, db.fetcher, at);
+      } finally {
+        clock.mockRestore();
+      }
+    };
+    return { send, row: db.tables.transactional_email_outbox[0], drain };
+  }
+
+  it.each([
+    { status: 429 }, { status: 429, retryAfter: '120' }, { status: 500 }, { status: 502 }, { status: 503 },
+  ])('backs off Gmail $status (Retry-After: $retryAfter) and stops after five attempts', async ({ status, retryAfter }) => {
+    const { drain, row, send } = await gmailRetryFixture(() => new Response(null, {
+      status, headers: retryAfter ? { 'Retry-After': retryAfter } : undefined,
+    }));
+    let now = NOW;
+    for (let attempt = 1; attempt < MAX_ATTEMPTS; attempt++) {
+      expect(await drain(now)).toMatchObject({ sent: 0, retrying: 1, failed: 0, unknown: 0 });
+      const next = new Date(now.getTime() + retryDelayMs(attempt));
+      expect(row).toMatchObject({ status: 'pending', attempts: attempt, next_attempt_at: next.toISOString(), last_error: `GMAIL_${status}`, locked_at: null });
+      expect(await drain(new Date(next.getTime() - 1))).toMatchObject({ sent: 0, retrying: 0, failed: 0 });
+      expect(send).toHaveBeenCalledTimes(attempt);
+      now = next;
+    }
+    expect(await drain(now)).toMatchObject({ sent: 0, retrying: 0, failed: 1, unknown: 0 });
+    expect(row).toMatchObject({ status: 'failed', attempts: MAX_ATTEMPTS, last_error: `GMAIL_${status}`, locked_at: null });
+    expect(await drain(new Date(now.getTime() + 60 * 60_000))).toMatchObject({ sent: 0, retrying: 0, failed: 0 });
+    expect(send).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  });
+
+  it.each([
+    { status: 429, header: '900', delay: 15 * 60_000 },
+    { status: 503, header: new Date(NOW.getTime() + 30 * 60_000).toUTCString(), delay: 30 * 60_000 },
+    { status: 429, header: '999999999', delay: 24 * 60 * 60_000 },
+    { status: 503, header: 'not a date', delay: retryDelayMs(1) },
+    { status: 503, header: new Date(NOW.getTime() - 60_000).toUTCString(), delay: retryDelayMs(1) },
+  ])('schedules Gmail $status with Retry-After $header at +$delay ms', async ({ status, header, delay }) => {
+    const { drain, row, send } = await gmailRetryFixture(() => new Response(null, { status, headers: { 'Retry-After': header } }));
+    expect(await drain(NOW)).toMatchObject({ retrying: 1 });
+    expect(row.next_attempt_at).toBe(new Date(NOW.getTime() + delay).toISOString());
+    expect(await drain(new Date(NOW.getTime() + delay - 1))).toMatchObject({ retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('measures Gmail Retry-After seconds from a late response, not the drain start', async () => {
+    const { drain, row, send } = await gmailRetryFixture(() => Response.json({ id: 'synthetic-accepted' }));
+    send.mockImplementationOnce(() => new Response(null, { status: 429, headers: { 'Retry-After': '300' } }));
+    const responseAt = new Date(NOW.getTime() + 50_000);
+    expect(await drain(NOW, responseAt)).toMatchObject({ retrying: 1 });
+    const retryAt = new Date(responseAt.getTime() + 300_000);
+    expect(row.next_attempt_at).toBe(retryAt.toISOString());
+    expect(await drain(new Date(retryAt.getTime() - 1))).toMatchObject({ sent: 0, retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await drain(retryAt)).toMatchObject({ sent: 1, retrying: 0 });
+  });
+
+  it('sends once after retrying a Gmail 429 and does not resend after success', async () => {
+    const { drain, row, send } = await gmailRetryFixture(() => Response.json({ id: 'synthetic-accepted' }));
+    send.mockImplementationOnce(() => new Response(null, { status: 429 }));
+    expect(await drain(NOW)).toMatchObject({ sent: 0, retrying: 1 });
+    const retryAt = new Date(NOW.getTime() + retryDelayMs(1));
+    expect(await drain(new Date(retryAt.getTime() - 1))).toMatchObject({ sent: 0, retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await drain(retryAt)).toMatchObject({ sent: 1, retrying: 0 });
+    expect(row).toMatchObject({ status: 'sent', attempts: 2, provider_message_id: 'synthetic-accepted' });
+    expect(await drain(new Date(retryAt.getTime() + 60 * 60_000))).toMatchObject({ sent: 0, retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it('a row claimed by a concurrent run is not sent twice', async () => {
     const db = fakeDb();
     await queue(db);
@@ -286,6 +392,19 @@ describe('outbox processing', () => {
     expect(await processOutbox(ON, mailer, db.fetcher, NOW)).toMatchObject({ sent: 1, skipped: 2 });
     expect(sent.map((m) => m.subject)).toEqual(['Refund recorded for order PS-1']);
     expect(db.mock.mock.calls.filter(([u]) => String(u).includes('/storage/v1/object/list/'))).toHaveLength(1);
+  });
+
+  it('sends only the receipt if the customer activates after the confirmation is queued', async () => {
+    const db = fakeDb();
+    await queue(db);
+    await queue(db, { kind: 'payment_confirmation' });
+    db.tables.access_codes.push({ id: 'used', reference_number: 'PS-1', used_at: NOW.toISOString() });
+    const { mailer, sent } = fakeMailer();
+    expect(await processOutbox(ON, mailer, db.fetcher, NOW)).toMatchObject({ sent: 1, skipped: 1 });
+    expect(sent).toHaveLength(1);
+    expect(db.tables.transactional_email_outbox.find((row) => row.kind === 'payment_confirmation')).toMatchObject({
+      status: 'skipped', last_error: 'NO_LONGER_APPLICABLE',
+    });
   });
 
   it('drops a reminder whose end date has passed by the time it is processed', async () => {
