@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 
 const apiFetch = vi.fn();
 vi.mock("../../utils/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
@@ -41,6 +41,32 @@ describe("AdminConsole", () => {
     expect(sessionStorage.length).toBe(0);
     expect(localStorage.length).toBe(0);
     for (const [, init] of apiFetch.mock.calls) expect(JSON.stringify(init ?? {})).not.toMatch(/admin-secret/i);
+  });
+
+  it("submits the displayed credits used with a manual credit restore", async () => {
+    apiFetch.mockImplementation(async (url: string) => {
+      if (url.endsWith("/session")) return json(200, { admin: true, email: "owner@example.com" });
+      if (url.endsWith("/payments/overview")) return json(200, { payments: [{
+        referenceNumber: "PS-RESTORE", sessionId: "session-1", creditsGranted: 5, creditsConsumed: 3, accessStatus: "active",
+      }] });
+      if (url.endsWith("/credits/restore")) return json(409, { error: "Credits used have changed." });
+      return json(404, {});
+    });
+    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce("1").mockReturnValueOnce("Failed analysis");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    try {
+      render(<AdminConsole />);
+      fireEvent.click(await screen.findByRole("button", { name: "Payments" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Restore credit" }));
+      expect(await screen.findByText("Credits used have changed.")).toBeTruthy();
+      const request = apiFetch.mock.calls.find(([url]) => url === "/api/admin/credits/restore");
+      expect(JSON.parse(request?.[1].body)).toEqual({
+        sessionId: "session-1", credits: 1, expectedUsed: 3, reason: "Failed analysis",
+      });
+    } finally {
+      prompt.mockRestore();
+      confirm.mockRestore();
+    }
   });
 });
 
@@ -118,5 +144,80 @@ describe("AdminConsole approval message with transactional email", () => {
     setup({ emailsQueued: { confirmation: false, receipt: false, accessCode: false } });
     (await screen.findByRole("button", { name: "Approve" })).click();
     expect(await screen.findByText(/Send it now: it is shown only once/)).toBeTruthy();
+  });
+});
+
+describe("AdminConsole partial refund (Migration H)", () => {
+  beforeEach(() => { apiFetch.mockReset(); vi.restoreAllMocks(); });
+  const payment = { referenceNumber: "PS-BBBB2222", customerEmail: "parent@example.test", package: "Premium", amount: 49.99, submittedAt: "2026-11-25T00:00:00Z", status: "approved", bankSettlementStatus: "pending_settlement", accessStatus: "active" };
+  const preview = { full: false, amount: 20, amountCents: 2000, paidAmount: 49.99, priorRefunds: 5, refundedTotal: 25, remainingRefundable: 24.99,
+    analyses: { purchased: 5, consumed: 3, reserved: 1, unused: 1 }, analysesRemoved: 1, analysesNotRemovable: 1, daysRemoved: 0,
+    warnings: ["This refund is worth 1 more analysis(es) than remain unused."] };
+
+  it("previews purchased, consumed, reserved and unused analyses, prior refunds and warnings, and a retry reuses the same key", async () => {
+    const prompts = ["20.00", "goodwill", "20", "goodwill"];
+    vi.spyOn(window, "prompt").mockImplementation(() => prompts.shift() ?? null);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const refunds: Record<string, unknown>[] = [];
+    let previews = 0;
+    apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/session")) return json(200, { admin: true, email: "owner@example.com" });
+      if (url.endsWith("/payments/overview")) return json(200, { payments: [payment], reporting: { warnings: [] } });
+      // Once the first attempt may be recorded, a fresh preview of the same amount would exceed what is left.
+      if (url.endsWith("/payments/refund-preview")) { previews++; return previews === 1 ? json(200, preview) : json(409, { code: "REFUND_EXCEEDS_REMAINING", error: "More than is still refundable." }); }
+      if (url.endsWith("/payments/refund")) {
+        refunds.push(JSON.parse(String(init?.body)));
+        return refunds.length === 1 ? json(503, { code: "ADMIN_STORE_UNAVAILABLE", error: "The database did not respond." })
+          : json(200, { ...preview, success: true, partial: true, note: "Recorded only." });
+      }
+      return json(404, {});
+    });
+    render(<AdminConsole initialSection="payments" />);
+    (await screen.findByRole("button", { name: "Record partial refund" })).click();
+    expect(await screen.findByText(/The database did not respond/)).toBeTruthy();
+    const text = confirm.mock.calls[0][0];
+    expect(text).toContain("PARTIAL refund of $20.00");
+    expect(text).toContain("refunded before $5.00");
+    expect(text).toContain("still refundable after this $24.99");
+    expect(text).toContain("5 purchased, 3 consumed, 1 reserved (in progress), 1 unused");
+    expect(text).toContain("WARNING: This refund is worth 1 more");
+    screen.getByRole("button", { name: "Record partial refund" }).click();
+    expect(await screen.findByText(/Partial refund of \$20.00 recorded/)).toBeTruthy();
+    expect(refunds).toHaveLength(2);
+    expect(previews).toBe(1); // the retry resends the saved key without a fresh preview
+    expect(confirm.mock.calls[1][0]).toContain("Retry the earlier PARTIAL refund of $20.00");
+    expect(refunds[0]).toMatchObject({ referenceNumber: "PS-BBBB2222", amount: "20.00", reason: "goodwill" });
+    expect(String(refunds[0].idempotencyKey)).toMatch(/^[0-9a-f]{32}$/);
+    expect(refunds[1].idempotencyKey).toBe(refunds[0].idempotencyKey); // "20" is the same amount: same refund, not a second one
+    expect(screen.getAllByRole("button", { name: "Record full refund" }).length).toBeGreaterThan(0);
+  });
+
+  it("a cancelled dialog is not a retry: the next attempt previews again; a second click while one is open is ignored", async () => {
+    const prompts = ["20.00", "20.00", "goodwill"];
+    vi.spyOn(window, "prompt").mockImplementation(() => prompts.shift() ?? null);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    let previews = 0; let release: () => void = () => undefined;
+    const refunds: Record<string, unknown>[] = [];
+    apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/session")) return json(200, { admin: true, email: "owner@example.com" });
+      if (url.endsWith("/payments/overview")) return json(200, { payments: [payment], reporting: { warnings: [] } });
+      if (url.endsWith("/payments/refund-preview")) { previews++; if (previews === 1) await new Promise<void>((r) => { release = r; }); return json(200, preview); }
+      if (url.endsWith("/payments/refund")) { refunds.push(JSON.parse(String(init?.body))); return json(200, { ...preview, success: true, partial: true, note: "Recorded only." }); }
+      return json(404, {});
+    });
+    const view = within(render(<AdminConsole initialSection="payments" />).container);
+    const button = await view.findByRole("button", { name: "Record partial refund" });
+    button.click();
+    await waitFor(() => expect(previews).toBe(1));
+    button.click(); // while the first preview is still loading
+    release();
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1)); // cancelled
+    expect(previews).toBe(1);
+    expect(refunds).toHaveLength(0);
+    view.getByRole("button", { name: "Record partial refund" }).click();
+    expect(await view.findByText(/Partial refund of \$20.00 recorded/)).toBeTruthy();
+    expect(previews).toBe(2);
+    expect(confirm.mock.calls[1][0]).toContain("Record a PARTIAL refund of $20.00");
+    expect(refunds).toHaveLength(1);
   });
 });

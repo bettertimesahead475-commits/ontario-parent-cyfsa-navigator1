@@ -21,6 +21,7 @@ database behind production Cloudflare Pages (`cyfsa-navigator-git-staging`, depl
 | E | `migrations_pending_approval/paid_sessions_early_renewal_keeps_credits.sql` (+ `.rollback.sql`, `.preflight.sql`) | Not applied; preflight prepared, not run on live | D | [#181](https://github.com/bettertimesahead475-commits/ontario-parent-cyfsa-navigator1/pull/181), `engineering/reviews/e-early-renewal-keeps-credits-20261127.md`. Top-up refund is now one DB function in E, `paid_refund_one_off_pack` (commit `d51dea0`): one pack and 30 days, under the reservation lock, once per refund key, never below the tier default; the reserve wrapper reads the allowance under that lock. Awaiting Claude qualification |
 | F | `migrations_pending_approval/create_transactional_email_outbox.sql` (+ `.down.sql`, `.preflight.sql`, `.test.sql`/`.test.sh`) | Not applied; preflight prepared, not run on live | — (independent of P–E) | [#182](https://github.com/bettertimesahead475-commits/ontario-parent-cyfsa-navigator1/pull/182) (Agent B) |
 | **G** | `migrations_pending_approval/payments_service_role_review_update.sql` (+ `.rollback.sql`, `.preflight.sql`) | Not applied. **Live `service_role` has no `UPDATE` on `payments`** (read-only, 2026-11-27), so admin approve and pending-order refund get 502 and issue nothing. G grants `UPDATE (status, approved_at)` only | — (independent of P–F; needed before any live e-Transfer sale) | [#188](https://github.com/bettertimesahead475-commits/ontario-parent-cyfsa-navigator1/pull/188) |
+| H | `migrations_pending_approval/payment_partial_refunds.sql` (+ `.rollback.sql`, `.preflight.sql`, `.verify.sql`) | Not applied; preflight prepared, not run on live | E (without F the refund email is not queued; the refund still records) | Partial refunds (owner authorization: #184 comment 7228793215). Built on #202's E (apply `57f6fea9…`, guard kept); preflight requires the guard. Order: E then H; after H, and after any E re-apply (then re-apply H), `.verify.sql` must pass; record no refunds during a repair until it does. `engineering/reviews/partial-refunds-20261129.md` |
 
 ## Qualification: real PostgreSQL + PostgREST harness ([#188](https://github.com/bettertimesahead475-commits/ontario-parent-cyfsa-navigator1/pull/188))
 
@@ -36,6 +37,7 @@ Claude has not yet re-qualified.
 | P + D | Same as P, and D refuses the second code (`ORDER_ALREADY_ACTIVATED`): 1 entitlement |
 | Refund versus reissue (P and P + D) | On #171 head the reissued code activated a refunded order; #188 cancels it (409 `PAYMENT_REFUNDED`) |
 | E | Disposable PG with P + D + E (`tests/devin/early-renewal-credits-migration.pg.test.ts`, 22/22 at `a7584d2`): refund with analyses used, reserved, retried, concurrent (separate connections), successive refunds of both packs (access ends, overage counted once) and with other entitlements; a reservation racing a refund waits and gets `limit` (it got `reserved` before the wrapper fix). Not yet qualified by Claude |
+| H | Disposable PG + PostgREST with G, P, D, E, F and H (`tests/devin/partial-refunds.pg.test.ts`, 25/25): amount in cents with actor and reason, proportional removal of unused analyses only, idempotent key (also concurrent), cumulative limit, partial versus full race, monthly days, partial refused after a pack refund by the receipt's stored order link (pack receipts written only for an exact `<reference>:<code id>` of a used code of that session; tab/NBSP, lowercase, unrelated-prefix, empty-suffix keys write nothing; a ':' reference matches only itself; pre-H receipts linked when exact, otherwise partials on that session refused), receipts writable only through the security-definer pack RPC (service_role direct insert/update/delete revoked by H, restored to E's insert by the rollback), preflight, verify after E re-apply and with the guard disabled, and rollback. Not yet qualified by Claude |
 
 ## P: repo/live drift (new launch blocker for payments)
 
@@ -64,8 +66,9 @@ Claude has not yet re-qualified.
 4. P, then D's preflight.
 5. D.
 6. E.
-7. C, with the flag off; activate later per the #174 brief.
-8. F.
+7. H (partial refunds), after E and with its preflight passing.
+8. C, with the flag off; activate later per the #174 brief.
+9. F.
 
 C and F have no data dependency on the others and can move if needed.
 Before each step, re-run its read-only preflight and these aggregate checks:

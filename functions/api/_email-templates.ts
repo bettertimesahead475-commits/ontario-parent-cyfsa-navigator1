@@ -17,6 +17,8 @@ export type TemplateData = {
   reference?: string;
   plan?: string;
   amount?: number;
+  /** refund_confirmation: the refund returns part of the payment and the order stays active. */
+  partial?: boolean;
   payTo?: string;
   approvedAt?: string;
   expiresAt?: string;
@@ -101,7 +103,8 @@ export function renderTransactionalEmail(kind: TransactionalKind, data: Template
     case 'refund_confirmation':
       subject = `Refund recorded for order ${ref}`;
       body = [
-        `A refund of ${money(data.amount)} for ${plan} (reference ${ref}) has been recorded.`,
+        `A ${data.partial ? 'partial ' : ''}refund of ${money(data.amount)} for ${plan} (reference ${ref}) has been recorded.`,
+        ...(data.partial ? ['', 'This returns part of your payment. Your access continues; your account shows the analyses and time that remain.'] : []),
         '',
         'The funds are returned to you by Interac e-Transfer. Reply to this email if you have a question about it.',
       ];
