@@ -235,6 +235,28 @@ describe('outbox processing', () => {
     expect(second.sent).toHaveLength(0);
   });
 
+  it.each(['truncated JSON', '{}', 'null', '{"id":42}', '{"id":" "}'])('quarantines a Gmail HTTP 200 with body %s without resending', async (body) => {
+    const db = fakeDb({ access_codes: [await liveCode('ABCD-EFGH-JKMN')] });
+    await queue(db, { kind: 'access_code', accessCode: 'ABCD-EFGH-JKMN' });
+    const send = vi.fn(() => new Response(body, { status: 200 }));
+    const fetcher: typeof fetch = (url, init) => {
+      if (String(url) === 'https://oauth2.googleapis.com/token') return Promise.resolve(Response.json({ access_token: 'synthetic-token' }));
+      if (String(url) === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') return Promise.resolve(send());
+      return db.fetcher(url, init);
+    };
+    const mailer = gmailMailer({
+      GMAIL_SENDER_ADDRESS: 'sender@example.test', GMAIL_OAUTH_CLIENT_ID: 'synthetic-client',
+      GMAIL_OAUTH_CLIENT_SECRET: 'synthetic-secret', GMAIL_OAUTH_REFRESH_TOKEN: 'synthetic-refresh',
+    }, fetcher);
+
+    expect(await processOutbox(ON, mailer, fetcher, NOW)).toMatchObject({ unknown: 1, sent: 0, retrying: 0, failed: 0 });
+    expect(db.tables.transactional_email_outbox[0]).toMatchObject({
+      status: 'unknown', attempts: 1, last_error: 'GMAIL_UNCONFIRMED_RESPONSE', secret_payload: null, locked_at: null,
+    });
+    expect(await processOutbox(ON, mailer, fetcher, new Date(NOW.getTime() + 60 * 60_000))).toMatchObject({ sent: 0, retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('a row claimed by a concurrent run is not sent twice', async () => {
     const db = fakeDb();
     await queue(db);
