@@ -11,7 +11,7 @@
 import { normalizeSupabaseKey } from './_supabase-key';
 import { byCodeUnit } from "../../shared/codeUnitOrder";
 
-export type AdminStoreEnv = { STAGING_SUPABASE_URL?: string; STAGING_SUPABASE_SERVICE_ROLE_KEY?: string };
+export type AdminStoreEnv = { STAGING_SUPABASE_URL?: string; STAGING_SUPABASE_SERVICE_ROLE_KEY?: string; PAYMENT_ACCOUNTING_LEDGER_ENABLED?: string };
 export const AUDIT_BUCKET = 'analysis_jobs';
 export const AUDIT_PREFIX = 'admin-audit';
 
@@ -134,7 +134,10 @@ export async function listAuditNames(env: AdminStoreEnv, limit = 1000, fetcher: 
  * page sizes: entries that are not audit records (folder placeholders, stray files) are skipped but still count
  * toward a full page, so they cannot make a cut-off listing look complete. A non-array page is an error.
  */
-export async function listAuditNamesWithCompleteness(env: AdminStoreEnv, limit = 1000, fetcher: typeof fetch = fetch): Promise<{ names: string[]; exhausted: boolean }> {
+export async function listAuditNamesWithCompleteness(
+  env: AdminStoreEnv, limit = 1000, fetcher: typeof fetch = fetch,
+  selection?: { matches: (name: string) => boolean; take: number },
+): Promise<{ names: string[]; exhausted: boolean }> {
   const { base, key } = config(env);
   const names: string[] = [];
   let exhausted = false;
@@ -151,10 +154,12 @@ export async function listAuditNamesWithCompleteness(env: AdminStoreEnv, limit =
     const page = await response.json().catch(() => null) as Array<{ name?: unknown }> | null;
     if (!Array.isArray(page)) throw new AdminStoreError('ADMIN_AUDIT_UNAVAILABLE', 503, 'The administrator audit log could not be read.');
     const valid = page.map((o) => o?.name).filter((n): n is string => typeof n === 'string' && parseAuditObjectName(n) !== null);
-    names.push(...valid);
+    names.push(...(selection ? valid.filter(selection.matches) : valid));
     if (page.length < pageSize) { exhausted = true; break; }
+    if (selection && names.length >= selection.take) break;
   }
-  return { names: names.sort(byCodeUnit).reverse(), exhausted };
+  names.sort(byCodeUnit).reverse();
+  return { names: selection ? names.slice(0, selection.take) : names, exhausted };
 }
 
 /** Like listAuditNames, but refuses (503) when the listing could not be read completely: for decisions that need the

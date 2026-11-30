@@ -3,7 +3,7 @@
  * only verified, allow-listed administrator accounts. No administrator secret is entered, stored, or sent by the
  * browser. Every change asks for confirmation and a reason, and is recorded in the server-side audit log.
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "../../utils/api";
 
 type Section = "overview" | "payments" | "customers" | "codes" | "jobs" | "audit";
@@ -79,6 +79,7 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
   const [query, setQuery] = useState("");
   const [customer, setCustomer] = useState<any>(null);
   const [jobStatus, setJobStatus] = useState("failed");
+  const settlementAttempts = useRef(new Map<string, string>());
 
   useEffect(() => {
     adminGet("session").then((s) => { setAdminEmail(s.email); setGate("ok"); })
@@ -125,7 +126,16 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
     }
     setBusy(true);
     try {
-      const result = await adminPost(path, reason ? { ...payload, reason } : payload);
+      const request = { ...payload, ...(reason ? { reason } : {}) };
+      const settlement = ["payments/confirm-bank", "payments/dispute", "payments/reset-settlement"].includes(path);
+      const intent = settlement ? JSON.stringify([path, payload.referenceNumber, reason?.trim() ?? null]) : null;
+      const key = intent ? settlementAttempts.current.get(intent) ?? crypto.randomUUID() : undefined;
+      if (intent && key) settlementAttempts.current.set(intent, key);
+      const result = await adminPost(path, { ...request, ...(key ? { idempotencyKey: key } : {}) });
+      if (intent) {
+        if (result?.success !== true) throw new Error("The settlement response could not be verified. Retry the same decision to check its outcome.");
+        if (settlementAttempts.current.get(intent) === key) settlementAttempts.current.delete(intent);
+      }
       // Reload first: load() clears the message, which would otherwise hide a one-time access code.
       if (section === "customers") await searchCustomer(); else await load(section);
       setMessage({ kind: "ok", text: opts.after ? opts.after(result) : "Done." });

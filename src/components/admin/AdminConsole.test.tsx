@@ -91,6 +91,45 @@ describe("AdminConsole financial reporting (DEVIN-FIN-01)", () => {
   });
 });
 
+it("retries an unacknowledged settlement without overwriting an intervening decision", async () => {
+  apiFetch.mockReset();
+  const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const attempts: string[] = [];
+  const applied = new Set<string>();
+  let current = "pending_settlement";
+  apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.endsWith("/session")) return json(200, { admin: true, email: "ops@example.test" });
+    if (url.endsWith("/payments/overview")) return json(200, { payments: [
+      { referenceNumber: "PS-AAAA1111", status: "approved", bankSettlementStatus: current },
+    ] });
+    if (url.endsWith("/payments/confirm-bank")) {
+      const { idempotencyKey } = JSON.parse(String(init?.body));
+      attempts.push(idempotencyKey);
+      if (!applied.has(idempotencyKey)) {
+        applied.add(idempotencyKey);
+        current = "bank_confirmed";
+      }
+      return attempts.length === 1 ? json(503, { error: "Settlement response unavailable" })
+        : json(200, { success: true, bankSettlementStatus: current });
+    }
+    return json(404, {});
+  });
+  try {
+    render(<AdminConsole initialSection="payments" />);
+    (await screen.findByRole("button", { name: "Bank confirmed" })).click();
+    await screen.findByText("Settlement response unavailable");
+    current = "missing_or_disputed";
+    screen.getByRole("button", { name: "Bank confirmed" }).click();
+    await screen.findByText("Done.");
+    expect(attempts).toEqual([expect.any(String), attempts[0]]);
+    expect(current).toBe("missing_or_disputed");
+    screen.getByRole("button", { name: "Bank confirmed" }).click();
+    await waitFor(() => expect(attempts).toHaveLength(3));
+    expect(attempts[2]).not.toBe(attempts[0]);
+    expect(current).toBe("bank_confirmed");
+  } finally { confirm.mockRestore(); }
+});
+
 describe("AdminConsole approval message with transactional email", () => {
   beforeEach(() => { apiFetch.mockReset(); vi.restoreAllMocks(); });
 
