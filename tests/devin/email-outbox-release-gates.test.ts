@@ -80,7 +80,10 @@ describe('transactional email provider outcomes', () => {
           Object.assign(row, JSON.parse(String(init.body)));
           return Response.json([row]);
         }
-        if (url.searchParams.get('status') === 'eq.pending' && row.status === 'pending') return Response.json([row]);
+        const cutoff = url.searchParams.get('next_attempt_at')?.slice('lte.'.length);
+        if (url.searchParams.get('status') === 'eq.pending' && row.status === 'pending' && cutoff && row.next_attempt_at <= cutoff) {
+          return Response.json([row]);
+        }
         return Response.json([]);
       }
       throw new Error(`Unexpected stub request: ${url.origin}${url.pathname}`);
@@ -105,5 +108,29 @@ describe('transactional email provider outcomes', () => {
     });
     await stub.drainAt(new Date(now.getTime() + 60 * 60_000));
     expect(stub.send).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { status: 429, header: '300', retryAt: now.getTime() + 347_000 },
+    { status: 503, header: new Date(now.getTime() + 901_000).toUTCString(), retryAt: now.getTime() + 901_000 },
+  ])('waits for Gmail Retry-After on HTTP $status before retrying a sealed code', async ({ status, header, retryAt }) => {
+    const stub = await stubSend(() => Response.json({ id: 'synthetic-accepted' }));
+    stub.send.mockReturnValueOnce(new Response(null, { status, headers: { 'Retry-After': header } }));
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now.getTime() + 47_000);
+    try {
+      expect(await stub.drainAt(now)).toMatchObject({ sent: 0, retrying: 1, unknown: 0 });
+    } finally {
+      clock.mockRestore();
+    }
+    expect(stub.row).toMatchObject({
+      status: 'pending', attempts: 1, secret_payload: expect.any(String),
+      next_attempt_at: new Date(retryAt).toISOString(), last_error: `GMAIL_${status}`,
+    });
+    expect(await stub.drainAt(new Date(retryAt - 1))).toMatchObject({ sent: 0, retrying: 0 });
+    expect(stub.send).toHaveBeenCalledTimes(1);
+    expect(await stub.drainAt(new Date(retryAt))).toMatchObject({ sent: 1, retrying: 0 });
+    expect(stub.row).toMatchObject({ status: 'sent', attempts: 2, secret_payload: null });
+    await stub.drainAt(new Date(retryAt + 60 * 60_000));
+    expect(stub.send).toHaveBeenCalledTimes(2);
   });
 });

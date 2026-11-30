@@ -75,6 +75,26 @@ describe.skipIf(!url || !bin || !existsSync(migrationH))('F outbox and H refund 
       expect(remainder.status).toBe(200);
       expect(await remainder.json()).toMatchObject({ amount: 14.99, refundEmailQueued: !interrupt });
       h.hooks = [];
+      if (interrupt) {
+        expect(await h.q('select amount_cents from navigator_payment_refunds where refund_key = $1', [`${reference}:full`]))
+          .toEqual([{ amount_cents: 1499 }]);
+        const pendingRemainder = () => h.q('select id from transactional_email_outbox where dedupe_key = $1 and kind = $2',
+          [reference, 'refund_confirmation']);
+        expect(await pendingRemainder()).toEqual([]);
+        const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const ledgerReads = vi.fn(() => { throw new TypeError('Synthetic refund ledger unavailable'); });
+        h.hooks = [(hop, phase) => {
+          if (phase === 'before' && hop.method === 'GET' && hop.target === 'navigator_payment_refunds' &&
+              hop.search.get('refund_key') === `eq.${reference}:full`) ledgerReads();
+        }];
+        expect((await call('email-outbox/process')).status).toBe(200);
+        expect(ledgerReads).toHaveBeenCalledTimes(1);
+        expect(warning).toHaveBeenCalledWith('[EMAIL_RECONCILE_REFUND_LEDGER_REVIEW]', '{"count":1}');
+        expect(await pendingRemainder()).toEqual([]);
+        const refundNotices = send.mock.calls.flat().filter(({ subject }) => subject.includes(reference) && subject.startsWith('Refund'));
+        expect(refundNotices.map(({ text }) => text.match(/\$[\d.]+ CAD/)?.[0])).toEqual(['$5.00 CAD']);
+        h.hooks = [];
+      }
       expect((await call('payments/refund', full)).status).toBe(409);
       const drains = await Promise.all([call('email-outbox/process'), call('email-outbox/process'), call('email-outbox/process')]);
       expect(drains.map((r) => r.status)).toEqual([200, 200, 200]);
