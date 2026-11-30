@@ -376,7 +376,7 @@ async function usageSummary(env: AdminEnv, fetcher: typeof fetch, now: Date) {
 }
 
 async function revenueSummary(env: AdminEnv, fetcher: typeof fetch) {
-  const [{ rows: payments, truncated }, settlements, summary] = await Promise.all([
+  const [{ rows: payments, truncated }, settlements, summary, partials] = await Promise.all([
     restAll<Payment>(env, 'payments?select=reference_number,plan,amount,status,submitted_at,approved_at&order=id.asc', fetcher).catch((error) => {
       if (error instanceof AdminStoreError && error.code === 'ADMIN_SCHEMA_UNAVAILABLE') {
         return restAll<Payment>(env, 'payments?select=reference_number,plan,amount,status,submitted_at,approved_at&order=submitted_at.asc,reference_number.asc', fetcher);
@@ -385,7 +385,15 @@ async function revenueSummary(env: AdminEnv, fetcher: typeof fetch) {
     }),
     readSettlements(env, fetcher),
     restOptional<Record<string, unknown>[]>(env, 'navigator_payment_summary?select=*', [], fetcher),
+    // Migration H: partial refunds, in integer cents. Absent before H (no partial refund can exist then).
+    restAll<{ reference_number: string; amount_cents: number }>(env, 'navigator_payment_refunds?select=reference_number,amount_cents&is_full=eq.false&order=refund_key.asc', fetcher)
+      .catch((error) => {
+        if (error instanceof AdminStoreError && error.code === 'ADMIN_SCHEMA_UNAVAILABLE') return { rows: [], truncated: false };
+        throw error;
+      }),
   ]);
+  const partialCents = new Map<string, number>();
+  for (const r of partials.rows) partialCents.set(safeSegment(r.reference_number), (partialCents.get(safeSegment(r.reference_number)) ?? 0) + Number(r.amount_cents));
   const settlement = settlements.byReference;
   // References shared by more than one payment (possible with the former 5-character references): their settlement
   // records cannot be attributed to one payment.
@@ -394,12 +402,14 @@ async function revenueSummary(env: AdminEnv, fetcher: typeof fetch) {
   const duplicateReferences = [...referenceCounts.entries()].filter(([, n]) => n > 1).map(([ref]) => ref);
   const months: Record<string, { approved: number; approvedAmount: number; refundedAmount: number }> = {};
   const plans: Record<string, { approved: number; approvedAmount: number; pending: number }> = {};
-  let pendingAmount = 0; let approvedAmount = 0; let refundedAmount = 0; let bankConfirmedAmount = 0; let disputedAmount = 0;
+  let pendingAmount = 0; let approvedAmount = 0; let refundedCents = 0; let bankConfirmedAmount = 0; let disputedAmount = 0;
   for (const p of payments) {
     const amount = amountOf(p.amount);
     const plan = String(p.plan || 'unknown');
     plans[plan] ??= { approved: 0, approvedAmount: 0, pending: 0 };
     const state = settlement.get(safeSegment(String(p.reference_number || '')))?.status;
+    // The amount actually returned: the whole payment once fully refunded, otherwise the sum of its partial refunds.
+    const returnedCents = state === 'refunded' ? Math.round(amount * 100) : partialCents.get(safeSegment(String(p.reference_number || ''))) ?? 0;
     if (p.status === 'pending') { plans[plan].pending++; pendingAmount += amount; }
     if (p.status !== 'approved') continue;
     const month = String(p.approved_at || p.submitted_at || '').slice(0, 7) || 'unknown';
@@ -407,7 +417,7 @@ async function revenueSummary(env: AdminEnv, fetcher: typeof fetch) {
     months[month].approved++; months[month].approvedAmount += amount;
     plans[plan].approved++; plans[plan].approvedAmount += amount;
     approvedAmount += amount;
-    if (state === 'refunded') { refundedAmount += amount; months[month].refundedAmount += amount; }
+    refundedCents += returnedCents; months[month].refundedAmount += returnedCents / 100;
     if (state === 'bank_confirmed') bankConfirmedAmount += amount;
     if (state === 'missing_or_disputed') disputedAmount += amount;
   }
@@ -415,12 +425,14 @@ async function revenueSummary(env: AdminEnv, fetcher: typeof fetch) {
   // Payment totals come from the payment rows themselves (authoritative); settlement-derived totals only when the
   // settlement records were read completely and can be attributed. Unavailable figures are null, never zero.
   const paymentsComplete = !truncated;
-  const settlementKnown = settlements.complete && duplicateReferences.length === 0;
+  const settlementKnown = settlements.complete && duplicateReferences.length === 0 && !partials.truncated;
+  const refundedAmount = refundedCents / 100;
   const fromPayments = (n: number) => (paymentsComplete ? round(n) : null);
   const fromSettlements = (n: number) => (paymentsComplete && settlementKnown ? round(n) : null);
   const warnings = [
     ...(paymentsComplete ? [] : ['Not every payment record could be read. Totals are unavailable.']),
     ...settlementWarnings(settlements),
+    ...(partials.truncated ? ['Not every partial refund record could be read. Refund totals are unavailable.'] : []),
     ...(duplicateReferences.length ? [`${duplicateReferences.length} payment reference(s) are shared by more than one payment (${duplicateReferences.slice(0, 5).join(', ')}). Their refunds and settlements cannot be attributed; refund and settlement totals are unavailable until resolved.`] : []),
   ];
   return {
@@ -622,11 +634,30 @@ async function refundPayment(env: AdminEnv, admin: AdminIdentity, body: Record<s
   const recorded = names.some((n) => { const p = parseAuditObjectName(n); return p?.target === target && p.action === 'refund'; });
   const applied = names.some((n) => { const p = parseAuditObjectName(n); return p?.target === target && p.action === 'refund-applied'; });
   if (recorded && applied) return adminError('ALREADY_REFUNDED', 409, 'This payment is already recorded as refunded.');
+  if (body.amount !== undefined && body.amount !== null && body.amount !== '') {
+    if (recorded) return adminError('ALREADY_REFUNDED', 409, 'This payment is already recorded as fully refunded.');
+    return await partialRefund(env, admin, payment, reference, reason as string, body, fetcher);
+  }
+
+  // Migration H ledger: the amount actually returned is what is still refundable after earlier partial refunds. Written
+  // before the audit record (it serialises with partial refunds and activation on the payment reference); a retry
+  // finds the same row. Before H is applied it is absent and the full payment amount is returned, as before.
+  let refundedCents = Math.round(amountOf(payment.amount) * 100);
+  let ledgerRecorded = false;
+  if (payment.status === 'approved') {
+    const ledger = await refundLedger(env, { p_reference: reference, p_amount_cents: null, p_refund_key: `${reference}:full`, p_actor: admin.email, p_reason: reason, p_full: true, p_dry_run: false }, fetcher);
+    if (ledger && (ledger.status === 'applied' || ledger.status === 'already_applied') && typeof ledger.amount_cents === 'number') {
+      refundedCents = ledger.amount_cents; ledgerRecorded = true;
+    } else if (ledger && ledger.status !== 'fully_refunded') {
+      return adminError('REFUND_LEDGER_REFUSED', 409, `The refund ledger refused this refund (${String(ledger.status)}). Nothing was changed.`);
+    }
+  }
+  const refundedAmount = refundedCents / 100;
 
   // The audit record IS the refund record (it drives revenue and the duplicate guard), so it is written first: if it
   // cannot be written, nothing else changes. A refund recorded but interrupted before 'refund-applied' is resumed
   // (every step below is idempotent) instead of being refused.
-  if (!recorded && !(await audit(env, admin, 'refund', reference, reason, { amount: amountOf(payment.amount), plan: payment.plan, revokeAccess }, fetcher))) {
+  if (!recorded && !(await audit(env, admin, 'refund', reference, reason, { amount: refundedAmount, amountCents: refundedCents, paidAmount: amountOf(payment.amount), plan: payment.plan, revokeAccess }, fetcher))) {
     return adminError('ADMIN_AUDIT_UNAVAILABLE', 503, 'The refund could not be recorded. Nothing was changed.');
   }
 
@@ -702,9 +733,9 @@ async function refundPayment(env: AdminEnv, admin: AdminIdentity, body: Record<s
   // Only a payment that was received is refunded to the customer; rejecting a pending order sends nothing.
   const { email } = parsePaymentNotes(payment.notes);
   const refundEmailQueued = payment.status === 'approved' && email
-    ? await enqueueTransactionalEmail(env, { kind: 'refund_confirmation', dedupeKey: reference, reference, email, data: { plan: String(payment.plan), amount: amountOf(payment.amount) } }, fetcher)
+    ? await enqueueTransactionalEmail(env, { kind: 'refund_confirmation', dedupeKey: reference, reference, email, data: { plan: String(payment.plan), amount: refundedAmount } }, fetcher)
     : false;
-  return ok({ success: true, referenceNumber: reference, amount: amountOf(payment.amount), ...result, auditRecorded, refundEmailQueued,
+  return ok({ success: true, referenceNumber: reference, amount: refundedAmount, amountCents: refundedCents, paidAmount: amountOf(payment.amount), ledgerRecorded, ...result, auditRecorded, refundEmailQueued,
     note: 'Recorded only. Return the funds to the customer by Interac e-Transfer; this application never moves money.' });
 }
 
@@ -792,10 +823,113 @@ async function restoreCredits(env: AdminEnv, admin: AdminIdentity, body: Record<
   return ok({ success: true, sessionId, scope: counter.scope, creditsRestored: used - next, creditsRemaining: counter.granted - next, auditRecorded: audited });
 }
 
+// ---------------------------------------------------------------- partial refunds (Migration H)
+
+type RefundLedger = {
+  status: string; amount_cents?: number; paid_cents?: number; refunded_before_cents?: number; cumulative_cents?: number;
+  remaining_cents?: number; plan?: string; tier?: string | null; pack?: number | null; purchased?: number | null; used?: number;
+  reserved?: number; unused?: number; analyses_removed?: number; analyses_removed_before?: number; analyses_unremovable?: number;
+  days_removed?: number; warnings?: string[]; payment_status?: string;
+};
+
+/** rpc/paid_record_refund; null while Migration H is not applied (PostgREST answers PGRST202 for a missing function). */
+async function refundLedger(env: AdminEnv, args: Record<string, unknown>, fetcher: typeof fetch): Promise<RefundLedger | null> {
+  try {
+    return await rest<RefundLedger>(env, 'rpc/paid_record_refund', { method: 'POST', body: args }, fetcher);
+  } catch (error) {
+    if (error instanceof AdminStoreError && error.pgCode === 'PGRST202') return null;
+    throw error;
+  }
+}
+
+/** Exact CAD amount to integer cents: digits with at most two decimals ("20", "20.5", "20.50"); anything else is null. */
+export function centsOf(value: unknown): number | null {
+  const text = typeof value === 'number' ? (Number.isFinite(value) ? String(value) : '') : typeof value === 'string' ? value.trim().replace(/^\$/, '') : '';
+  const m = /^(\d{1,7})(?:\.(\d{1,2}))?$/.exec(text);
+  if (!m) return null;
+  const cents = Number(m[1]) * 100 + Number((m[2] ?? '').padEnd(2, '0'));
+  return cents > 0 ? cents : null;
+}
+
+const REFUND_WARNINGS: Record<string, (r: RefundLedger) => string> = {
+  pack_fully_consumed: () => 'Every analysis from this pack has already been used or is in progress: no analyses can be taken back.',
+  balance_would_go_negative: (r) => `This refund is worth ${r.analyses_unremovable} more analysis(es) than remain unused. They were already used, so they stay used and are not taken back (the balance never goes below zero).`,
+  refund_exceeds_unused_value: () => 'The refund is larger than the value of the analyses that remain unused.',
+  access_already_ended: () => 'This entitlement has already ended or was revoked.',
+};
+const refundWarnings = (r: RefundLedger) => (r.warnings ?? []).map((w) => REFUND_WARNINGS[w]?.(r) ?? w);
+const dollars = (cents: number | undefined) => (typeof cents === 'number' ? cents / 100 : null);
+
+function refundFigures(r: RefundLedger) {
+  return {
+    amount: dollars(r.amount_cents), amountCents: r.amount_cents ?? null, paidAmount: dollars(r.paid_cents),
+    priorRefunds: dollars(r.refunded_before_cents), refundedTotal: dollars(r.cumulative_cents), remainingRefundable: dollars(r.remaining_cents),
+    analyses: r.pack ? { purchased: r.purchased ?? null, consumed: r.used ?? 0, reserved: r.reserved ?? 0, unused: r.unused ?? 0 } : null,
+    analysesRemoved: r.analyses_removed ?? 0, analysesNotRemovable: r.analyses_unremovable ?? 0, daysRemoved: r.days_removed ?? 0,
+    warnings: refundWarnings(r),
+  };
+}
+
+function refundRefusal(r: RefundLedger): Response | null {
+  const left = dollars(r.remaining_cents);
+  switch (r.status) {
+    case 'not_found': case 'ambiguous': return adminError('PAYMENT_NOT_FOUND', 404, 'No single payment has that reference number.');
+    case 'not_paid': return adminError('PAYMENT_NOT_RECEIVED', 409, 'Only a received (approved) payment can be partly refunded. Use a full refund to cancel an unpaid order.');
+    case 'not_activated': return adminError('ORDER_NOT_ACTIVATED', 409, 'This order has not been activated yet. A partial refund needs an active order; use a full refund instead.');
+    case 'exceeds_refundable': return adminError('REFUND_EXCEEDS_REMAINING', 409, `The amount is more than the ${left?.toFixed(2)} CAD still refundable. Nothing was changed.`);
+    case 'use_full_refund': return adminError('USE_FULL_REFUND', 409, `That is the whole ${left?.toFixed(2)} CAD still refundable. Choose "Record full refund" instead. Nothing was changed.`);
+    case 'fully_refunded': return adminError('ALREADY_REFUNDED', 409, 'This payment has already been refunded in full.');
+    default: return null;
+  }
+}
+
+/** Read-only: what a refund of `amount` (or a full refund) would record and adjust, for the console's confirmation. */
+async function refundPreview(env: AdminEnv, body: Record<string, unknown>, fetcher: typeof fetch): Promise<Response> {
+  const reference = typeof body.referenceNumber === 'string' ? body.referenceNumber.trim().toUpperCase() : '';
+  if (!REFERENCE.test(reference)) return adminError('INVALID_REQUEST', 400, 'referenceNumber is required.');
+  const full = body.amount === undefined || body.amount === null || body.amount === '';
+  const cents = full ? null : centsOf(body.amount);
+  if (!full && !cents) return adminError('INVALID_AMOUNT', 400, 'Enter a positive amount in dollars and cents, for example 20.00.');
+  if (await settlementOf(env, reference, fetcher) === 'refunded') return adminError('ALREADY_REFUNDED', 409, 'This payment is already recorded as refunded.');
+  const r = await refundLedger(env, { p_reference: reference, p_amount_cents: cents, p_refund_key: null, p_actor: null, p_reason: null, p_full: full, p_dry_run: true }, fetcher);
+  if (!r) return adminError('PARTIAL_REFUNDS_UNAVAILABLE', 501, 'Partial refunds need database migration H, which is not applied.');
+  const refused = refundRefusal(r);
+  if (refused) return refused;
+  return ok({ referenceNumber: reference, full, plan: r.plan ?? null, ...refundFigures(r) });
+}
+
+async function partialRefund(env: AdminEnv, admin: AdminIdentity, payment: Payment, reference: string, reason: string, body: Record<string, unknown>, fetcher: typeof fetch): Promise<Response> {
+  const cents = centsOf(body.amount);
+  if (!cents) return adminError('INVALID_AMOUNT', 400, 'Enter a positive refund amount in dollars and cents, for example 20.00.');
+  const key = typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+  if (!/^[A-Za-z0-9-]{8,64}$/.test(key)) return adminError('INVALID_REQUEST', 400, 'idempotencyKey (8-64 letters, digits or dashes) is required for a partial refund.');
+  // One database transaction records the amount (integer cents, never above what is still refundable) and applies the
+  // adjustment; the refund key makes a repeated request return the first result and change nothing.
+  const r = await refundLedger(env, { p_reference: reference, p_amount_cents: cents, p_refund_key: `${reference}:partial:${key}`, p_actor: admin.email, p_reason: reason, p_full: false, p_dry_run: false }, fetcher);
+  if (!r) return adminError('PARTIAL_REFUNDS_UNAVAILABLE', 501, 'Partial refunds need database migration H, which is not applied. Nothing was changed.');
+  const refused = refundRefusal(r);
+  if (refused) return refused;
+  if (r.status !== 'applied' && r.status !== 'already_applied') return adminError('REFUND_LEDGER_REFUSED', 409, `The refund ledger refused this refund (${r.status}). Nothing was changed.`);
+  const resumed = r.status === 'already_applied';
+  const figures = refundFigures(r);
+  // The ledger row (actor, reason, amount, time) is the authoritative record; the audit trail gets a copy.
+  const auditRecorded = resumed ? null : await audit(env, admin, 'refund-partial', reference, reason, {
+    amountCents: r.amount_cents, paidCents: r.paid_cents, cumulativeCents: r.cumulative_cents, analysesRemoved: figures.analysesRemoved,
+    analysesNotRemovable: figures.analysesNotRemovable, daysRemoved: figures.daysRemoved, warnings: r.warnings ?? [], refundKey: key,
+  }, fetcher);
+  const { email } = parsePaymentNotes(payment.notes);
+  const refundEmailQueued = email
+    ? await enqueueTransactionalEmail(env, { kind: 'refund_confirmation', dedupeKey: `${reference}:p:${key}`, reference, email,
+        data: { plan: String(payment.plan), amount: (r.amount_cents ?? 0) / 100, partial: true } }, fetcher)
+    : false;
+  return ok({ success: true, partial: true, referenceNumber: reference, ...figures, resumed, auditRecorded, refundEmailQueued,
+    note: 'Recorded only. Return this amount to the customer by Interac e-Transfer; this application never moves money.' });
+}
+
 // ---------------------------------------------------------------- router
 
 const GET_ROUTES = ['session', 'payments/overview', 'payments/audit-history', 'customers', 'access-codes', 'jobs', 'usage', 'revenue', 'audit', 'monitoring/status', 'email-outbox'];
-const POST_ROUTES = ['payments/approve', 'payments/confirm-bank', 'payments/dispute', 'payments/reset-settlement', 'payments/refund', 'payments/reissue-code', 'payments/suspend', 'payments/restore', 'access-codes/revoke', 'credits/restore', 'monitoring/run', 'email-outbox/process'];
+const POST_ROUTES = ['payments/approve', 'payments/confirm-bank', 'payments/dispute', 'payments/reset-settlement', 'payments/refund', 'payments/refund-preview', 'payments/reissue-code', 'payments/suspend', 'payments/restore', 'access-codes/revoke', 'credits/restore', 'monitoring/run', 'email-outbox/process'];
 
 export async function handleAdminRequest(request: Request, env: AdminEnv, deps: Deps = {}): Promise<Response> {
   const fetcher = deps.fetcher ?? fetch;
@@ -862,6 +996,7 @@ export async function handleAdminRequest(request: Request, env: AdminEnv, deps: 
       case 'payments/dispute': return await settlementAction(env, admin, 'dispute', body, fetcher);
       case 'payments/reset-settlement': return await settlementAction(env, admin, 'reset-settlement', body, fetcher);
       case 'payments/refund': return await refundPayment(env, admin, body, fetcher, now);
+      case 'payments/refund-preview': return await refundPreview(env, body, fetcher);
       case 'payments/reissue-code': return await reissueCode(env, admin, body, fetcher, now);
       case 'payments/suspend': return await suspendOrRestore(env, admin, 'suspend', body, fetcher, now);
       case 'payments/restore': return await suspendOrRestore(env, admin, 'restore', body, fetcher, now);

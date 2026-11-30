@@ -1,0 +1,76 @@
+# Partial refunds (pending Migration H): owner review brief, 2026-11-29
+
+Owner authorization: PR #184 comment 7228793215 (feature preparation and a PR only). Nothing here is applied, deployed
+or used on a real order. No money moves: the console records a refund, and the administrator returns the funds by
+Interac e-Transfer.
+
+## What the administrator sees
+
+- **Record full refund** (unchanged action, clearer label): returns everything still refundable, expires unused codes and
+  revokes the linked access, as before.
+- **Record partial refund** (approved orders only): the administrator types an amount in CAD. The console first asks the
+  server for a preview and shows, before anything is recorded:
+  - amount paid, refunds already recorded, and what stays refundable after this one;
+  - analyses purchased, consumed, reserved (in progress) and unused;
+  - what this refund removes (unused analyses, or days on a monthly plan);
+  - warnings: pack already fully consumed; the refund is worth more analyses than remain unused (the balance would go
+    negative, so the shortfall is not taken back); the refund exceeds the value of the unused analyses; access already ended.
+- A reason is required for every refund. Actor (administrator email) and reason are stored with the amount.
+
+## Adjustment rule (for your approval)
+
+All amounts are integer cents. `refunded` is the cumulative amount refunded on the order, including this refund.
+
+| Plan | Rule | Example |
+|---|---|---|
+| One-off pack (Basic, AnalyzerBasic 3; Premium, AnalyzerPremium 5) | In total, `floor(pack × refunded ÷ paid)` analyses are removed, only from analyses still unused. Consumed and in-progress analyses are never taken back; any shortfall is recorded and shown, never charged. Days are not changed | Premium 49.99, refund 20.00: floor(5 × 2000 ÷ 4999) = 2 removed, 3 kept |
+| Monthly plan | In total, `floor(30 × refunded ÷ paid)` days are removed, never before now. Analyses are unchanged | Pro 149.00, refund 74.50: 15 days removed |
+
+Rounding is always down on what is removed, so the customer keeps the fraction. Successive partial refunds use the
+cumulative total, so two refunds of 10.00 remove the same as one of 20.00.
+
+## Rules that always hold
+
+- A partial refund is refused if it exceeds what is still refundable, or if it equals it (the full refund is an explicit,
+  separate choice). After partial refunds, a full refund records and emails only the remainder.
+- Cumulative refunds can never exceed the amount paid (database check constraint plus a per-order lock).
+- A partial refund needs an activated order; an unpaid or not-yet-activated order can only be fully refunded.
+- One database transaction records the amount and applies the adjustment. A repeated request with the same idempotency key
+  returns the first result, changes nothing and queues no second email. The console keeps the key for a retry of the
+  same amount until it succeeds.
+- Locks: the order's reference (shared with code redemption) and then the session (shared with analysis reservations and
+  the E top-up refund), so approval, activation, analyses and refunds of one order cannot interleave.
+- Revenue reporting counts the amount actually returned (partial refunds in cents; a fully refunded order at what was paid).
+- The refund-confirmation email states the amount actually returned; a partial one says access continues.
+
+## Evidence
+
+Disposable PostgreSQL 16 behind the real PostgREST 12.2.3, with the live-schema baseline, G, P, D, the credit
+reservation functions, E and the email outbox (F); only Firebase verification is stubbed.
+`tests/devin/partial-refunds.pg.test.ts`: 12/12 pass, and all 12 fail on the code before this change.
+
+- Before H: a partial refund is refused (501) and changes nothing; a full refund works as before.
+- Amount in cents, actor and reason in the ledger; proportional removal; access kept; revenue and email show the amount.
+- Same key twice (sequentially and concurrently): applied once, one email.
+- Cumulative limit; equal-to-remainder refused; full refund afterwards returns only the remainder.
+- Fully consumed pack and reserved analyses: nothing used or in progress is taken back; every warning shown.
+- Two different partial refunds at once cannot exceed what was paid; a partial racing a full refund totals exactly what was paid.
+- Unpaid and not-activated orders refused; topped-up account keeps the other pack whole; monthly plan loses days only.
+- Preflight passes on E and fails once H is applied; the rollback refuses while it would give back removed analyses,
+  and, when told to, restores E's functions exactly (same fingerprints).
+
+Admin console test: the preview shows every figure and warning, and a retry after a failed request reuses the key.
+
+## Rollback
+
+`payment_partial_refunds.rollback.sql` drops `paid_record_refund` and restores E's `paid_reserve_credit` and
+`paid_refund_one_off_pack`. It keeps the `navigator_payment_refunds` table, the record of money already returned.
+It refuses while an unexpired session had analyses removed, because E would give them back; override only by owner
+decision (`set navigator.allow_partial_refund_restore = 'on'`). After a rollback, a full refund of a partly refunded order
+is recorded and emailed at the full price again and must be corrected by hand.
+
+## Not addressed here
+
+- E's reported "analyses already used" for a top-up refund can still be too low when a reservation counted at an earlier
+  refund is later released (Devin Review on #181). Credits and days removed are correct. Unchanged by H.
+- H must be applied after E, and its preflight must pass first. Not applied anywhere.

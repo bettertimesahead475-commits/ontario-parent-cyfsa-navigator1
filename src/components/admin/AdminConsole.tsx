@@ -3,7 +3,7 @@
  * only verified, allow-listed administrator accounts. No administrator secret is entered, stored, or sent by the
  * browser. Every change asks for confirmation and a reason, and is recorded in the server-side audit log.
  */
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { apiFetch } from "../../utils/api";
 
 type Section = "overview" | "payments" | "customers" | "codes" | "jobs" | "audit";
@@ -75,6 +75,8 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
   const [section, setSection] = useState<Section>(initialSection);
   const [data, setData] = useState<Record<string, any>>({});
   const [busy, setBusy] = useState(false);
+  // One idempotency key per (order, amount) until it succeeds: retrying after a lost answer cannot refund twice.
+  const refundKeys = useRef(new Map<string, string>());
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [query, setQuery] = useState("");
   const [customer, setCustomer] = useState<any>(null);
@@ -116,12 +118,12 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
   }
 
   /** Confirms, asks for a reason when needed, runs the change, then reloads the current view. */
-  async function act(confirmText: string, path: string, payload: Record<string, unknown>, opts: { reason?: boolean; after?: (r: any) => string } = {}) {
-    if (!window.confirm(confirmText)) return;
+  async function act(confirmText: string, path: string, payload: Record<string, unknown>, opts: { reason?: boolean; after?: (r: any) => string } = {}): Promise<boolean> {
+    if (!window.confirm(confirmText)) return false;
     let reason: string | null = null;
     if (opts.reason) {
       reason = window.prompt("Reason (kept in the audit log):", "");
-      if (!reason || reason.trim().length < 3) { setMessage({ kind: "error", text: "A reason of at least 3 characters is required." }); return; }
+      if (!reason || reason.trim().length < 3) { setMessage({ kind: "error", text: "A reason of at least 3 characters is required." }); return false; }
     }
     setBusy(true);
     try {
@@ -129,11 +131,40 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
       // Reload first: load() clears the message, which would otherwise hide a one-time access code.
       if (section === "customers") await searchCustomer(); else await load(section);
       setMessage({ kind: "ok", text: opts.after ? opts.after(result) : "Done." });
+      return true;
     } catch (e: any) {
       setMessage({ kind: "error", text: e.message });
+      return false;
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Partial refund: the server previews the exact amounts and adjustment, the admin confirms, the same key makes a retry safe. */
+  async function partialRefund(p: any) {
+    const raw = window.prompt(`Partial refund for ${p.referenceNumber} (paid ${money(p.amount)}). Amount to return, in CAD:`, "");
+    if (raw === null) return;
+    const amount = raw.trim();
+    if (!/^\$?\d+(\.\d{1,2})?$/.test(amount) || Number(amount.replace("$", "")) <= 0) { setMessage({ kind: "error", text: "Enter a positive amount in dollars and cents, for example 20.00." }); return; }
+    let v: any;
+    try { v = await adminPost("payments/refund-preview", { referenceNumber: p.referenceNumber, amount }); }
+    catch (e: any) { setMessage({ kind: "error", text: e.message }); return; }
+    const a = v.analyses;
+    const lines = [
+      `Record a PARTIAL refund of ${money(v.amount)} for ${p.referenceNumber}?`,
+      `Paid ${money(v.paidAmount)} · refunded before ${money(v.priorRefunds)} · still refundable after this ${money(v.remainingRefundable)}.`,
+      a ? `Analyses: ${a.purchased} purchased, ${a.consumed} consumed, ${a.reserved} reserved (in progress), ${a.unused} unused.` : "",
+      a ? `This removes ${v.analysesRemoved} unused analysis(es); access stays active.` : `This removes ${v.daysRemoved} day(s) of access; access stays active.`,
+      ...(v.warnings || []).map((w: string) => `WARNING: ${w}`),
+      "Send the money back by Interac e-Transfer yourself: this does not move funds.",
+    ].filter(Boolean);
+    const slot = `${p.referenceNumber}:${Math.round(Number(amount.replace("$", "")) * 100)}`;
+    const idempotencyKey = refundKeys.current.get(slot) ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    refundKeys.current.set(slot, idempotencyKey);
+    const done = await act(lines.join("\n"), "payments/refund", { referenceNumber: p.referenceNumber, amount, idempotencyKey }, {
+      reason: true, after: (r) => `Partial refund of ${money(r.amount)} recorded (${r.analysesRemoved} analysis(es) and ${r.daysRemoved} day(s) removed; ${money(r.remainingRefundable)} still refundable). ${r.note}`,
+    });
+    if (done) refundKeys.current.delete(slot);
   }
 
   function approve(p: any) {
@@ -170,7 +201,8 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
     {p.bankSettlementStatus !== "missing_or_disputed" && p.bankSettlementStatus !== "refunded" &&
       <ActionButton danger label="Dispute" onClick={() => act(`Mark ${p.referenceNumber} as missing or disputed?`, "payments/dispute", { referenceNumber: p.referenceNumber }, { reason: true })} />}
     {p.bankSettlementStatus !== "refunded" &&
-      <ActionButton danger label="Record refund" onClick={() => act(`Record a refund of ${money(p.amount)} for ${p.referenceNumber}? Unused codes expire and the linked access is revoked. Send the money back by Interac e-Transfer yourself: this does not move funds.`, "payments/refund", { referenceNumber: p.referenceNumber, revokeAccess: true }, { reason: true, after: (r) => `Refund recorded (${r.codesExpired} code(s) expired, ${r.sessionsRevoked} entitlement(s) revoked). ${r.note}` })} />}
+      <ActionButton danger label="Record full refund" onClick={() => act(`Record a FULL refund of everything still refundable on ${p.referenceNumber} (paid ${money(p.amount)}; earlier partial refunds are deducted)? Unused codes expire and the linked access is revoked. Send the money back by Interac e-Transfer yourself: this does not move funds.`, "payments/refund", { referenceNumber: p.referenceNumber, revokeAccess: true }, { reason: true, after: (r) => `Full refund of ${money(r.amount)} recorded (${r.codesExpired} code(s) expired, ${r.sessionsRevoked} entitlement(s) revoked). ${r.note}` })} />}
+    {p.bankSettlementStatus !== "refunded" && p.status === "approved" && <ActionButton danger label="Record partial refund" onClick={() => void partialRefund(p)} />}
   </>;
 
   if (gate === "checking") return <p className="p-6 text-sm">Checking administrator access…</p>;

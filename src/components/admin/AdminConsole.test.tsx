@@ -120,3 +120,45 @@ describe("AdminConsole approval message with transactional email", () => {
     expect(await screen.findByText(/Send it now: it is shown only once/)).toBeTruthy();
   });
 });
+
+describe("AdminConsole partial refund (Migration H)", () => {
+  beforeEach(() => { apiFetch.mockReset(); vi.restoreAllMocks(); });
+  const payment = { referenceNumber: "PS-BBBB2222", customerEmail: "parent@example.test", package: "Premium", amount: 49.99, submittedAt: "2026-11-25T00:00:00Z", status: "approved", bankSettlementStatus: "pending_settlement", accessStatus: "active" };
+  const preview = { full: false, amount: 20, amountCents: 2000, paidAmount: 49.99, priorRefunds: 5, refundedTotal: 25, remainingRefundable: 24.99,
+    analyses: { purchased: 5, consumed: 3, reserved: 1, unused: 1 }, analysesRemoved: 1, analysesNotRemovable: 1, daysRemoved: 0,
+    warnings: ["This refund is worth 1 more analysis(es) than remain unused."] };
+
+  it("previews purchased, consumed, reserved and unused analyses, prior refunds and warnings, and a retry reuses the same key", async () => {
+    const prompts = ["20.00", "goodwill", "20", "goodwill"];
+    vi.spyOn(window, "prompt").mockImplementation(() => prompts.shift() ?? null);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const refunds: Record<string, unknown>[] = [];
+    apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/session")) return json(200, { admin: true, email: "owner@example.com" });
+      if (url.endsWith("/payments/overview")) return json(200, { payments: [payment], reporting: { warnings: [] } });
+      if (url.endsWith("/payments/refund-preview")) return json(200, preview);
+      if (url.endsWith("/payments/refund")) {
+        refunds.push(JSON.parse(String(init?.body)));
+        return refunds.length === 1 ? json(503, { code: "ADMIN_STORE_UNAVAILABLE", error: "The database did not respond." })
+          : json(200, { ...preview, success: true, partial: true, note: "Recorded only." });
+      }
+      return json(404, {});
+    });
+    render(<AdminConsole initialSection="payments" />);
+    (await screen.findByRole("button", { name: "Record partial refund" })).click();
+    expect(await screen.findByText(/The database did not respond/)).toBeTruthy();
+    const text = confirm.mock.calls[0][0];
+    expect(text).toContain("PARTIAL refund of $20.00");
+    expect(text).toContain("refunded before $5.00");
+    expect(text).toContain("still refundable after this $24.99");
+    expect(text).toContain("5 purchased, 3 consumed, 1 reserved (in progress), 1 unused");
+    expect(text).toContain("WARNING: This refund is worth 1 more");
+    screen.getByRole("button", { name: "Record partial refund" }).click();
+    expect(await screen.findByText(/Partial refund of \$20.00 recorded/)).toBeTruthy();
+    expect(refunds).toHaveLength(2);
+    expect(refunds[0]).toMatchObject({ referenceNumber: "PS-BBBB2222", amount: "20.00", reason: "goodwill" });
+    expect(String(refunds[0].idempotencyKey)).toMatch(/^[0-9a-f]{32}$/);
+    expect(refunds[1].idempotencyKey).toBe(refunds[0].idempotencyKey); // "20" is the same amount: same refund, not a second one
+    expect(screen.getAllByRole("button", { name: "Record full refund" }).length).toBeGreaterThan(0);
+  });
+});

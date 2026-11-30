@@ -54,6 +54,8 @@ function fakeSupabase(seed: Record<string, Row[]>) {
     }
     const table = url.pathname.replace('/rest/v1/', '');
     const rows = tables[table];
+    // Like PostgREST for a function that does not exist (e.g. Migration H's paid_record_refund before it is applied).
+    if (!rows && table.startsWith('rpc/')) return Response.json({ code: 'PGRST202' }, { status: 404 });
     if (!rows) return Response.json({ code: '42P01' }, { status: 404 });
     const filters = [...url.searchParams.entries()].filter(([k]) => !['select', 'order', 'limit', 'offset', 'or'].includes(k));
     const orExpr = url.searchParams.get('or');
