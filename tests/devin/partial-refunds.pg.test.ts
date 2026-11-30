@@ -291,6 +291,34 @@ describe.skipIf(!enabled)('Migration H: partial refunds through the real admin r
     expect(Math.round((before - s.expires_at.getTime()) / DAY)).toBe(15);
     expect(s.revoked_at).toBeNull();
   });
+
+  it('a monthly renewal partly then fully refunded takes back 30 days in total, never the days another order paid for', async () => {
+    const a = await t.bought('Pro');
+    const b = await t.bought('Pro');
+    expect(b.session).toBe(a.session); // P: the renewal extends the same entitlement
+    const before = (await t.sessionRow(a.session)).expires_at.getTime();
+    expect((await t.partial(b.ref, '74.50')).body.daysRemoved).toBe(15);
+    const f = await t.full(b.ref);
+    expect(f.status).toBe(200);
+    expect(f.body).toMatchObject({ amountCents: 7450, sessionsShortened: 1, shorteningsForReview: 0 });
+    const s = await t.sessionRow(a.session);
+    expect(Math.round((before - s.expires_at.getTime()) / DAY)).toBe(30); // 15 + 15, not 15 + 30
+    expect(s.revoked_at).toBeNull();
+  });
+
+  it('a monthly refund worth more days than remain records only the whole days actually removed', async () => {
+    const { ref, session } = await t.bought('Pro');
+    await h.q(`update public.navigator_paid_sessions set expires_at = now() + interval '5 days 12 hours' where id = $1`, [session]);
+    const before = (await t.sessionRow(session)).expires_at.getTime();
+    const r = await t.partial(ref, '74.50'); // worth 15 days; only 5 whole days left
+    expect(r.status).toBe(200);
+    expect(r.body.daysRemoved).toBe(5);
+    expect(r.body.warnings.join(' ')).toMatch(/only 5 whole day/);
+    expect((await h.q<{ days_removed: number }>('select days_removed from public.navigator_payment_refunds where reference_number = $1', [ref]))[0].days_removed).toBe(5);
+    const s = await t.sessionRow(session);
+    expect(Math.round((before - s.expires_at.getTime()) / DAY)).toBe(5);
+    expect(s.expires_at.getTime()).toBeGreaterThan(Date.now()); // the part day stays with the customer
+  });
 });
 
 describe.skipIf(!enabled)('Migration H preflight and rollback', () => {

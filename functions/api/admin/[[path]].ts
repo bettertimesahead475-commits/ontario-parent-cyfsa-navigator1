@@ -644,10 +644,12 @@ async function refundPayment(env: AdminEnv, admin: AdminIdentity, body: Record<s
   // finds the same row. Before H is applied it is absent and the full payment amount is returned, as before.
   let refundedCents = Math.round(amountOf(payment.amount) * 100);
   let ledgerRecorded = false;
+  // Days earlier partial refunds of this order already took back; a monthly full refund takes back only the rest.
+  let partialDaysBefore = 0;
   if (payment.status === 'approved') {
     const ledger = await refundLedger(env, { p_reference: reference, p_amount_cents: null, p_refund_key: `${reference}:full`, p_actor: admin.email, p_reason: reason, p_full: true, p_dry_run: false }, fetcher);
     if (ledger && (ledger.status === 'applied' || ledger.status === 'already_applied') && typeof ledger.amount_cents === 'number') {
-      refundedCents = ledger.amount_cents; ledgerRecorded = true;
+      refundedCents = ledger.amount_cents; ledgerRecorded = true; partialDaysBefore = Math.max(ledger.days_removed_before ?? 0, 0);
     } else if (ledger && ledger.status !== 'fully_refunded') {
       return adminError('REFUND_LEDGER_REFUSED', 409, `The refund ledger refused this refund (${String(ledger.status)}). Nothing was changed.`);
     }
@@ -705,13 +707,15 @@ async function refundPayment(env: AdminEnv, admin: AdminIdentity, body: Record<s
       } else if ((isRenewal || renewals.length > 0) && session.expires_at && !firstApplication) {
         // Not the first application of this refund: shortening is not idempotent, so it is left for manual review.
         shorteningsForReview++;
+      } else if ((isRenewal || renewals.length > 0) && session.expires_at && partialDaysBefore >= RENEWAL_DAYS) {
+        sessionsShortened++;
       } else if ((isRenewal || renewals.length > 0) && session.expires_at) {
         // Compare-and-set on the row as read. Another refund of the same entitlement (for example the original pack and
         // its top-up refunded together) can change it in between; this refund then re-reads and takes back its own 30
         // days and pack from the new values instead of losing them. Still contended after the retries: manual review.
         let current: Session | undefined = session; let landed = false;
         for (let attempt = 0; attempt < REFUND_CAS_ATTEMPTS && current?.expires_at; attempt++) {
-          const shortened = new Date(Date.parse(current.expires_at) - RENEWAL_DAYS * 86400000).toISOString();
+          const shortened = new Date(Date.parse(current.expires_at) - (RENEWAL_DAYS - partialDaysBefore) * 86400000).toISOString();
           const change: Record<string, unknown> = { expires_at: shortened };
           const filter = `navigator_paid_sessions?id=eq.${current.id}&expires_at=eq.${enc(current.expires_at)}`;
           const rows = await rest<Session[]>(env, filter, { method: 'PATCH', body: change, prefer: 'return=representation' }, fetcher);
@@ -829,7 +833,7 @@ type RefundLedger = {
   status: string; amount_cents?: number; paid_cents?: number; refunded_before_cents?: number; cumulative_cents?: number;
   remaining_cents?: number; plan?: string; tier?: string | null; pack?: number | null; purchased?: number | null; used?: number;
   reserved?: number; unused?: number; analyses_removed?: number; analyses_removed_before?: number; analyses_unremovable?: number;
-  days_removed?: number; warnings?: string[]; payment_status?: string;
+  days_removed?: number; days_removed_before?: number; warnings?: string[]; payment_status?: string;
 };
 
 /** rpc/paid_record_refund; null while Migration H is not applied (PostgREST answers PGRST202 for a missing function). */
@@ -856,6 +860,7 @@ const REFUND_WARNINGS: Record<string, (r: RefundLedger) => string> = {
   balance_would_go_negative: (r) => `This refund is worth ${r.analyses_unremovable} more analysis(es) than remain unused. They were already used, so they stay used and are not taken back (the balance never goes below zero).`,
   refund_exceeds_unused_value: () => 'The refund is larger than the value of the analyses that remain unused.',
   access_already_ended: () => 'This entitlement has already ended or was revoked.',
+  days_exceed_remaining_access: (r) => `The access has fewer days left than this refund is worth; only ${r.days_removed} whole day(s) are removed.`,
 };
 const refundWarnings = (r: RefundLedger) => (r.warnings ?? []).map((w) => REFUND_WARNINGS[w]?.(r) ?? w);
 const dollars = (cents: number | undefined) => (typeof cents === 'number' ? cents / 100 : null);

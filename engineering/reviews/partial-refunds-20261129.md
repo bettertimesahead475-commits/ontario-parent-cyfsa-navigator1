@@ -24,7 +24,7 @@ All amounts are integer cents. `refunded` is the cumulative amount refunded on t
 | Plan | Rule | Example |
 |---|---|---|
 | One-off pack (Basic, AnalyzerBasic 3; Premium, AnalyzerPremium 5) | In total, `floor(pack × refunded ÷ paid)` analyses are removed, only from analyses still unused. Consumed and in-progress analyses are never taken back; any shortfall is recorded and shown, never charged. Days are not changed | Premium 49.99, refund 20.00: floor(5 × 2000 ÷ 4999) = 2 removed, 3 kept |
-| Monthly plan | In total, `floor(30 × refunded ÷ paid)` days are removed, never before now. Analyses are unchanged | Pro 149.00, refund 74.50: 15 days removed |
+| Monthly plan | In total, `floor(30 × refunded ÷ paid)` days are removed, never more than the whole days still left (the ledger records the days actually removed; the customer keeps any part day). A later full refund of the same month takes back only the rest of its 30 days. Analyses are unchanged | Pro 149.00, refund 74.50: 15 days removed; a full refund afterwards removes the other 15 |
 
 Rounding is always down on what is removed, so the customer keeps the fraction. Successive partial refunds use the
 cumulative total, so two refunds of 10.00 remove the same as one of 20.00.

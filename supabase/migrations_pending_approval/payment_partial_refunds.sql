@@ -91,7 +91,8 @@ begin
         raise exception 'paid_record_refund: refund key belongs to another payment' using errcode = '22023';
       end if;
       return to_jsonb(v_prior) || jsonb_build_object('status', 'already_applied',
-        'remaining_cents', v_prior.paid_cents - (select coalesce(sum(amount_cents), 0) from public.navigator_payment_refunds where reference_number = v_ref));
+        'remaining_cents', v_prior.paid_cents - (select coalesce(sum(amount_cents), 0) from public.navigator_payment_refunds where reference_number = v_ref),
+        'days_removed_before', (select coalesce(sum(days_removed), 0) from public.navigator_payment_refunds where reference_number = v_ref and not is_full));
     end if;
   end if;
 
@@ -153,6 +154,11 @@ begin
         if v_amount::bigint * v_pack > v_paid::bigint * v_unused_pack then v_warn := array_append(v_warn, 'refund_exceeds_unused_value'); end if;
       elsif not coalesce(p_full, false) then
         v_days := greatest(((30::bigint * v_cum) / v_paid)::integer - v_days_before, 0);
+        -- Never record more days than the access still has (whole days; the customer keeps any part day).
+        if v_days > greatest(floor(extract(epoch from (v_s.expires_at - now())) / 86400)::integer, 0) then
+          v_days := greatest(floor(extract(epoch from (v_s.expires_at - now())) / 86400)::integer, 0);
+          v_warn := array_append(v_warn, 'days_exceed_remaining_access');
+        end if;
       end if;
       if v_s.revoked_at is not null or v_s.expires_at <= now() then v_warn := array_append(v_warn, 'access_already_ended'); end if;
     end if;
@@ -163,7 +169,7 @@ begin
       update public.navigator_paid_sessions set granted_credits = v_allow - v_removed where id = v_s.id;
     end if;
     if v_days > 0 then
-      update public.navigator_paid_sessions set expires_at = greatest(expires_at - make_interval(days => v_days), now()) where id = v_s.id;
+      update public.navigator_paid_sessions set expires_at = expires_at - make_interval(days => v_days) where id = v_s.id;
     end if;
     insert into public.navigator_payment_refunds (refund_key, reference_number, amount_cents, is_full, actor, reason, paid_cents,
         cumulative_cents, session_id, pack, analyses_removed, analyses_unremovable, days_removed, warnings)
@@ -176,7 +182,7 @@ begin
     'paid_cents', v_paid, 'refunded_before_cents', v_refunded, 'cumulative_cents', v_cum, 'remaining_cents', v_paid - v_cum,
     'session_id', v_s.id, 'tier', v_s.tier, 'pack', v_pack, 'purchased', v_allow, 'used', v_used, 'reserved', v_reserved,
     'unused', v_unused, 'analyses_removed', v_removed, 'analyses_removed_before', v_removed_before,
-    'analyses_unremovable', v_unremovable, 'days_removed', v_days, 'warnings', to_jsonb(v_warn));
+    'analyses_unremovable', v_unremovable, 'days_removed', v_days, 'days_removed_before', v_days_before, 'warnings', to_jsonb(v_warn));
 end
 $$;
 revoke all on function public.paid_record_refund(text, integer, text, text, text, boolean, boolean) from public, anon, authenticated;
