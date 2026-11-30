@@ -87,6 +87,10 @@ Admin console test: the preview shows every figure and warning, and a retry afte
    The next pack refund after a partial refund then answers `no_top_up` and leaves the analyses (8 stays 8; Migration
    Engineer finding (b)). The verify shows the two rows false; the preflight passes again. Apply H again at once, then
    run the verify again. Tested: `re-applying E alone after H is caught by the verify; E then H restores H`.
+4. Record no refunds from the start of a repair until the verify shows every row ok. In that window a full refund runs
+   E's pack refund, which answers `no_top_up` after a partial refund; the refund is still recorded as complete with the
+   analyses and days left in place, and a retry cannot take them back. If a refund was recorded in the window anyway,
+   list the refunds recorded since the repair began and give any whose pack is still in place to the owner.
 
 ## Rollback
 

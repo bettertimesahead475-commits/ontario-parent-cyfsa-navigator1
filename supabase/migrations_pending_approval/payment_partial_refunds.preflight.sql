@@ -2,6 +2,7 @@
 -- is rolled back. Apply H only if every blocking row has ok = true.
 -- Order: E, then H, always; after applying H run payment_partial_refunds.verify.sql. Repair after E was re-applied
 -- over H: this preflight passes again (E's functions are back), so apply H again at once, then run the verify.
+-- Record no refunds from the start of a repair until the verify is all ok (runbook step 4).
 begin transaction read only;
 
 with fp as (

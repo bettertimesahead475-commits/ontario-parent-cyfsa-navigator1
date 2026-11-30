@@ -2,6 +2,8 @@
 -- Forward order is always E, then H: re-applying E alone replaces H's paid_reserve_credit and paid_refund_one_off_pack
 -- with E's (the next pack refund answers no_top_up and leaves the analyses in place). If any row is false after an E
 -- re-apply, apply payment_partial_refunds.sql again and re-run this file; every row must be ok.
+-- Record no refunds from the start of a repair until every row here is ok: E's pack refund leaves a full refund's
+-- analyses in place while marking it complete (runbook step 4 in engineering/reviews/partial-refunds-20261129.md).
 begin transaction read only;
 
 with fp as (
