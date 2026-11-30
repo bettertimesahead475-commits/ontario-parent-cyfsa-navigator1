@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as authCheck from '../../functions/api/_auth-check';
 import { processOutbox, type OutboxRow } from '../../functions/api/_email-outbox';
-import { gmailMailer } from '../../functions/api/_mailer';
+import { gmailMailer, sealPayload } from '../../functions/api/_mailer';
 import { handleAdminRequest } from '../../functions/api/admin/[[path]]';
 
 const adminEnv = {
@@ -53,22 +53,27 @@ describe('transactional email release gates', () => {
 });
 
 describe('transactional email provider outcomes', () => {
-  function stubSend(reply: () => Response) {
+  async function stubSend(reply: () => Response) {
     const env = {
       ...dbEnv, TRANSACTIONAL_EMAIL_ENABLED: 'true', TRANSACTIONAL_EMAIL_ALLOWLIST: '@example.test',
+      TRANSACTIONAL_EMAIL_PAYLOAD_KEY: Buffer.alloc(32, 42).toString('base64'),
       GMAIL_SENDER_ADDRESS: 'sender@example.test', GMAIL_OAUTH_CLIENT_ID: 'synthetic-client',
       GMAIL_OAUTH_CLIENT_SECRET: 'synthetic-secret', GMAIL_OAUTH_REFRESH_TOKEN: 'synthetic-refresh',
     };
     const row: OutboxRow = {
-      id: 'synthetic-refund-row', kind: 'refund_confirmation', dedupe_key: 'PS-FIXTURE', payment_reference: 'PS-FIXTURE',
+      id: 'synthetic-access-row', kind: 'access_code', dedupe_key: 'PS-FIXTURE', payment_reference: 'PS-FIXTURE',
       recipient_email: 'parent@example.test', template_data: { amount: 10, reference: 'PS-FIXTURE' },
-      secret_payload: null, status: 'pending', attempts: 0, next_attempt_at: now.toISOString(),
+      secret_payload: await sealPayload(env, 'ABCD-EFGH-JKMN', 'access_code:PS-FIXTURE'),
+      status: 'pending', attempts: 0, next_attempt_at: now.toISOString(),
     };
     const send = vi.fn(reply);
     const fetcher: typeof fetch = async (input, init) => {
       const url = new URL(String(input));
       if (url.href === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'synthetic-token' });
       if (url.href === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') return send();
+      if (url.origin === dbEnv.STAGING_SUPABASE_URL && url.pathname === '/rest/v1/access_codes') {
+        return Response.json([{ id: 'synthetic-live-code' }]);
+      }
       if (url.origin === dbEnv.STAGING_SUPABASE_URL && url.pathname === '/rest/v1/transactional_email_outbox') {
         if (init?.method === 'PATCH') {
           if (url.searchParams.get('status') !== `eq.${row.status}`) return Response.json([]);
@@ -84,16 +89,21 @@ describe('transactional email provider outcomes', () => {
   }
 
   it('does not retry when Gmail might have received the request but no HTTP response is available', async () => {
-    const stub = stubSend(() => { throw new Error('Synthetic response connection loss'); });
+    const stub = await stubSend(() => { throw new Error('Synthetic response connection loss'); });
     expect(await stub.drainAt(now)).toMatchObject({ unknown: 1, retrying: 0 });
     expect(stub.row.status).toBe('unknown');
     await stub.drainAt(new Date(now.getTime() + 60 * 60_000));
     expect(stub.send).toHaveBeenCalledTimes(1);
   });
 
-  it.fails('does not record a definite failure when Gmail returns HTTP success with an unreadable body', async () => {
-    const stub = stubSend(() => new Response('truncated JSON', { status: 200 }));
-    await stub.drainAt(now);
-    expect(stub.row.status).not.toBe('failed');
+  it.each(['truncated JSON', '{}'])('quarantines Gmail HTTP 200 without a confirmed send ID (%s)', async (body) => {
+    const stub = await stubSend(() => new Response(body, { status: 200 }));
+    expect(stub.row.secret_payload).toEqual(expect.any(String));
+    expect(await stub.drainAt(now)).toMatchObject({ sent: 0, failed: 0, unknown: 1, retrying: 0 });
+    expect(stub.row).toMatchObject({
+      status: 'unknown', secret_payload: null, attempts: 1, last_error: 'GMAIL_UNCONFIRMED_RESPONSE',
+    });
+    await stub.drainAt(new Date(now.getTime() + 60 * 60_000));
+    expect(stub.send).toHaveBeenCalledTimes(1);
   });
 });
