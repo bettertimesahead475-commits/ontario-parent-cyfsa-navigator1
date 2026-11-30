@@ -50,11 +50,11 @@ export function checkoutEmailItem(row: {
 /** Backoff after the n-th failed attempt: 5, 10, 20, 40 minutes, capped at 24 hours. */
 export const retryDelayMs = (attempts: number) => Math.min(5 * 60 * 1000 * 2 ** Math.max(0, attempts - 1), MAX_RETRY_DELAY_MS);
 
-function providerRetryDelayMs(header: string | null | undefined, now: Date): number {
-  const value = header?.trim();
-  if (!value) return 0;
-  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now.getTime();
-  return Number.isNaN(delay) ? 0 : Math.min(MAX_RETRY_DELAY_MS, Math.max(0, delay));
+function providerRetryAt(hint: MailerError['retryAfter']): number {
+  if (!hint) return 0;
+  const value = hint.value.trim();
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - hint.receivedAt;
+  return delay > 0 ? hint.receivedAt + Math.min(MAX_RETRY_DELAY_MS, delay) : 0;
 }
 
 const withTimeout = (fetcher: typeof fetch, ms: number): typeof fetch =>
@@ -220,8 +220,8 @@ export async function processOutbox(env: OutboxEnv, mailer: TransactionalMailer,
         await patch(env, id, { status: 'unknown', secret_payload: null, locked_at: null, last_error: errorText(error) }, fetcher);
         result.unknown++;
       } else if (retryable && attempts < MAX_ATTEMPTS) {
-        const delay = Math.max(retryDelayMs(attempts), providerRetryDelayMs(error.retryAfter, now));
-        await patch(env, id, { status: 'pending', locked_at: null, last_error: errorText(error), next_attempt_at: new Date(now.getTime() + delay).toISOString() }, fetcher);
+        const retryAt = Math.max(now.getTime() + retryDelayMs(attempts), providerRetryAt(error.retryAfter));
+        await patch(env, id, { status: 'pending', locked_at: null, last_error: errorText(error), next_attempt_at: new Date(retryAt).toISOString() }, fetcher);
         result.retrying++;
       } else {
         await patch(env, id, { status: 'failed', secret_payload: null, locked_at: null, last_error: errorText(error) }, fetcher);

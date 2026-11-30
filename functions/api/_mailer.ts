@@ -23,7 +23,7 @@ export interface TransactionalMailer {
 }
 
 export class MailerError extends Error {
-  constructor(readonly code: string, readonly retryable: boolean, readonly retryAfter?: string | null) {
+  constructor(readonly code: string, readonly retryable: boolean, readonly retryAfter?: { value: string; receivedAt: number }) {
     super(code);
   }
 }
@@ -111,7 +111,9 @@ export function gmailMailer(env: TransactionalEmailEnv, fetcher: typeof fetch = 
         throw new MailerError('GMAIL_NO_RESPONSE', false);
       }
       if (!sendResponse.ok) {
-        throw new MailerError(`GMAIL_${sendResponse.status}`, sendResponse.status >= 500 || sendResponse.status === 429, sendResponse.headers.get('Retry-After'));
+        const value = sendResponse.headers.get('Retry-After');
+        throw new MailerError(`GMAIL_${sendResponse.status}`, sendResponse.status >= 500 || sendResponse.status === 429,
+          value ? { value, receivedAt: Date.now() } : undefined);
       }
       const response = await sendResponse.json().catch(() => null) as { id?: unknown } | null;
       const id = response?.id;

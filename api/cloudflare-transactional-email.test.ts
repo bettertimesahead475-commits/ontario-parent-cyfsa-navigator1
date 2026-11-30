@@ -269,7 +269,15 @@ describe('outbox processing', () => {
       if (String(url) === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') return send();
       throw new Error('Unexpected Gmail adapter request');
     });
-    return { send, row: db.tables.transactional_email_outbox[0], drain: (at: Date) => processOutbox(ON, mailer, db.fetcher, at) };
+    const drain = async (at: Date, responseAt = at) => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(responseAt.getTime());
+      try {
+        return await processOutbox(ON, mailer, db.fetcher, at);
+      } finally {
+        clock.mockRestore();
+      }
+    };
+    return { send, row: db.tables.transactional_email_outbox[0], drain };
   }
 
   it.each([
@@ -305,6 +313,18 @@ describe('outbox processing', () => {
     expect(row.next_attempt_at).toBe(new Date(NOW.getTime() + delay).toISOString());
     expect(await drain(new Date(NOW.getTime() + delay - 1))).toMatchObject({ retrying: 0 });
     expect(send).toHaveBeenCalledTimes(1);
+  });
+
+  it('measures Gmail Retry-After seconds from a late response, not the drain start', async () => {
+    const { drain, row, send } = await gmailRetryFixture(() => Response.json({ id: 'synthetic-accepted' }));
+    send.mockImplementationOnce(() => new Response(null, { status: 429, headers: { 'Retry-After': '300' } }));
+    const responseAt = new Date(NOW.getTime() + 50_000);
+    expect(await drain(NOW, responseAt)).toMatchObject({ retrying: 1 });
+    const retryAt = new Date(responseAt.getTime() + 300_000);
+    expect(row.next_attempt_at).toBe(retryAt.toISOString());
+    expect(await drain(new Date(retryAt.getTime() - 1))).toMatchObject({ sent: 0, retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await drain(retryAt)).toMatchObject({ sent: 1, retrying: 0 });
   });
 
   it('sends once after retrying a Gmail 429 and does not resend after success', async () => {
