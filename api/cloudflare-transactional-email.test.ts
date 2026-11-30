@@ -257,6 +257,55 @@ describe('outbox processing', () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  async function gmailRetryFixture(reply: () => Response) {
+    const db = fakeDb();
+    await queue(db);
+    const send = vi.fn(reply);
+    const mailer = gmailMailer({
+      GMAIL_SENDER_ADDRESS: 'sender@example.test', GMAIL_OAUTH_CLIENT_ID: 'synthetic-client',
+      GMAIL_OAUTH_CLIENT_SECRET: 'synthetic-secret', GMAIL_OAUTH_REFRESH_TOKEN: 'synthetic-refresh',
+    }, async (url) => {
+      if (String(url) === 'https://oauth2.googleapis.com/token') return Response.json({ access_token: 'synthetic-token' });
+      if (String(url) === 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send') return send();
+      throw new Error('Unexpected Gmail adapter request');
+    });
+    return { send, row: db.tables.transactional_email_outbox[0], drain: (at: Date) => processOutbox(ON, mailer, db.fetcher, at) };
+  }
+
+  it.each([
+    { status: 429 }, { status: 429, retryAfter: '120' }, { status: 500 }, { status: 502 }, { status: 503 },
+  ])('backs off Gmail $status (Retry-After: $retryAfter) and stops after five attempts', async ({ status, retryAfter }) => {
+    const { drain, row, send } = await gmailRetryFixture(() => new Response(null, {
+      status, headers: retryAfter ? { 'Retry-After': retryAfter } : undefined,
+    }));
+    let now = NOW;
+    for (let attempt = 1; attempt < MAX_ATTEMPTS; attempt++) {
+      expect(await drain(now)).toMatchObject({ sent: 0, retrying: 1, failed: 0, unknown: 0 });
+      const next = new Date(now.getTime() + retryDelayMs(attempt));
+      expect(row).toMatchObject({ status: 'pending', attempts: attempt, next_attempt_at: next.toISOString(), last_error: `GMAIL_${status}`, locked_at: null });
+      expect(await drain(new Date(next.getTime() - 1))).toMatchObject({ sent: 0, retrying: 0, failed: 0 });
+      expect(send).toHaveBeenCalledTimes(attempt);
+      now = next;
+    }
+    expect(await drain(now)).toMatchObject({ sent: 0, retrying: 0, failed: 1, unknown: 0 });
+    expect(row).toMatchObject({ status: 'failed', attempts: MAX_ATTEMPTS, last_error: `GMAIL_${status}`, locked_at: null });
+    expect(await drain(new Date(now.getTime() + 60 * 60_000))).toMatchObject({ sent: 0, retrying: 0, failed: 0 });
+    expect(send).toHaveBeenCalledTimes(MAX_ATTEMPTS);
+  });
+
+  it('sends once after retrying a Gmail 429 and does not resend after success', async () => {
+    const { drain, row, send } = await gmailRetryFixture(() => Response.json({ id: 'synthetic-accepted' }));
+    send.mockImplementationOnce(() => new Response(null, { status: 429 }));
+    expect(await drain(NOW)).toMatchObject({ sent: 0, retrying: 1 });
+    const retryAt = new Date(NOW.getTime() + retryDelayMs(1));
+    expect(await drain(new Date(retryAt.getTime() - 1))).toMatchObject({ sent: 0, retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(await drain(retryAt)).toMatchObject({ sent: 1, retrying: 0 });
+    expect(row).toMatchObject({ status: 'sent', attempts: 2, provider_message_id: 'synthetic-accepted' });
+    expect(await drain(new Date(retryAt.getTime() + 60 * 60_000))).toMatchObject({ sent: 0, retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(2);
+  });
+
   it('a row claimed by a concurrent run is not sent twice', async () => {
     const db = fakeDb();
     await queue(db);
