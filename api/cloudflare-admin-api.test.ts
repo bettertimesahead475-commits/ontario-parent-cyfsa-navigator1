@@ -214,6 +214,20 @@ describe('admin read endpoints', () => {
     }
   });
 
+  it('finds an older customer audit action beyond a page of unrelated events with the ledger enabled', async () => {
+    const db = fakeSupabase(seed());
+    const approval = { at: '2026-11-01T00:00:00.000Z', action: 'approve', target: 'PS-AAAAA' };
+    db.storage.set('admin-audit/' + auditObjectName(approval, 'older'), '{}');
+    for (let i = 0; i < 1000; i++) {
+      const event = { at: NOW.toISOString(), action: 'suspend', target: S2 };
+      db.storage.set('admin-audit/' + auditObjectName(event, String(i)), '{}');
+    }
+    const result = await call(db, 'customers?q=PS-AAAAA', {}, allowAdmin, { ...env, PAYMENT_ACCOUNTING_LEDGER_ENABLED: 'true' });
+    expect(result.status).toBe(200);
+    expect(result.body.auditTrail).toEqual([approval]);
+    expect(db.calls.some(({ body }) => body?.offset === 1000)).toBe(true);
+  });
+
   it('failed jobs, usage and revenue summaries', async () => {
     const db = fakeSupabase(seed());
     const jobs = await call(db, 'jobs?status=failed');

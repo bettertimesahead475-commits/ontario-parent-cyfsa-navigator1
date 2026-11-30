@@ -335,12 +335,18 @@ async function customerDetail(env: AdminEnv, q: string, fetcher: typeof fetch, n
   const ownSessions = sessions.filter((s) => s.firebase_uid === uid);
   const counters = await countersFor(env, ownSessions.map((s) => s.id), fetcher);
   const ledger = paymentLedgerEnabled(env);
-  const auditNames = ledger ? await listAuditNames(env, 1000, fetcher).catch(() => []) : settlements.names;
   const sharedInView = await sharedReferencesInDb(env, payments.map((p) => String(p.reference_number || '')), fetcher);
   const targets = new Set([...ownSessions.map((s) => safeSegment(s.id)), ...payments.map((p) => safeSegment(String(p.reference_number || ''))), ...codes.map((c) => safeSegment(String(c.id || '')))]);
-  const auditTrail = auditNames.flatMap((name) => {
+  const matchesAudit = (name: string) => {
     const event = parseAuditObjectName(name);
-    return event && targets.has(event.target) && !(ledger && isPaymentAccountingEvent(event.action)) ? [event] : [];
+    return !!event && targets.has(event.target) && !(ledger && isPaymentAccountingEvent(event.action));
+  };
+  const legacyAudit = ledger && targets.size
+    ? await listAuditNamesWithCompleteness(env, SETTLEMENT_READ_LIMIT, fetcher, { matches: matchesAudit, take: 50 }).catch(() => null)
+    : { names: settlements.names.filter(matchesAudit), exhausted: true };
+  const auditTrail = (legacyAudit?.names ?? []).flatMap((name) => {
+    const event = parseAuditObjectName(name);
+    return event ? [event] : [];
   });
   if (ledger) {
     const ids = payments.map((p) => p.id).filter((id): id is string => typeof id === 'string' && UUID.test(id));
@@ -353,6 +359,7 @@ async function customerDetail(env: AdminEnv, q: string, fetcher: typeof fetch, n
     reporting: {
       settlementAvailable: settlements.complete,
       warnings: [...settlementWarnings(settlements),
+        ...(!legacyAudit || (!legacyAudit.exhausted && legacyAudit.names.length < 50) ? ['Older non-financial audit history could not be read completely.'] : []),
         ...(sharedInView.size ? [`${sharedInView.size} of this customer's payment reference(s) are also used by another payment; their settlement status is shown as unknown.`] : [])],
     },
     payments: payments.map((p) => publicPayment(p, settlements, sharedInView.has(String(p.reference_number || '')))),
