@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 import * as authCheck from '../../functions/api/_auth-check';
 import { handleAdminRequest } from '../../functions/api/admin/[[path]]';
 import { enqueueTransactionalEmail, MAX_ATTEMPTS, OUTBOX_TABLE, processOutbox, retryDelayMs } from '../../functions/api/_email-outbox';
-import { MailerError } from '../../functions/api/_mailer';
+import { MailerError, type OutgoingEmail } from '../../functions/api/_mailer';
 import { onRequestPost as requestAccess } from '../../functions/api/request-access';
 import { findPostgrest, Harness, localJwt } from './helpers/postgrest-harness';
 
@@ -412,6 +412,33 @@ describe.skipIf(!url || !bin)('F transactional email outbox with PostgreSQL and 
       { ...sent, kind: 'purchase_receipt', template_data: approvedData },
       { ...sent, kind: 'refund_confirmation', template_data: base },
     ]);
+  });
+
+  it('characterizes refund notifications when order, received and proposed refund amounts differ', async () => {
+    await h.q('grant update (status, approved_at) on public.payments to service_role');
+    const referenceNumber = 'PS-AMOUNTS1';
+    await h.q("insert into payments (plan, amount, reference_number, status, notes) values ('Basic', 19.99, $1, 'pending', $2)",
+      [referenceNumber, `email:${recipient};uid:synthetic-amounts`]);
+    const send = vi.fn(async (_message: OutgoingEmail) => ({ id: 'synthetic-amounts' }));
+    let admin = 0;
+    const call = (route: string, body: Record<string, unknown> = {}) => handleAdminRequest(new Request(`https://app.test/api/admin/${route}`, {
+      method: 'POST', body: JSON.stringify(body), headers: { 'content-type': 'application/json' },
+    }), env, {
+      fetcher: h.fetch, now: due, mailer: { send },
+      requireAdmin: async () => ({ admin: { uid: `amounts-admin-${++admin}`, email: 'operator@example.test' } }),
+    });
+
+    expect((await call('payments/approve', { referenceNumber, amountReceived: 25 })).status).toBe(200);
+    expect((await call('email-outbox/process')).status).toBe(200);
+    expect(send.mock.calls.flat().find(({ subject }) => subject === `Receipt for order ${referenceNumber}`)?.text)
+      .toContain('Amount paid: $25.00 CAD');
+
+    const refund = await call('payments/refund', { referenceNumber, reason: 'Synthetic partial return', amountRefunded: 5, revokeAccess: false });
+    expect(refund.status).toBe(200);
+    expect(await refund.json()).toMatchObject({ refundEmailQueued: true });
+    expect((await call('email-outbox/process')).status).toBe(200);
+    expect(send.mock.calls.flat().find(({ subject }) => subject === `Refund recorded for order ${referenceNumber}`)?.text)
+      .toContain(`A refund of $19.99 CAD for Basic (reference ${referenceNumber}) has been recorded.`);
   });
 
   it('preserves rows during reapply and only rolls back an empty outbox', async () => {
