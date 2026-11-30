@@ -7,6 +7,7 @@ import pg from 'pg';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { handleAdminRequest } from '../../functions/api/admin/[[path]]';
 import { refundedReferences } from '../../functions/api/_customer-payments';
+import { auditObjectName } from '../../functions/api/_admin-store';
 import { planPaymentAccountingImport, renderPaymentAccountingImport } from '../../scripts/reconcile-payment-accounting.mjs';
 import { findPostgrest, Harness, localJwt } from './helpers/postgrest-harness';
 
@@ -169,6 +170,12 @@ describe.skipIf(!local || !bin)('payment accounting ledger on disposable Postgre
     expect([h.audit.size, h.locks.size]).toEqual([3, 1]);
     expect(await refundedReferences(off, h.fetch)).toContain(payment.reference_number);
     const objects = [...h.audit].map(([name, body]) => ({ name, body }));
+    const primary = objects.find(({ name }) => name.includes('__refund__'))!.body as {
+      at: string; action: string; target: string; admin: string; reason: string;
+    };
+    const second = { ...primary, at: new Date(Date.parse(primary.at) + 1).toISOString(), admin: 'other@example.test', reason: 'Different bank evidence' };
+    const secondName = auditObjectName(second, 'duplicate');
+    objects.push({ name: secondName, body: second });
     expect(() => planPaymentAccountingImport(objects, [payment, payment])).toThrow('ambiguous');
     const plan = planPaymentAccountingImport(objects, [payment]);
     expect([plan.missingRows, plan.incompleteRefunds]).toEqual([3, 0]);
@@ -177,6 +184,9 @@ describe.skipIf(!local || !bin)('payment accounting ledger on disposable Postgre
       await importDb.q("insert into public.payments (id,reference_number,plan,amount,status) values ($1,$2,'Premium',49.99,'approved')", [payment.id, payment.reference_number]);
       await importDb.pool.query(renderPaymentAccountingImport(plan.rows));
       const original = await importDb.q('select * from public.payment_accounting_events order by id');
+      expect(original.find(({ event }) => event === 'refund')?.details).toMatchObject({
+        storage_duplicate_sources: [{ key: `storage:${secondName}`, at: second.at, actor: second.admin, reason: second.reason }],
+      });
       await importDb.pool.query(renderPaymentAccountingImport(plan.rows));
       expect(await importDb.q('select * from public.payment_accounting_events order by id')).toEqual(original);
       expect(planPaymentAccountingImport(objects, [payment], original).missingRows).toBe(0);

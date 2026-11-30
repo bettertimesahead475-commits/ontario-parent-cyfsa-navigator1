@@ -23,7 +23,8 @@ export function planPaymentAccountingImport(objects, payments, existing = []) {
     lookup.set(reference_number, ids);
   }
   const rows = [];
-  const duplicates = [];
+  const duplicates = new Map();
+  let duplicateObjects = 0;
   const seen = new Set();
   const byEvent = new Map();
   for (const { name, body } of [...objects].sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
@@ -51,7 +52,10 @@ export function planPaymentAccountingImport(objects, payments, existing = []) {
         if (JSON.stringify(canonical(first.details)) !== JSON.stringify(canonical(row.details))) {
           throw new Error('Conflicting legacy refund audit duplicates require operator reconciliation');
         }
-        duplicates.push(name);
+        const sources = duplicates.get(first) ?? [];
+        sources.push({ key: row.idempotency_key, at: row.occurred_at, actor: row.actor, reason: row.reason });
+        duplicates.set(first, sources);
+        duplicateObjects++;
         continue;
       }
       byEvent.set(once, row);
@@ -61,6 +65,10 @@ export function planPaymentAccountingImport(objects, payments, existing = []) {
   for (const row of rows.filter(({ event }) => event === 'refund-applied')) {
     const refund = byEvent.get(`${row.payment_id}/refund`);
     if (!refund || refund.occurred_at > row.occurred_at) throw new Error('Refund completion without a prior refund record');
+  }
+  for (const [row, sources] of duplicates) {
+    if (Object.hasOwn(row.details, 'storage_duplicate_sources')) throw new Error('Legacy details conflict with the reserved duplicate-source field');
+    row.details = { ...row.details, storage_duplicate_sources: sources };
   }
   const expected = new Map(rows.map((row) => [keyOf(row), row]));
   const found = new Set();
@@ -75,7 +83,7 @@ export function planPaymentAccountingImport(objects, payments, existing = []) {
     found.add(key);
   }
   const incomplete = rows.filter((row) => row.event === 'refund' && !byEvent.has(`${row.payment_id}/refund-applied`)).length;
-  return { rows, duplicateObjects: duplicates.length, missingRows: rows.length - found.size, incompleteRefunds: incomplete };
+  return { rows, duplicateObjects, missingRows: rows.length - found.size, incompleteRefunds: incomplete };
 }
 
 export function renderPaymentAccountingImport(rows) {
