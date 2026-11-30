@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 
 const apiFetch = vi.fn();
 vi.mock("../../utils/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
@@ -164,5 +164,34 @@ describe("AdminConsole partial refund (Migration H)", () => {
     expect(String(refunds[0].idempotencyKey)).toMatch(/^[0-9a-f]{32}$/);
     expect(refunds[1].idempotencyKey).toBe(refunds[0].idempotencyKey); // "20" is the same amount: same refund, not a second one
     expect(screen.getAllByRole("button", { name: "Record full refund" }).length).toBeGreaterThan(0);
+  });
+
+  it("a cancelled dialog is not a retry: the next attempt previews again; a second click while one is open is ignored", async () => {
+    const prompts = ["20.00", "20.00", "goodwill"];
+    vi.spyOn(window, "prompt").mockImplementation(() => prompts.shift() ?? null);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    let previews = 0; let release: () => void = () => undefined;
+    const refunds: Record<string, unknown>[] = [];
+    apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/session")) return json(200, { admin: true, email: "owner@example.com" });
+      if (url.endsWith("/payments/overview")) return json(200, { payments: [payment], reporting: { warnings: [] } });
+      if (url.endsWith("/payments/refund-preview")) { previews++; if (previews === 1) await new Promise<void>((r) => { release = r; }); return json(200, preview); }
+      if (url.endsWith("/payments/refund")) { refunds.push(JSON.parse(String(init?.body))); return json(200, { ...preview, success: true, partial: true, note: "Recorded only." }); }
+      return json(404, {});
+    });
+    const view = within(render(<AdminConsole initialSection="payments" />).container);
+    const button = await view.findByRole("button", { name: "Record partial refund" });
+    button.click();
+    await waitFor(() => expect(previews).toBe(1));
+    button.click(); // while the first preview is still loading
+    release();
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1)); // cancelled
+    expect(previews).toBe(1);
+    expect(refunds).toHaveLength(0);
+    view.getByRole("button", { name: "Record partial refund" }).click();
+    expect(await view.findByText(/Partial refund of \$20.00 recorded/)).toBeTruthy();
+    expect(previews).toBe(2);
+    expect(confirm.mock.calls[1][0]).toContain("Record a PARTIAL refund of $20.00");
+    expect(refunds).toHaveLength(1);
   });
 });

@@ -77,6 +77,7 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
   const [busy, setBusy] = useState(false);
   // One idempotency key per (order, amount) until it succeeds: retrying after a lost answer cannot refund twice.
   const refundKeys = useRef(new Map<string, string>());
+  const refundOpen = useRef(false);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
   const [query, setQuery] = useState("");
   const [customer, setCustomer] = useState<any>(null);
@@ -118,7 +119,7 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
   }
 
   /** Confirms, asks for a reason when needed, runs the change, then reloads the current view. */
-  async function act(confirmText: string, path: string, payload: Record<string, unknown>, opts: { reason?: boolean; after?: (r: any) => string } = {}): Promise<boolean> {
+  async function act(confirmText: string, path: string, payload: Record<string, unknown>, opts: { reason?: boolean; after?: (r: any) => string; beforeSend?: () => void } = {}): Promise<boolean> {
     if (!window.confirm(confirmText)) return false;
     let reason: string | null = null;
     if (opts.reason) {
@@ -127,6 +128,7 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
     }
     setBusy(true);
     try {
+      opts.beforeSend?.();
       const result = await adminPost(path, reason ? { ...payload, reason } : payload);
       // Reload first: load() clears the message, which would otherwise hide a one-time access code.
       if (section === "customers") await searchCustomer(); else await load(section);
@@ -142,6 +144,13 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
 
   /** Partial refund: the server previews the exact amounts and adjustment, the admin confirms, the same key makes a retry safe. */
   async function partialRefund(p: any) {
+    // One partial refund dialog at a time: two overlapping ones would each get their own key.
+    if (refundOpen.current) return;
+    refundOpen.current = true;
+    try { await partialRefundFlow(p); } finally { refundOpen.current = false; }
+  }
+
+  async function partialRefundFlow(p: any) {
     const raw = window.prompt(`Partial refund for ${p.referenceNumber} (paid ${money(p.amount)}). Amount to return, in CAD:`, "");
     if (raw === null) return;
     const amount = raw.trim();
@@ -168,9 +177,9 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
       "Send the money back by Interac e-Transfer yourself: this does not move funds.",
     ].filter(Boolean);
     const idempotencyKey = savedKey ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-    refundKeys.current.set(slot, idempotencyKey);
+    // The key is kept for a retry only once the request is actually sent: a cancelled dialog was never recorded.
     const done = await act(lines.join("\n"), "payments/refund", { referenceNumber: p.referenceNumber, amount, idempotencyKey }, {
-      reason: true, after: (r) => `Partial refund of ${money(r.amount)} recorded (${r.analysesRemoved} analysis(es) and ${r.daysRemoved} day(s) removed; ${money(r.remainingRefundable)} still refundable). ${r.note}`,
+      beforeSend: () => refundKeys.current.set(slot, idempotencyKey), reason: true, after: (r) => `Partial refund of ${money(r.amount)} recorded (${r.analysesRemoved} analysis(es) and ${r.daysRemoved} day(s) removed; ${money(r.remainingRefundable)} still refundable). ${r.note}`,
     });
     if (done) refundKeys.current.delete(slot);
   }
