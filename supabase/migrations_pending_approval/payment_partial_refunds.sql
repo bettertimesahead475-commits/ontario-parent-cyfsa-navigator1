@@ -136,9 +136,12 @@ begin
   if v_session_id is not null then
     perform pg_advisory_xact_lock(hashtextextended(v_session_id::text, 0));
     -- A pack refund (paid_refund_one_off_pack, key '<reference>:<code>') already took this order's pack and 30 days
-    -- back; a partial refund on top would take them a second time. Checked under the same session lock.
-    if not coalesce(p_full, false) and exists (select 1 from public.navigator_paid_session_refunds
-        where split_part(refund_key, ':', 1) = v_ref) then
+    -- back; a partial refund on top would take them a second time. Checked under the same session lock. The stored key
+    -- comes from any service caller, so its reference is compared normalized, and its code part also counts.
+    if not coalesce(p_full, false) and exists (select 1 from public.navigator_paid_session_refunds r
+        where upper(btrim(split_part(r.refund_key, ':', 1))) = v_ref
+           or btrim(substring(r.refund_key from '[^:]*$')) in (select c.id::text from public.access_codes c
+                where upper(btrim(c.reference_number)) = v_ref)) then
       return jsonb_build_object('status', 'pack_refunded', 'paid_cents', v_paid, 'refunded_cents', v_refunded, 'remaining_cents', v_remaining);
     end if;
     select * into v_s from public.navigator_paid_sessions where id = v_session_id for update;

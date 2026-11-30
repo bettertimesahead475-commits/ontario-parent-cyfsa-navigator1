@@ -299,6 +299,23 @@ describe.skipIf(!enabled)('Migration H: partial refunds through the real admin r
     expect((await t.partial(a.ref, '20.00')).body.analysesRemoved).toBe(2); // the other order is its own purchase
   });
 
+  it.each([
+    ['a lowercase, padded reference', (ref: string, code: string) => `  ${ref.toLowerCase()}  :${code}`],
+    ['a key whose reference part does not match', (_ref: string, code: string) => `receipt-7:${code}`],
+  ])('a pack refund stored with %s still blocks a later partial refund (service-RPC boundary)', async (_label, key) => {
+    const a = await t.bought();
+    const b = await t.bought();
+    const code = (await h.q<{ id: string }>('select id from public.access_codes where reference_number = $1 and used_at is not null', [b.ref]))[0].id;
+    const r = await h.fetch('https://db.test/rest/v1/rpc/paid_refund_one_off_pack', { method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${localJwt('service_role')}` },
+      body: JSON.stringify({ p_session: a.session, p_refund_key: key(b.ref, code), p_days: 30 }) });
+    expect((await r.json()).status).toBe('applied');
+    expect((await t.sessionRow(a.session)).granted_credits).toBe(5);
+    expect(await t.partial(b.ref, '20.00')).toMatchObject({ status: 409, body: { code: 'PACK_ALREADY_REFUNDED' } });
+    expect((await t.sessionRow(a.session)).granted_credits).toBe(5);
+    expect(await t.ledger(b.ref)).toEqual([]);
+  });
+
   it('a monthly plan keeps its analyses and loses days in proportion, rounded in the customer\'s favour', async () => {
     const { ref, session } = await t.bought('Pro');
     const before = (await t.sessionRow(session)).expires_at.getTime();
@@ -378,14 +395,15 @@ describe.skipIf(!enabled)('Migration H preflight and rollback', () => {
     expect(await t.startable(session, 5)).toBe(3);
   });
 
+  const verify = async () => {
+    const c = await h.pool.connect();
+    try {
+      const res = await c.query(pending('payment_partial_refunds.verify.sql')) as unknown as { rows: { check_name: string; ok: boolean }[] }[];
+      return res.find((r) => r.rows?.length)!.rows;
+    } finally { c.release(); }
+  };
+
   it('re-applying E alone after H is caught by the verify; E then H restores H and the next pack refund works', async () => {
-    const verify = async () => {
-      const c = await h.pool.connect();
-      try {
-        const res = await c.query(pending('payment_partial_refunds.verify.sql')) as unknown as { rows: { check_name: string; ok: boolean }[] }[];
-        return res.find((r) => r.rows?.length)!.rows;
-      } finally { c.release(); }
-    };
     expect((await verify()).filter((r) => !r.ok)).toEqual([]);
     const a = await t.bought();
     const b = await t.bought();
@@ -408,5 +426,16 @@ describe.skipIf(!enabled)('Migration H preflight and rollback', () => {
     expect((await verify()).filter((r) => !r.ok)).toEqual([]);
     expect((await t.full(b.ref)).status).toBe(200);
     expect((await t.sessionRow(a.session)).granted_credits).toBe(5);
+  });
+
+  it('a disabled (not dropped) E guard fails the verify and the preflight', async () => {
+    const guard = "Migration E old-app guard present and enabled (trigger guard_stacked_paid_session_reduction)";
+    await h.q('alter table public.navigator_paid_sessions disable trigger guard_stacked_paid_session_reduction');
+    try {
+      expect((await verify()).filter((r) => !r.ok).map((r) => r.check_name)).toEqual([guard]);
+      expect((await preflight()).filter((r) => r.blocking && !r.ok).map((r) => r.check_name)).toContain(
+        "Migration E old-app guard present and enabled (trigger guard_stacked_paid_session_reduction; H passes it like paid_refund_one_off_pack)");
+    } finally { await h.q('alter table public.navigator_paid_sessions enable trigger guard_stacked_paid_session_reduction'); }
+    expect((await verify()).filter((r) => !r.ok)).toEqual([]);
   });
 });

@@ -12,7 +12,7 @@ with fp as (
 select 'paid_record_refund equals Migration H' as check_name,
        coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_record_refund'), 'function missing') as detail,
        (select count(*) from fp where proname = 'paid_record_refund') = 1
-         and (select fingerprint from fp where proname = 'paid_record_refund') = '06fc6fd59f8127832246b86a987a16ef' as ok
+         and (select fingerprint from fp where proname = 'paid_record_refund') = '46c86153a7b3e9d4c72bc0a512c95a84' as ok
 union all
 select 'paid_reserve_credit equals Migration H (E''s version here means E was re-applied after H: apply H again)',
        coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_reserve_credit'), 'function missing'),
@@ -27,8 +27,8 @@ union all
 select 'navigator_payment_refunds present',
        (to_regclass('public.navigator_payment_refunds') is not null)::text, to_regclass('public.navigator_payment_refunds') is not null
 union all
-select 'Migration E old-app guard present (trigger guard_stacked_paid_session_reduction)',
-       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal)::text,
-       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal);
+select 'Migration E old-app guard present and enabled (trigger guard_stacked_paid_session_reduction)',
+       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal and tgenabled in ('O', 'A'))::text,
+       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal and tgenabled in ('O', 'A'));
 
 rollback;

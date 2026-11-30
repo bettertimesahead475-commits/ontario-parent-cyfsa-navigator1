@@ -20,9 +20,9 @@ select 'Migration E applied (navigator_paid_session_refunds and paid_reserve_cre
        (to_regclass('public.navigator_paid_session_refunds') is not null and to_regproc('public.paid_reserve_credit_tier_default') is not null)::text,
        to_regclass('public.navigator_paid_session_refunds') is not null and to_regproc('public.paid_reserve_credit_tier_default') is not null, true
 union all
-select 'Migration E old-app guard present (trigger guard_stacked_paid_session_reduction; H passes it like paid_refund_one_off_pack)',
-       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal)::text,
-       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal), true
+select 'Migration E old-app guard present and enabled (trigger guard_stacked_paid_session_reduction; H passes it like paid_refund_one_off_pack)',
+       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal and tgenabled in ('O', 'A'))::text,
+       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal and tgenabled in ('O', 'A')), true
 union all
 select 'paid_reserve_credit equals Migration E (rollback restores that version)',
        coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_reserve_credit'), 'function missing'),
