@@ -208,7 +208,7 @@ export async function processOutbox(env: OutboxEnv, mailer: TransactionalMailer,
     } catch (error) {
       if (error instanceof AdminStoreError) throw error;
       const retryable = error instanceof MailerError && error.retryable;
-      if (!retryable && error instanceof MailerError && error.code === 'GMAIL_NO_RESPONSE') {
+      if (!retryable && error instanceof MailerError && (error.code === 'GMAIL_NO_RESPONSE' || error.code === 'GMAIL_UNCONFIRMED_RESPONSE')) {
         await patch(env, id, { status: 'unknown', secret_payload: null, locked_at: null, last_error: errorText(error) }, fetcher);
         result.unknown++;
       } else if (retryable && attempts < MAX_ATTEMPTS) {

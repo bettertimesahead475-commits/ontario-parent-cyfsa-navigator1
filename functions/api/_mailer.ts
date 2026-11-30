@@ -111,8 +111,10 @@ export function gmailMailer(env: TransactionalEmailEnv, fetcher: typeof fetch = 
         throw new MailerError('GMAIL_NO_RESPONSE', false);
       }
       if (!sendResponse.ok) throw new MailerError(`GMAIL_${sendResponse.status}`, sendResponse.status >= 500 || sendResponse.status === 429);
-      const { id } = (await sendResponse.json()) as { id?: string };
-      return { id: id || '' };
+      const response = await sendResponse.json().catch(() => null) as { id?: unknown } | null;
+      const id = response?.id;
+      if (typeof id !== 'string' || !id.trim()) throw new MailerError('GMAIL_UNCONFIRMED_RESPONSE', false);
+      return { id };
     },
   };
 }
