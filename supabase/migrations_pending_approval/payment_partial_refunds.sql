@@ -56,6 +56,10 @@ update public.navigator_paid_session_refunds r
     and r.refund_key = c.reference_number || ':' || c.id::text
     and (c.redeemed_session_id = r.session_id
          or exists (select 1 from public.navigator_paid_sessions s where s.id = r.session_id and s.access_code_id = c.id));
+-- Only paid_refund_one_off_pack (security definer, below) writes receipts: a receipt inserted or edited directly by a
+-- service caller could carry a link to an order that was never refunded and block its partial refunds. No application
+-- code writes this table (only E's and H's function do). The rollback gives service_role back E's insert grant.
+revoke insert, update, delete, truncate on table public.navigator_paid_session_refunds from service_role;
 
 create or replace function public.paid_record_refund(
   p_reference text, p_amount_cents integer, p_refund_key text, p_actor text, p_reason text,
@@ -247,6 +251,8 @@ grant execute on function public.paid_reserve_credit(text, text, text, integer, 
 create or replace function public.paid_refund_one_off_pack(p_session uuid, p_refund_key text, p_days integer)
 returns jsonb
 language plpgsql
+security definer
+set search_path = public, pg_temp
 set navigator.e_pack_refund = 'off'
 as $$
 declare

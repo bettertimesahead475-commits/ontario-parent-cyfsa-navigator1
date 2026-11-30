@@ -1,5 +1,6 @@
 -- ROLLBACK for payment_partial_refunds.sql (Migration H). PENDING APPROVAL: run only with written owner approval.
 -- Drops paid_record_refund and restores Migration E's paid_reserve_credit wrapper and paid_refund_one_off_pack exactly.
+-- Gives service_role back E's insert on navigator_paid_session_refunds (H revokes it).
 -- Keeps the order-link columns H added to navigator_paid_session_refunds (E's functions ignore them; receipts written
 -- after the rollback are linked again, or refuse partial refunds, when H is re-applied).
 -- Keeps public.navigator_payment_refunds: it is the financial record of amounts already returned (revenue keeps
@@ -111,4 +112,6 @@ end
 $$;
 revoke all on function public.paid_refund_one_off_pack(uuid, text, integer) from public, anon, authenticated;
 grant execute on function public.paid_refund_one_off_pack(uuid, text, integer) to service_role;
+-- E's own grant: E's pack refund runs as its caller and writes receipts itself.
+grant select, insert on table public.navigator_paid_session_refunds to service_role;
 commit;

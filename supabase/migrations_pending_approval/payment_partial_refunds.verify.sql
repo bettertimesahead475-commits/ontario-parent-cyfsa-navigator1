@@ -33,6 +33,14 @@ select 'pack receipts carry H''s order link (navigator_paid_session_refunds.refe
        (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'navigator_paid_session_refunds'
           and column_name in ('reference_number', 'access_code_id')) = 2
 union all
+select 'pack receipts written only by H''s paid_refund_one_off_pack (security definer; service_role cannot insert, update or delete them)',
+       coalesce((select p.prosecdef from pg_proc p where p.oid = to_regprocedure('public.paid_refund_one_off_pack(uuid, text, integer)')), false)::text
+         || ',' || has_any_column_privilege('service_role', 'public.navigator_paid_session_refunds', 'INSERT, UPDATE')::text
+         || ',' || has_table_privilege('service_role', 'public.navigator_paid_session_refunds', 'DELETE, TRUNCATE')::text,
+       coalesce((select p.prosecdef from pg_proc p where p.oid = to_regprocedure('public.paid_refund_one_off_pack(uuid, text, integer)')), false)
+         and not has_any_column_privilege('service_role', 'public.navigator_paid_session_refunds', 'INSERT, UPDATE')
+         and not has_table_privilege('service_role', 'public.navigator_paid_session_refunds', 'DELETE, TRUNCATE')
+union all
 select 'Migration E old-app guard present and enabled (trigger guard_stacked_paid_session_reduction)',
        exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal and tgenabled in ('O', 'A'))::text,
        exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal and tgenabled in ('O', 'A'));

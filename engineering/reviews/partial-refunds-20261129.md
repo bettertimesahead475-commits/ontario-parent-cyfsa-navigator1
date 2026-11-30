@@ -45,6 +45,10 @@ cumulative total, so two refunds of 10.00 remove the same as one of 20.00.
   Any other key writes nothing and answers `not_linked`. H links receipts written before it by the same exact match; a
   receipt still unlinked (or written later by E's function after an E re-apply) makes every partial refund on its
   session answer 409 `PACK_REFUND_UNLINKED`, fail closed, until it is reviewed.
+  Receipts can only be written by that function: H makes it `security definer` and revokes service_role's direct
+  insert, update, delete and truncate on `navigator_paid_session_refunds` (requalification round 4: a directly inserted
+  receipt with a forged link made an order that was never refunded answer 409). No application code writes that table
+  (checked on this branch, #181, #202, #211 and the RC). The rollback gives back E's `select, insert` grant.
 - One database transaction records the amount and applies the adjustment. A repeated request with the same idempotency key
   returns the first result, changes nothing and queues no second email. The console keeps the key for a retry of the
   same amount until it succeeds.
@@ -61,7 +65,7 @@ date of a stacked session only inside `paid_record_refund`, which opts in the sa
 (`navigator.e_pack_refund`, transaction-local) and writes its ledger row in the same transaction. Without that opt-in the
 guard refuses H's topped-up and cumulative-limit refunds (2 tests fail). H's copy of `paid_refund_one_off_pack`, and its
 rollback copy, keep the guard opt-in. H's preflight now also requires the guard and #202's `paid_refund_one_off_pack`
-fingerprint (`e58053f1…`). H SHA-256: apply `c5fd737c…`, preflight `4e5ab672…`, rollback `fa04fc1f…`, verify `8ec3b676…`.
+fingerprint (`e58053f1…`). H SHA-256: apply `ae9c5bcc…`, preflight `4e5ab672…`, rollback `b0533a9f…`, verify `3d8265e4…`.
 
 The harness now reloads PostgREST's schema cache a second time after each migration. Before this, a reload left over
 from an earlier migration could finish late and leave the email outbox missing (1 in 3 to 1 in 5 runs of the pre-H test
@@ -71,8 +75,8 @@ failed, on the old head too).
 
 Disposable PostgreSQL 16 behind the real PostgREST 12.2.3, with the live-schema baseline, G, P, D, the credit
 reservation functions, E and the email outbox (F); only Firebase verification is stubbed.
-`tests/devin/partial-refunds.pg.test.ts`: 24/24 pass (the 12 original tests fail on the code before this change; the
-noncanonical-key, ':'-reference and pre-H-receipt tests fail on `363a14f`). With #202's E:
+`tests/devin/partial-refunds.pg.test.ts`: 25/25 pass (the 12 original tests fail on the code before this change; the
+noncanonical-key, ':'-reference and pre-H-receipt tests fail on `363a14f`; the direct-write test fails on `4474905`). With #202's E:
 32 files and 338/338 tests pass across `tests/devin`, the admin, paid-session and usage-counter API tests and the admin console.
 
 - Before H: a partial refund is refused (501) and changes nothing; a full refund works as before.

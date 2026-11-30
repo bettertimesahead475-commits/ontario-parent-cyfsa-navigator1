@@ -320,6 +320,29 @@ describe.skipIf(!enabled)('Migration H: partial refunds through the real admin r
     expect((await t.partial(b.ref, '20.00')).body.analysesRemoved).toBe(2); // one deduction in total: 10 -> 8
   });
 
+  it('a service caller cannot write a pack receipt directly, so a forged link cannot block a partial refund', async () => {
+    const a = await t.bought();
+    const b = await t.bought();
+    const code = await usedCode(b.ref);
+    const row = { refund_key: `forged-${b.ref}`, session_id: a.session, granted_before: 10, granted_after: 5, used_at_refund: 0,
+      reserved_at_refund: 0, used_beyond_remaining: 0, reference_number: b.ref, access_code_id: code };
+    const post = await h.fetch('https://db.test/rest/v1/navigator_paid_session_refunds', { method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${localJwt('service_role')}` }, body: JSON.stringify(row) });
+    expect(post.status).toBe(403);
+    expect((await post.json()).code).toBe('42501');
+    const c = await h.pool.connect();
+    try {
+      await c.query('begin');
+      await c.query('set local role service_role');
+      await expect(c.query(`insert into public.navigator_paid_session_refunds (refund_key, session_id, granted_before, granted_after, used_at_refund,
+        reserved_at_refund, used_beyond_remaining, reference_number, access_code_id) values ($1, $2, 10, 5, 0, 0, 0, $3, $4)`,
+        [row.refund_key, a.session, b.ref, code])).rejects.toMatchObject({ code: '42501' });
+    } finally { await c.query('rollback'); c.release(); }
+    expect(await h.q('select 1 from public.navigator_paid_session_refunds where session_id = $1', [a.session])).toEqual([]);
+    expect((await t.partial(b.ref, '20.00')).body.analysesRemoved).toBe(2);
+    expect(await packRefund(a.session, `${b.ref}:${code}`)).toMatchObject({ status: 'applied' }); // the RPC still writes it
+  });
+
   it("a code of another session is not linked, and a reference containing ':' only matches its own order", async () => {
     const a = await t.bought();
     const b = await t.bought();
@@ -410,10 +433,12 @@ describe.skipIf(!enabled)('Migration H preflight and rollback', () => {
       await c.query(pending('payment_partial_refunds.rollback.sql'));
     } finally { c.release(); }
     expect(await fingerprints()).toEqual(e);
+    expect(await h.q("select has_table_privilege('service_role', 'public.navigator_paid_session_refunds', 'select, insert') as ok")).toEqual([{ ok: true }]);
     expect(await t.startable(session, 5)).toBe(5); // E's wrapper: never below the tier default
     expect(await t.ledger(ref)).toHaveLength(1); // the money already returned stays on record
     await h.migrate(pending('payment_partial_refunds.sql'), H_PROBE); // re-applies over the kept table
     expect(await t.startable(session, 5)).toBe(3);
+    expect(await h.q("select has_any_column_privilege('service_role', 'public.navigator_paid_session_refunds', 'insert') as ok")).toEqual([{ ok: false }]);
   });
 
   const verify = async () => {
@@ -434,6 +459,7 @@ describe.skipIf(!enabled)('Migration H preflight and rollback', () => {
     expect((await verify()).filter((r) => !r.ok).map((r) => r.check_name)).toEqual([
       "paid_reserve_credit equals Migration H (E's version here means E was re-applied after H: apply H again)",
       "paid_refund_one_off_pack equals Migration H (E's version here means E was re-applied after H: apply H again)",
+      "pack receipts written only by H's paid_refund_one_off_pack (security definer; service_role cannot insert, update or delete them)",
     ]);
     expect((await preflight()).filter((r) => r.blocking && !r.ok)).toEqual([]); // the repair path: apply H again
     const code = (await h.q<{ id: string }>('select id from public.access_codes where reference_number = $1 and used_at is not null', [b.ref]))[0].id;
