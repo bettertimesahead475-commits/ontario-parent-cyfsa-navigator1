@@ -293,6 +293,20 @@ describe('outbox processing', () => {
     expect(send).toHaveBeenCalledTimes(MAX_ATTEMPTS);
   });
 
+  it.each([
+    { status: 429, header: '900', delay: 15 * 60_000 },
+    { status: 503, header: new Date(NOW.getTime() + 30 * 60_000).toUTCString(), delay: 30 * 60_000 },
+    { status: 429, header: '999999999', delay: 24 * 60 * 60_000 },
+    { status: 503, header: 'not a date', delay: retryDelayMs(1) },
+    { status: 503, header: new Date(NOW.getTime() - 60_000).toUTCString(), delay: retryDelayMs(1) },
+  ])('schedules Gmail $status with Retry-After $header at +$delay ms', async ({ status, header, delay }) => {
+    const { drain, row, send } = await gmailRetryFixture(() => new Response(null, { status, headers: { 'Retry-After': header } }));
+    expect(await drain(NOW)).toMatchObject({ retrying: 1 });
+    expect(row.next_attempt_at).toBe(new Date(NOW.getTime() + delay).toISOString());
+    expect(await drain(new Date(NOW.getTime() + delay - 1))).toMatchObject({ retrying: 0 });
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('sends once after retrying a Gmail 429 and does not resend after success', async () => {
     const { drain, row, send } = await gmailRetryFixture(() => Response.json({ id: 'synthetic-accepted' }));
     send.mockImplementationOnce(() => new Response(null, { status: 429 }));

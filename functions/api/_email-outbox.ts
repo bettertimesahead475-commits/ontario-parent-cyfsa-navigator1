@@ -17,6 +17,7 @@ export type OutboxEnv = AdminStoreEnv & TransactionalEmailEnv;
 export const OUTBOX_TABLE = 'transactional_email_outbox';
 export const MAX_ATTEMPTS = 5;
 const STALE_SENDING_MS = 15 * 60 * 1000;
+const MAX_RETRY_DELAY_MS = 24 * 60 * 60 * 1000;
 const enc = encodeURIComponent;
 
 export type OutboxRow = {
@@ -47,7 +48,14 @@ export function checkoutEmailItem(row: {
 }
 
 /** Backoff after the n-th failed attempt: 5, 10, 20, 40 minutes, capped at 24 hours. */
-export const retryDelayMs = (attempts: number) => Math.min(5 * 60 * 1000 * 2 ** Math.max(0, attempts - 1), 24 * 3600 * 1000);
+export const retryDelayMs = (attempts: number) => Math.min(5 * 60 * 1000 * 2 ** Math.max(0, attempts - 1), MAX_RETRY_DELAY_MS);
+
+function providerRetryDelayMs(header: string | null | undefined, now: Date): number {
+  const value = header?.trim();
+  if (!value) return 0;
+  const delay = /^\d+$/.test(value) ? Number(value) * 1000 : Date.parse(value) - now.getTime();
+  return Number.isNaN(delay) ? 0 : Math.min(MAX_RETRY_DELAY_MS, Math.max(0, delay));
+}
 
 const withTimeout = (fetcher: typeof fetch, ms: number): typeof fetch =>
   ((input: RequestInfo | URL, init?: RequestInit) => fetcher(input, { ...init, signal: AbortSignal.timeout(ms) })) as typeof fetch;
@@ -212,7 +220,8 @@ export async function processOutbox(env: OutboxEnv, mailer: TransactionalMailer,
         await patch(env, id, { status: 'unknown', secret_payload: null, locked_at: null, last_error: errorText(error) }, fetcher);
         result.unknown++;
       } else if (retryable && attempts < MAX_ATTEMPTS) {
-        await patch(env, id, { status: 'pending', locked_at: null, last_error: errorText(error), next_attempt_at: new Date(now.getTime() + retryDelayMs(attempts)).toISOString() }, fetcher);
+        const delay = Math.max(retryDelayMs(attempts), providerRetryDelayMs(error.retryAfter, now));
+        await patch(env, id, { status: 'pending', locked_at: null, last_error: errorText(error), next_attempt_at: new Date(now.getTime() + delay).toISOString() }, fetcher);
         result.retrying++;
       } else {
         await patch(env, id, { status: 'failed', secret_payload: null, locked_at: null, last_error: errorText(error) }, fetcher);

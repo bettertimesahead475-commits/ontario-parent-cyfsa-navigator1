@@ -23,7 +23,7 @@ export interface TransactionalMailer {
 }
 
 export class MailerError extends Error {
-  constructor(readonly code: string, readonly retryable: boolean) {
+  constructor(readonly code: string, readonly retryable: boolean, readonly retryAfter?: string | null) {
     super(code);
   }
 }
@@ -110,7 +110,9 @@ export function gmailMailer(env: TransactionalEmailEnv, fetcher: typeof fetch = 
         // The request may have reached Gmail; the caller treats this as an unknown outcome, never as a safe retry.
         throw new MailerError('GMAIL_NO_RESPONSE', false);
       }
-      if (!sendResponse.ok) throw new MailerError(`GMAIL_${sendResponse.status}`, sendResponse.status >= 500 || sendResponse.status === 429);
+      if (!sendResponse.ok) {
+        throw new MailerError(`GMAIL_${sendResponse.status}`, sendResponse.status >= 500 || sendResponse.status === 429, sendResponse.headers.get('Retry-After'));
+      }
       const response = await sendResponse.json().catch(() => null) as { id?: unknown } | null;
       const id = response?.id;
       if (typeof id !== 'string' || !id.trim()) throw new MailerError('GMAIL_UNCONFIRMED_RESPONSE', false);
