@@ -50,6 +50,7 @@ grant execute on function public.paid_reserve_credit(text, text, text, integer, 
 create or replace function public.paid_refund_one_off_pack(p_session uuid, p_refund_key text, p_days integer)
 returns jsonb
 language plpgsql
+set navigator.e_pack_refund = 'off'
 as $$
 declare
   v_s public.navigator_paid_sessions%rowtype;
@@ -94,6 +95,7 @@ begin
   -- after a refund raises the allowance without new usage).
   select coalesce(sum(used_beyond_remaining), 0) into v_reported from public.navigator_paid_session_refunds where session_id = p_session;
   v_over := greatest(greatest(v_used - v_after, 0) - greatest(greatest(v_used - v_before, 0), v_reported), 0);
+  perform set_config('navigator.e_pack_refund', 'on', true);
   update public.navigator_paid_sessions
     set granted_credits = case when v_after > v_pack then v_after else null end,
         expires_at = expires_at - make_interval(days => p_days)

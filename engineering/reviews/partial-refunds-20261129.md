@@ -43,11 +43,26 @@ cumulative total, so two refunds of 10.00 remove the same as one of 20.00.
 - Revenue reporting counts the amount actually returned (partial refunds in cents; a fully refunded order at what was paid).
 - The refund-confirmation email states the amount actually returned; a partial one says access continues.
 
+## Built on #202's qualified E
+
+E here is exactly #202's qualified E at `8034750`: apply `57f6fea9…`, preflight `a6e7a78a…`, rollback `74aa1be7…`
+(SHA-256, unchanged by H). E's old-app guard `guard_stacked_paid_session_reduction` stays. H lowers the allowance or end
+date of a stacked session only inside `paid_record_refund`, which opts in the same way `paid_refund_one_off_pack` does
+(`navigator.e_pack_refund`, transaction-local) and writes its ledger row in the same transaction. Without that opt-in the
+guard refuses H's topped-up and cumulative-limit refunds (2 tests fail). H's copy of `paid_refund_one_off_pack`, and its
+rollback copy, keep the guard opt-in. H's preflight now also requires the guard and #202's `paid_refund_one_off_pack`
+fingerprint (`e58053f1…`). H SHA-256: apply `90a41781…`, preflight `53fb51bc…`, rollback `4d7ff3e4…`.
+
+The harness now reloads PostgREST's schema cache a second time after each migration. Before this, a reload left over
+from an earlier migration could finish late and leave the email outbox missing (1 in 3 to 1 in 5 runs of the pre-H test
+failed, on the old head too).
+
 ## Evidence
 
 Disposable PostgreSQL 16 behind the real PostgREST 12.2.3, with the live-schema baseline, G, P, D, the credit
 reservation functions, E and the email outbox (F); only Firebase verification is stubbed.
-`tests/devin/partial-refunds.pg.test.ts`: 12/12 pass, and all 12 fail on the code before this change.
+`tests/devin/partial-refunds.pg.test.ts`: 14/14 pass (the 12 original tests fail on the code before this change). With #202's E:
+32 files and 338/338 tests pass across `tests/devin`, the admin, paid-session and usage-counter API tests and the admin console.
 
 - Before H: a partial refund is refused (501) and changes nothing; a full refund works as before.
 - Amount in cents, actor and reason in the ledger; proportional removal; access kept; revenue and email show the amount.

@@ -44,6 +44,7 @@ create or replace function public.paid_record_refund(
   p_full boolean default false, p_dry_run boolean default false)
 returns jsonb
 language plpgsql
+set navigator.e_pack_refund = 'off'
 as $$
 declare
   v_ref text := nullif(upper(btrim(coalesce(p_reference, ''))), '');
@@ -165,6 +166,8 @@ begin
   end if;
 
   if not coalesce(p_dry_run, false) then
+    -- E's guard admits this reduction: its receipt is written below in the same transaction.
+    perform set_config('navigator.e_pack_refund', 'on', true);
     if v_removed > 0 then
       update public.navigator_paid_sessions set granted_credits = v_allow - v_removed where id = v_s.id;
     end if;
@@ -216,6 +219,7 @@ grant execute on function public.paid_reserve_credit(text, text, text, integer, 
 create or replace function public.paid_refund_one_off_pack(p_session uuid, p_refund_key text, p_days integer)
 returns jsonb
 language plpgsql
+set navigator.e_pack_refund = 'off'
 as $$
 declare
   v_s public.navigator_paid_sessions%rowtype;
@@ -262,6 +266,7 @@ begin
     where left(uid, length(v_prefix)) = v_prefix and email = 'reservation:reserved' and analyses_used > 0;
   select coalesce(sum(used_beyond_remaining), 0) into v_reported from public.navigator_paid_session_refunds where session_id = p_session;
   v_over := greatest(greatest(v_used - v_after, 0) - greatest(greatest(v_used - v_before, 0), v_reported), 0);
+  perform set_config('navigator.e_pack_refund', 'on', true);
   update public.navigator_paid_sessions
     set granted_credits = case when v_after > 0 then v_after else null end,
         expires_at = expires_at - make_interval(days => p_days)

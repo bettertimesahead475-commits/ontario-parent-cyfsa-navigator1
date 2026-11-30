@@ -17,6 +17,10 @@ select 'Migration E applied (navigator_paid_session_refunds and paid_reserve_cre
        (to_regclass('public.navigator_paid_session_refunds') is not null and to_regproc('public.paid_reserve_credit_tier_default') is not null)::text,
        to_regclass('public.navigator_paid_session_refunds') is not null and to_regproc('public.paid_reserve_credit_tier_default') is not null, true
 union all
+select 'Migration E old-app guard present (trigger guard_stacked_paid_session_reduction; H passes it like paid_refund_one_off_pack)',
+       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal)::text,
+       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal), true
+union all
 select 'paid_reserve_credit equals Migration E (rollback restores that version)',
        coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_reserve_credit'), 'function missing'),
        (select count(*) from fp where proname = 'paid_reserve_credit') = 1
@@ -25,7 +29,7 @@ union all
 select 'paid_refund_one_off_pack equals Migration E (rollback restores that version)',
        coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_refund_one_off_pack'), 'function missing'),
        (select count(*) from fp where proname = 'paid_refund_one_off_pack') = 1
-         and (select fingerprint from fp where proname = 'paid_refund_one_off_pack') = 'f9d81d34da494a5c92f8af83ed5d49d8', true
+         and (select fingerprint from fp where proname = 'paid_refund_one_off_pack') = 'e58053f1d32767e96af3c1e6b4814d90', true
 union all
 select 'paid_record_refund not yet present (false = H already applied)',
        exists (select 1 from fp where proname = 'paid_record_refund')::text,

@@ -81,6 +81,14 @@ export class Harness {
   /** Runs migration SQL and waits until PostgREST's schema cache has reloaded (probe: a query that must succeed). */
   async migrate(sql: string, probe: string): Promise<void> {
     await this.pool.query(sql);
+    await this.reload(probe);
+    // A reload started by an earlier migration can finish after this one and leave a stale cache (a table added here
+    // then answers 404). Reload once more after it has settled, so every later request sees the whole schema.
+    await new Promise((res) => setTimeout(res, 300));
+    await this.reload(probe);
+  }
+
+  private async reload(probe: string): Promise<void> {
     await this.pool.query(`notify pgrst, 'reload schema'`);
     for (let i = 0; i < 100; i++) {
       const r = await this.realFetch(`http://127.0.0.1:${this.port}/${probe}`, { headers: { Authorization: `Bearer ${localJwt('service_role')}` } });
