@@ -42,6 +42,21 @@ alter table public.navigator_payment_refunds enable row level security;
 revoke all on table public.navigator_payment_refunds from public, anon, authenticated;
 grant select, insert on table public.navigator_payment_refunds to service_role;
 
+-- Which order and access code each pack refund (E's receipt) took back, written by H's paid_refund_one_off_pack only
+-- after it checked the code is used, belongs to the session and the key is exactly '<stored reference>:<code id>'.
+-- The partial-after-pack refusal reads this link, never the key text. Receipts written before H are linked here by that
+-- same exact match; any left unlinked block partial refunds on their session (fail closed).
+alter table public.navigator_paid_session_refunds add column if not exists reference_number text;
+alter table public.navigator_paid_session_refunds add column if not exists access_code_id uuid;
+create index if not exists navigator_paid_session_refunds_reference_idx on public.navigator_paid_session_refunds (reference_number);
+update public.navigator_paid_session_refunds r
+  set reference_number = upper(btrim(c.reference_number)), access_code_id = c.id
+  from public.access_codes c
+  where r.access_code_id is null and c.used_at is not null
+    and r.refund_key = c.reference_number || ':' || c.id::text
+    and (c.redeemed_session_id = r.session_id
+         or exists (select 1 from public.navigator_paid_sessions s where s.id = r.session_id and s.access_code_id = c.id));
+
 create or replace function public.paid_record_refund(
   p_reference text, p_amount_cents integer, p_refund_key text, p_actor text, p_reason text,
   p_full boolean default false, p_dry_run boolean default false)
@@ -135,13 +150,14 @@ begin
 
   if v_session_id is not null then
     perform pg_advisory_xact_lock(hashtextextended(v_session_id::text, 0));
-    -- A pack refund (paid_refund_one_off_pack, key '<reference>:<code>') already took this order's pack and 30 days
-    -- back; a partial refund on top would take them a second time. Checked under the same session lock. The stored key
-    -- comes from any service caller, so its reference is compared normalized, and its code part also counts.
+    -- A pack refund (paid_refund_one_off_pack) already took this order's pack and 30 days back; a partial refund on top
+    -- would take them a second time. Read from the receipt's checked link, under the same session lock. A receipt on
+    -- this session with no link (written before H, or by E's function after an E re-apply) refuses too.
     if not coalesce(p_full, false) and exists (select 1 from public.navigator_paid_session_refunds r
-        where upper(btrim(split_part(r.refund_key, ':', 1))) = v_ref
-           or btrim(substring(r.refund_key from '[^:]*$')) in (select c.id::text from public.access_codes c
-                where upper(btrim(c.reference_number)) = v_ref)) then
+        where r.access_code_id is null and r.session_id = v_session_id) then
+      return jsonb_build_object('status', 'pack_refund_unlinked', 'paid_cents', v_paid, 'refunded_cents', v_refunded, 'remaining_cents', v_remaining);
+    end if;
+    if not coalesce(p_full, false) and exists (select 1 from public.navigator_paid_session_refunds r where r.reference_number = v_ref) then
       return jsonb_build_object('status', 'pack_refunded', 'paid_cents', v_paid, 'refunded_cents', v_refunded, 'remaining_cents', v_remaining);
     end if;
     select * into v_s from public.navigator_paid_sessions where id = v_session_id for update;
@@ -245,6 +261,8 @@ declare
   v_over integer;
   v_part_session integer;
   v_part_ref integer;
+  v_code_id uuid;
+  v_code_ref text;
   v_prefix text := 'paid_res_' || p_session::text || '_';
 begin
   if p_session is null or coalesce(p_refund_key, '') = '' or p_days is null or p_days < 0 then
@@ -260,11 +278,18 @@ begin
   end if;
   select * into v_s from public.navigator_paid_sessions where id = p_session for update;
   if not found then return jsonb_build_object('status', 'not_found'); end if;
+  -- The receipt names one used access code of this session, exactly as '<stored reference>:<code id>'; anything else
+  -- writes nothing. The order is taken from that code, not from the key text.
+  select c.id, upper(btrim(c.reference_number)) into v_code_id, v_code_ref from public.access_codes c
+    where (c.redeemed_session_id = p_session or c.id = v_s.access_code_id) and c.used_at is not null
+      and c.reference_number || ':' || c.id::text = p_refund_key
+    limit 1;
+  if v_code_id is null then return jsonb_build_object('status', 'not_linked'); end if;
   v_pack := case v_s.tier when 'Basic' then 3 when 'AnalyzerBasic' then 3 when 'Premium' then 5 when 'AnalyzerPremium' then 5 end;
   if v_pack is null then return jsonb_build_object('status', 'not_one_off', 'tier', v_s.tier); end if;
   select coalesce(sum(analyses_removed), 0) into v_part_session from public.navigator_payment_refunds where session_id = p_session;
   select coalesce(sum(analyses_removed), 0) into v_part_ref from public.navigator_payment_refunds
-    where session_id = p_session and reference_number = upper(btrim(split_part(p_refund_key, ':', 1)));
+    where session_id = p_session and reference_number = v_code_ref;
   v_before := coalesce(v_s.granted_credits, v_pack);
   if v_before + v_part_session >= 2 * v_pack then
     v_after := greatest(v_before - greatest(v_pack - v_part_ref, 0), 0);
@@ -283,8 +308,8 @@ begin
     set granted_credits = case when v_after > 0 then v_after else null end,
         expires_at = expires_at - make_interval(days => p_days)
     where id = p_session;
-  insert into public.navigator_paid_session_refunds (refund_key, session_id, granted_before, granted_after, used_at_refund, reserved_at_refund, used_beyond_remaining)
-    values (p_refund_key, p_session, v_before, v_after, v_used, v_reserved, v_over);
+  insert into public.navigator_paid_session_refunds (refund_key, session_id, granted_before, granted_after, used_at_refund, reserved_at_refund, used_beyond_remaining, reference_number, access_code_id)
+    values (p_refund_key, p_session, v_before, v_after, v_used, v_reserved, v_over, v_code_ref, v_code_id);
   return jsonb_build_object('status', 'applied', 'session_id', p_session, 'granted_before', v_before, 'granted_after', v_after,
     'used', v_used, 'reserved', v_reserved, 'used_beyond_remaining', v_over,
     'expires_at', v_s.expires_at - make_interval(days => p_days));

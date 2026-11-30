@@ -98,7 +98,7 @@ function setup(h: () => Harness) {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
   });
   afterEach(() => { h().hooks = []; vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-  return { admin, bought, partial, full, use, reserve, startable, sessionRow, ledger, outbox, audits };
+  return { admin, bought, partial, full, use, reserve, startable, sessionRow, ledger, outbox, audits, customer };
 }
 
 async function base(h: Harness) {
@@ -299,21 +299,42 @@ describe.skipIf(!enabled)('Migration H: partial refunds through the real admin r
     expect((await t.partial(a.ref, '20.00')).body.analysesRemoved).toBe(2); // the other order is its own purchase
   });
 
+  const packRefund = async (session: string, refundKey: string) => (await (await h.fetch('https://db.test/rest/v1/rpc/paid_refund_one_off_pack', {
+    method: 'POST', headers: { 'content-type': 'application/json', Authorization: `Bearer ${localJwt('service_role')}` },
+    body: JSON.stringify({ p_session: session, p_refund_key: refundKey, p_days: 30 }) })).json()) as Json;
+  const usedCode = async (ref: string) => (await h.q<{ id: string }>('select id from public.access_codes where reference_number = $1 and used_at is not null', [ref]))[0].id;
+
   it.each([
+    ['tab and NBSP padding around both parts', (ref: string, code: string) => `\t${ref}\u00a0:\u00a0${code}\t`],
     ['a lowercase, padded reference', (ref: string, code: string) => `  ${ref.toLowerCase()}  :${code}`],
-    ['a key whose reference part does not match', (_ref: string, code: string) => `receipt-7:${code}`],
-  ])('a pack refund stored with %s still blocks a later partial refund (service-RPC boundary)', async (_label, key) => {
+    ['an unrelated prefix', (_ref: string, code: string) => `receipt-7:${code}`],
+    ['an unrelated prefix and empty suffix', () => 'receipt-7:'],
+    ['the reference alone', (ref: string) => ref],
+  ])('a pack refund key with %s is not linked to an order: nothing is taken back and no receipt is written', async (_label, k) => {
     const a = await t.bought();
     const b = await t.bought();
-    const code = (await h.q<{ id: string }>('select id from public.access_codes where reference_number = $1 and used_at is not null', [b.ref]))[0].id;
-    const r = await h.fetch('https://db.test/rest/v1/rpc/paid_refund_one_off_pack', { method: 'POST',
-      headers: { 'content-type': 'application/json', Authorization: `Bearer ${localJwt('service_role')}` },
-      body: JSON.stringify({ p_session: a.session, p_refund_key: key(b.ref, code), p_days: 30 }) });
-    expect((await r.json()).status).toBe('applied');
-    expect((await t.sessionRow(a.session)).granted_credits).toBe(5);
-    expect(await t.partial(b.ref, '20.00')).toMatchObject({ status: 409, body: { code: 'PACK_ALREADY_REFUNDED' } });
-    expect((await t.sessionRow(a.session)).granted_credits).toBe(5);
-    expect(await t.ledger(b.ref)).toEqual([]);
+    const refundKey = (k as (r: string, c: string) => string)(b.ref, await usedCode(b.ref));
+    expect(await packRefund(a.session, refundKey)).toEqual({ status: 'not_linked' });
+    expect((await t.sessionRow(a.session)).granted_credits).toBe(10);
+    expect(await h.q('select 1 from public.navigator_paid_session_refunds where session_id = $1', [a.session])).toEqual([]);
+    expect((await t.partial(b.ref, '20.00')).body.analysesRemoved).toBe(2); // one deduction in total: 10 -> 8
+  });
+
+  it("a code of another session is not linked, and a reference containing ':' only matches its own order", async () => {
+    const a = await t.bought();
+    const b = await t.bought();
+    t.customer();
+    const other = await t.bought();
+    expect(await packRefund(a.session, `${other.ref}:${await usedCode(other.ref)}`)).toEqual({ status: 'not_linked' });
+    // Order X and order X:BRANCH: the receipt for X:BRANCH's code must not block X.
+    const branch = `${b.ref}:BRANCH`;
+    await h.q('update public.payments set reference_number = $2 where reference_number = $1', [b.ref, branch]);
+    await h.q('update public.access_codes set reference_number = $2 where reference_number = $1', [b.ref, branch]);
+    expect(await packRefund(a.session, `${branch}:${await usedCode(branch)}`)).toMatchObject({ status: 'applied', granted_after: 5 });
+    expect(await h.q('select reference_number from public.navigator_paid_session_refunds where session_id = $1', [a.session])).toEqual([{ reference_number: branch }]);
+    expect((await t.partial(a.ref, '20.00')).body.analysesRemoved).toBe(2); // X is not the refunded order
+    expect(await h.q<{ s: Json }>("select public.paid_record_refund($1, 2000, $2, 'ops', 'probe') as s", [branch, key()]))
+      .toMatchObject([{ s: { status: 'pack_refunded' } }]);
   });
 
   it('a monthly plan keeps its analyses and loses days in proportion, rounded in the customer\'s favour', async () => {
@@ -426,6 +447,26 @@ describe.skipIf(!enabled)('Migration H preflight and rollback', () => {
     expect((await verify()).filter((r) => !r.ok)).toEqual([]);
     expect((await t.full(b.ref)).status).toBe(200);
     expect((await t.sessionRow(a.session)).granted_credits).toBe(5);
+  });
+
+  it('receipts written by E before H are linked by H when exact, and an unlinkable one refuses partial refunds (fail closed)', async () => {
+    const a = await t.bought(); const b = await t.bought();
+    t.customer();
+    const c = await t.bought(); const d = await t.bought();
+    const code = async (ref: string) => (await h.q<{ id: string }>('select id from public.access_codes where reference_number = $1 and used_at is not null', [ref]))[0].id;
+    await h.migrate(pending('paid_sessions_early_renewal_keeps_credits.sql'), 'navigator_paid_sessions?select=granted_credits&limit=1');
+    expect((await h.q<{ r: Json }>('select public.paid_refund_one_off_pack($1, $2, 30) as r', [a.session, `${b.ref}:${await code(b.ref)}`]))[0].r.status).toBe('applied');
+    expect((await h.q<{ r: Json }>('select public.paid_refund_one_off_pack($1, $2, 30) as r', [c.session, `\t${d.ref}:${await code(d.ref)}`]))[0].r.status).toBe('applied');
+    await h.migrate(pending('payment_partial_refunds.sql'), 'rpc/paid_record_refund?p_reference=PS-PROBE&p_amount_cents=1&p_refund_key=&p_actor=&p_reason=&p_full=false&p_dry_run=true');
+    expect((await verify()).filter((r) => !r.ok)).toEqual([]);
+    expect(await h.q('select reference_number from public.navigator_paid_session_refunds where session_id = $1', [a.session])).toEqual([{ reference_number: b.ref }]);
+    expect(await t.partial(b.ref, '20.00')).toMatchObject({ status: 409, body: { code: 'PACK_ALREADY_REFUNDED' } });
+    expect(await t.partial(d.ref, '20.00')).toMatchObject({ status: 409, body: { code: 'PACK_REFUND_UNLINKED' } });
+    expect(await t.partial(c.ref, '20.00')).toMatchObject({ status: 409, body: { code: 'PACK_REFUND_UNLINKED' } });
+    // E's pack refund leaves the Premium tier default (null = 5); the refused partials changed nothing.
+    expect(await t.startable(a.session, 5)).toBe(5);
+    expect(await t.startable(c.session, 5)).toBe(5);
+    expect(await t.ledger(c.ref)).toEqual([]);
   });
 
   it('a disabled (not dropped) E guard fails the verify and the preflight', async () => {

@@ -1,5 +1,7 @@
 -- ROLLBACK for payment_partial_refunds.sql (Migration H). PENDING APPROVAL: run only with written owner approval.
 -- Drops paid_record_refund and restores Migration E's paid_reserve_credit wrapper and paid_refund_one_off_pack exactly.
+-- Keeps the order-link columns H added to navigator_paid_session_refunds (E's functions ignore them; receipts written
+-- after the rollback are linked again, or refuse partial refunds, when H is re-applied).
 -- Keeps public.navigator_payment_refunds: it is the financial record of amounts already returned (revenue keeps
 -- reading it). After rollback the console refuses partial refunds (501), and a later full refund of a partly refunded
 -- order is recorded and emailed at the full price again, so the admin must correct that amount by hand.

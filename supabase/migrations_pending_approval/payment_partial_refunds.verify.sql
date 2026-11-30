@@ -12,7 +12,7 @@ with fp as (
 select 'paid_record_refund equals Migration H' as check_name,
        coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_record_refund'), 'function missing') as detail,
        (select count(*) from fp where proname = 'paid_record_refund') = 1
-         and (select fingerprint from fp where proname = 'paid_record_refund') = '46c86153a7b3e9d4c72bc0a512c95a84' as ok
+         and (select fingerprint from fp where proname = 'paid_record_refund') = '5593859d3204531c55ecec4bb6224f9d' as ok
 union all
 select 'paid_reserve_credit equals Migration H (E''s version here means E was re-applied after H: apply H again)',
        coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_reserve_credit'), 'function missing'),
@@ -22,10 +22,16 @@ union all
 select 'paid_refund_one_off_pack equals Migration H (E''s version here means E was re-applied after H: apply H again)',
        coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_refund_one_off_pack'), 'function missing'),
        (select count(*) from fp where proname = 'paid_refund_one_off_pack') = 1
-         and (select fingerprint from fp where proname = 'paid_refund_one_off_pack') = 'b5b56340dfcb8ff99b72e02e74202f58'
+         and (select fingerprint from fp where proname = 'paid_refund_one_off_pack') = '6b21791ed85d5885d70fd7cb95c68858'
 union all
 select 'navigator_payment_refunds present',
        (to_regclass('public.navigator_payment_refunds') is not null)::text, to_regclass('public.navigator_payment_refunds') is not null
+union all
+select 'pack receipts carry H''s order link (navigator_paid_session_refunds.reference_number, access_code_id)',
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'navigator_paid_session_refunds'
+          and column_name in ('reference_number', 'access_code_id'))::text,
+       (select count(*) from information_schema.columns where table_schema = 'public' and table_name = 'navigator_paid_session_refunds'
+          and column_name in ('reference_number', 'access_code_id')) = 2
 union all
 select 'Migration E old-app guard present and enabled (trigger guard_stacked_paid_session_reduction)',
        exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal and tgenabled in ('O', 'A'))::text,

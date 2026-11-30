@@ -37,9 +37,14 @@ cumulative total, so two refunds of 10.00 remove the same as one of 20.00.
 - A partial refund needs an activated order; an unpaid or not-yet-activated order can only be fully refunded.
 - A partial refund is refused (`pack_refunded`) once a pack refund (`paid_refund_one_off_pack`, key `<reference>:<code>`)
   has taken back that order's pack, so one pack is never taken back twice (Migration Engineer finding (a): 10 -> 5 -> 3).
-  Checked under the session lock that the pack refund holds. The stored key comes from any service caller, so its
-  reference is compared trimmed and upper-cased, and a key whose code part is one of the order's access codes also counts
-  (requalification finding (a): a lowercase or padded stored reference let a partial through, 10 -> 5 -> 3).
+  Checked under the session lock that the pack refund holds, from a stored link and never from the receipt key text
+  (requalification rounds 2 and 3: padded, lowercase, tab/NBSP, unrelated-prefix and empty-suffix keys, and a reference
+  containing ':', all fooled key parsing). H's `paid_refund_one_off_pack` writes a receipt only when the key is exactly
+  `<stored reference>:<code id>` of a used access code of that session, and stores that code and its order in
+  `navigator_paid_session_refunds.reference_number` and `access_code_id` (new columns added by H; E's files are unchanged).
+  Any other key writes nothing and answers `not_linked`. H links receipts written before it by the same exact match; a
+  receipt still unlinked (or written later by E's function after an E re-apply) makes every partial refund on its
+  session answer 409 `PACK_REFUND_UNLINKED`, fail closed, until it is reviewed.
 - One database transaction records the amount and applies the adjustment. A repeated request with the same idempotency key
   returns the first result, changes nothing and queues no second email. The console keeps the key for a retry of the
   same amount until it succeeds.
@@ -56,7 +61,7 @@ date of a stacked session only inside `paid_record_refund`, which opts in the sa
 (`navigator.e_pack_refund`, transaction-local) and writes its ledger row in the same transaction. Without that opt-in the
 guard refuses H's topped-up and cumulative-limit refunds (2 tests fail). H's copy of `paid_refund_one_off_pack`, and its
 rollback copy, keep the guard opt-in. H's preflight now also requires the guard and #202's `paid_refund_one_off_pack`
-fingerprint (`e58053f1…`). H SHA-256: apply `6310aa35…`, preflight `4e5ab672…`, rollback `4d7ff3e4…`, verify `40f02b92…`.
+fingerprint (`e58053f1…`). H SHA-256: apply `c5fd737c…`, preflight `4e5ab672…`, rollback `fa04fc1f…`, verify `8ec3b676…`.
 
 The harness now reloads PostgREST's schema cache a second time after each migration. Before this, a reload left over
 from an earlier migration could finish late and leave the email outbox missing (1 in 3 to 1 in 5 runs of the pre-H test
@@ -66,8 +71,8 @@ failed, on the old head too).
 
 Disposable PostgreSQL 16 behind the real PostgREST 12.2.3, with the live-schema baseline, G, P, D, the credit
 reservation functions, E and the email outbox (F); only Firebase verification is stubbed.
-`tests/devin/partial-refunds.pg.test.ts`: 19/19 pass (the 12 original tests fail on the code before this change; the 3
-newest, noncanonical pack keys and a disabled guard, fail on `422af3a`). With #202's E:
+`tests/devin/partial-refunds.pg.test.ts`: 24/24 pass (the 12 original tests fail on the code before this change; the
+noncanonical-key, ':'-reference and pre-H-receipt tests fail on `363a14f`). With #202's E:
 32 files and 338/338 tests pass across `tests/devin`, the admin, paid-session and usage-counter API tests and the admin console.
 
 - Before H: a partial refund is refused (501) and changes nothing; a full refund works as before.
