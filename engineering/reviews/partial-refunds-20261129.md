@@ -35,6 +35,9 @@ cumulative total, so two refunds of 10.00 remove the same as one of 20.00.
   separate choice). After partial refunds, a full refund records and emails only the remainder.
 - Cumulative refunds can never exceed the amount paid (database check constraint plus a per-order lock).
 - A partial refund needs an activated order; an unpaid or not-yet-activated order can only be fully refunded.
+- A partial refund is refused (`pack_refunded`) once a pack refund (`paid_refund_one_off_pack`, key `<reference>:<code>`)
+  has taken back that order's pack, so one pack is never taken back twice (Migration Engineer finding (a): 10 -> 5 -> 3).
+  Checked under the session lock that the pack refund holds.
 - One database transaction records the amount and applies the adjustment. A repeated request with the same idempotency key
   returns the first result, changes nothing and queues no second email. The console keeps the key for a retry of the
   same amount until it succeeds.
@@ -61,7 +64,7 @@ failed, on the old head too).
 
 Disposable PostgreSQL 16 behind the real PostgREST 12.2.3, with the live-schema baseline, G, P, D, the credit
 reservation functions, E and the email outbox (F); only Firebase verification is stubbed.
-`tests/devin/partial-refunds.pg.test.ts`: 14/14 pass (the 12 original tests fail on the code before this change). With #202's E:
+`tests/devin/partial-refunds.pg.test.ts`: 16/16 pass (the 12 original tests fail on the code before this change). With #202's E:
 32 files and 338/338 tests pass across `tests/devin`, the admin, paid-session and usage-counter API tests and the admin console.
 
 - Before H: a partial refund is refused (501) and changes nothing; a full refund works as before.
@@ -75,6 +78,15 @@ reservation functions, E and the email outbox (F); only Firebase verification is
   and, when told to, restores E's functions exactly (same fingerprints).
 
 Admin console test: the preview shows every figure and warning, and a retry after a failed request reuses the key.
+
+## Apply order and repair (runbook)
+
+1. Apply E, then H, always in that order. Run `payment_partial_refunds.preflight.sql` before H; every blocking row must be ok.
+2. Right after H, run `payment_partial_refunds.verify.sql`: H's three function fingerprints and E's guard; every row must be ok.
+3. Re-applying E (for example to repair it) puts E's `paid_reserve_credit` and `paid_refund_one_off_pack` back over H's.
+   The next pack refund after a partial refund then answers `no_top_up` and leaves the analyses (8 stays 8; Migration
+   Engineer finding (b)). The verify shows the two rows false; the preflight passes again. Apply H again at once, then
+   run the verify again. Tested: `re-applying E alone after H is caught by the verify; E then H restores H`.
 
 ## Rollback
 

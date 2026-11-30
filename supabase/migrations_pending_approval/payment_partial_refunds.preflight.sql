@@ -1,5 +1,7 @@
 -- READ-ONLY PREFLIGHT for payment_partial_refunds.sql (Migration H). Safe on any project: a read-only transaction that
 -- is rolled back. Apply H only if every blocking row has ok = true.
+-- Order: E, then H, always; after applying H run payment_partial_refunds.verify.sql. Repair after E was re-applied
+-- over H: this preflight passes again (E's functions are back), so apply H again at once, then run the verify.
 begin transaction read only;
 
 with fp as (
@@ -31,9 +33,9 @@ select 'paid_refund_one_off_pack equals Migration E (rollback restores that vers
        (select count(*) from fp where proname = 'paid_refund_one_off_pack') = 1
          and (select fingerprint from fp where proname = 'paid_refund_one_off_pack') = 'e58053f1d32767e96af3c1e6b4814d90', true
 union all
-select 'paid_record_refund not yet present (false = H already applied)',
+select 'paid_record_refund not yet present (false = H applied before: E was re-applied over it, so apply H again now)',
        exists (select 1 from fp where proname = 'paid_record_refund')::text,
-       not exists (select 1 from fp where proname = 'paid_record_refund'), true
+       not exists (select 1 from fp where proname = 'paid_record_refund'), false
 union all
 select 'navigator_payment_refunds not yet present (false = H applied before; the table is kept by the rollback and reused)',
        (to_regclass('public.navigator_payment_refunds') is not null)::text, to_regclass('public.navigator_payment_refunds') is null, false

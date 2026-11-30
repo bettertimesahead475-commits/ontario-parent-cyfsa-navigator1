@@ -1,0 +1,32 @@
+-- READ-ONLY VERIFY for payment_partial_refunds.sql (Migration H). Run right after applying H, and after any repair.
+-- Forward order is always E, then H: re-applying E alone replaces H's paid_reserve_credit and paid_refund_one_off_pack
+-- with E's (the next pack refund answers no_top_up and leaves the analyses in place). If any row is false after an E
+-- re-apply, apply payment_partial_refunds.sql again and re-run this file; every row must be ok.
+begin transaction read only;
+
+with fp as (
+  select p.proname, md5(p.prosrc) as fingerprint from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+  where n.nspname = 'public' and p.proname in ('paid_reserve_credit', 'paid_refund_one_off_pack', 'paid_record_refund'))
+select 'paid_record_refund equals Migration H' as check_name,
+       coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_record_refund'), 'function missing') as detail,
+       (select count(*) from fp where proname = 'paid_record_refund') = 1
+         and (select fingerprint from fp where proname = 'paid_record_refund') = '06fc6fd59f8127832246b86a987a16ef' as ok
+union all
+select 'paid_reserve_credit equals Migration H (E''s version here means E was re-applied after H: apply H again)',
+       coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_reserve_credit'), 'function missing'),
+       (select count(*) from fp where proname = 'paid_reserve_credit') = 1
+         and (select fingerprint from fp where proname = 'paid_reserve_credit') = 'e2c980bd79bbef26d9088848f7021739'
+union all
+select 'paid_refund_one_off_pack equals Migration H (E''s version here means E was re-applied after H: apply H again)',
+       coalesce((select string_agg(fingerprint, ',') from fp where proname = 'paid_refund_one_off_pack'), 'function missing'),
+       (select count(*) from fp where proname = 'paid_refund_one_off_pack') = 1
+         and (select fingerprint from fp where proname = 'paid_refund_one_off_pack') = 'b5b56340dfcb8ff99b72e02e74202f58'
+union all
+select 'navigator_payment_refunds present',
+       (to_regclass('public.navigator_payment_refunds') is not null)::text, to_regclass('public.navigator_payment_refunds') is not null
+union all
+select 'Migration E old-app guard present (trigger guard_stacked_paid_session_reduction)',
+       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal)::text,
+       exists (select 1 from pg_trigger where tgrelid = to_regclass('public.navigator_paid_sessions') and tgname = 'guard_stacked_paid_session_reduction' and not tgisinternal);
+
+rollback;

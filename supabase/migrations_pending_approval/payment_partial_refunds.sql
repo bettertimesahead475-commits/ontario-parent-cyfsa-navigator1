@@ -12,6 +12,9 @@
 --   * The order must be activated (a redeemed code) for a partial refund; otherwise only a full refund is possible.
 -- Locks: the payment reference (same key as redeem_access_code_atomic, so an activation and a refund of one order are
 -- serialised), then the session (same key as paid_reserve_credit and paid_refund_one_off_pack).
+-- Order: E, then H, always. Re-applying E (for example to repair it) replaces H's paid_reserve_credit and
+-- paid_refund_one_off_pack with E's (a later pack refund then answers no_top_up); apply H again straight after and run
+-- payment_partial_refunds.verify.sql, which must show every row ok.
 begin;
 
 create table if not exists public.navigator_payment_refunds (
@@ -132,6 +135,12 @@ begin
 
   if v_session_id is not null then
     perform pg_advisory_xact_lock(hashtextextended(v_session_id::text, 0));
+    -- A pack refund (paid_refund_one_off_pack, key '<reference>:<code>') already took this order's pack and 30 days
+    -- back; a partial refund on top would take them a second time. Checked under the same session lock.
+    if not coalesce(p_full, false) and exists (select 1 from public.navigator_paid_session_refunds
+        where split_part(refund_key, ':', 1) = v_ref) then
+      return jsonb_build_object('status', 'pack_refunded', 'paid_cents', v_paid, 'refunded_cents', v_refunded, 'remaining_cents', v_remaining);
+    end if;
     select * into v_s from public.navigator_paid_sessions where id = v_session_id for update;
     if found then
       v_pack := case v_s.tier when 'Basic' then 3 when 'AnalyzerBasic' then 3 when 'Premium' then 5 when 'AnalyzerPremium' then 5 end;

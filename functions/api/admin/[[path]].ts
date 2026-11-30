@@ -897,6 +897,7 @@ function refundRefusal(r: RefundLedger): Response | null {
     case 'exceeds_refundable': return adminError('REFUND_EXCEEDS_REMAINING', 409, `The amount is more than the ${left?.toFixed(2)} CAD still refundable. Nothing was changed.`);
     case 'use_full_refund': return adminError('USE_FULL_REFUND', 409, `That is the whole ${left?.toFixed(2)} CAD still refundable. Choose "Record full refund" instead. Nothing was changed.`);
     case 'fully_refunded': return adminError('ALREADY_REFUNDED', 409, 'This payment has already been refunded in full.');
+    case 'pack_refunded': return adminError('PACK_ALREADY_REFUNDED', 409, "This order's pack was already taken back by a pack refund; a partial refund would take it back twice. Nothing was changed.");
     default: return null;
   }
 }

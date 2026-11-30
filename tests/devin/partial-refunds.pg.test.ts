@@ -282,6 +282,23 @@ describe.skipIf(!enabled)('Migration H: partial refunds through the real admin r
     expect(f.body.amountCents).toBe(2999);
   });
 
+  it('a partial refund after a pack refund of the same order is refused and takes nothing more (service-RPC boundary)', async () => {
+    const a = await t.bought();
+    const b = await t.bought();
+    expect((await t.sessionRow(a.session)).granted_credits).toBe(10);
+    const code = (await h.q<{ id: string }>('select id from public.access_codes where reference_number = $1 and used_at is not null', [b.ref]))[0].id;
+    const r = await h.fetch('https://db.test/rest/v1/rpc/paid_refund_one_off_pack', { method: 'POST',
+      headers: { 'content-type': 'application/json', Authorization: `Bearer ${localJwt('service_role')}` },
+      body: JSON.stringify({ p_session: a.session, p_refund_key: `${b.ref}:${code}`, p_days: 30 }) });
+    expect((await r.json()).status).toBe('applied');
+    expect((await t.sessionRow(a.session)).granted_credits).toBe(5);
+    expect(await t.partial(b.ref, '20.00')).toMatchObject({ status: 409, body: { code: 'PACK_ALREADY_REFUNDED' } });
+    expect((await t.admin('payments/refund-preview', { referenceNumber: b.ref, amount: '20.00' })).body.code).toBe('PACK_ALREADY_REFUNDED');
+    expect((await t.sessionRow(a.session)).granted_credits).toBe(5); // not 3: one pack loses 5, never 7
+    expect(await t.ledger(b.ref)).toEqual([]);
+    expect((await t.partial(a.ref, '20.00')).body.analysesRemoved).toBe(2); // the other order is its own purchase
+  });
+
   it('a monthly plan keeps its analyses and loses days in proportion, rounded in the customer\'s favour', async () => {
     const { ref, session } = await t.bought('Pro');
     const before = (await t.sessionRow(session)).expires_at.getTime();
@@ -344,7 +361,6 @@ describe.skipIf(!enabled)('Migration H preflight and rollback', () => {
     expect((await preflight()).filter((r) => r.blocking && !r.ok).map((r) => r.check_name)).toEqual([
       'paid_reserve_credit equals Migration E (rollback restores that version)',
       'paid_refund_one_off_pack equals Migration E (rollback restores that version)',
-      'paid_record_refund not yet present (false = H already applied)',
     ]);
     const { ref, session } = await t.bought();
     expect((await t.partial(ref, '20.00')).body).toMatchObject({ analysesRemoved: 2 });
@@ -360,5 +376,37 @@ describe.skipIf(!enabled)('Migration H preflight and rollback', () => {
     expect(await t.ledger(ref)).toHaveLength(1); // the money already returned stays on record
     await h.migrate(pending('payment_partial_refunds.sql'), H_PROBE); // re-applies over the kept table
     expect(await t.startable(session, 5)).toBe(3);
+  });
+
+  it('re-applying E alone after H is caught by the verify; E then H restores H and the next pack refund works', async () => {
+    const verify = async () => {
+      const c = await h.pool.connect();
+      try {
+        const res = await c.query(pending('payment_partial_refunds.verify.sql')) as unknown as { rows: { check_name: string; ok: boolean }[] }[];
+        return res.find((r) => r.rows?.length)!.rows;
+      } finally { c.release(); }
+    };
+    expect((await verify()).filter((r) => !r.ok)).toEqual([]);
+    const a = await t.bought();
+    const b = await t.bought();
+    expect((await t.partial(b.ref, '20.00')).body.analysesRemoved).toBe(2);
+    expect((await t.sessionRow(a.session)).granted_credits).toBe(8);
+    await h.migrate(pending('paid_sessions_early_renewal_keeps_credits.sql'), 'navigator_paid_sessions?select=granted_credits&limit=1');
+    expect((await verify()).filter((r) => !r.ok).map((r) => r.check_name)).toEqual([
+      "paid_reserve_credit equals Migration H (E's version here means E was re-applied after H: apply H again)",
+      "paid_refund_one_off_pack equals Migration H (E's version here means E was re-applied after H: apply H again)",
+    ]);
+    expect((await preflight()).filter((r) => r.blocking && !r.ok)).toEqual([]); // the repair path: apply H again
+    const code = (await h.q<{ id: string }>('select id from public.access_codes where reference_number = $1 and used_at is not null', [b.ref]))[0].id;
+    const c = await h.pool.connect();
+    try { // with E's functions back the pack refund changes nothing (what the Migration Engineer saw)
+      await c.query('begin');
+      const r = await c.query('select public.paid_refund_one_off_pack($1, $2, 30) as r', [a.session, `${b.ref}:${code}`]);
+      expect(r.rows[0].r.status).toBe('no_top_up');
+    } finally { await c.query('rollback'); c.release(); }
+    await h.migrate(pending('payment_partial_refunds.sql'), H_PROBE);
+    expect((await verify()).filter((r) => !r.ok)).toEqual([]);
+    expect((await t.full(b.ref)).status).toBe(200);
+    expect((await t.sessionRow(a.session)).granted_credits).toBe(5);
   });
 });
