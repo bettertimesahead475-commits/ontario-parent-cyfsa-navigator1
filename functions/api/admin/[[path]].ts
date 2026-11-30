@@ -721,7 +721,7 @@ async function reconcilePaymentEmails(env: AdminEnv, fetcher: typeof fetch, now:
       }
     }
     if (events.size) {
-      const rows = await rest<Payment[]>(env, `payments?select=reference_number,status,notes,plan,amount,approved_at&status=eq.approved&reference_number=in.(${[...events.keys()].join(',')})&limit=1000`, {}, fetcher);
+      const rows = await rest<Payment[]>(env, `payments?select=reference_number,notes,plan,approved_at&status=eq.approved&reference_number=in.(${[...events.keys()].join(',')})&limit=1000`, {}, fetcher);
       for (let i = 0; i < rows.length; i += 10) await Promise.all(rows.slice(i, i + 10).map(async (row) => {
         const ref = row.reference_number!;
         const { name, action, at } = events.get(ref)!;
@@ -729,12 +729,16 @@ async function reconcilePaymentEmails(env: AdminEnv, fetcher: typeof fetch, now:
         if (!email || !row.plan || !canQueueEmail(env, email)) return;
         const auditEvent = await readAuditEvent(env, name, fetcher);
         if (auditEvent?.target !== ref || auditEvent.action !== action || auditEvent.details?.outboxIntent !== true) return;
-        const amount = action === 'approve' ? Number(auditEvent.details.amountReceived) : amountOf(row.amount);
+        if (action === 'refund-applied') {
+          candidates.push({ kind: 'refund_confirmation', reference: ref, dedupeKey: ref, email, data: { plan: row.plan } });
+          return;
+        }
+        const amount = Number(auditEvent.details.amountReceived);
         if (!Number.isFinite(amount) || amount <= 0) return;
         const base = { reference: ref, dedupeKey: ref, email, data: { plan: row.plan, amount, approvedAt: row.approved_at || at } };
-        candidates.push({ ...base, kind: action === 'approve' ? 'purchase_receipt' : 'refund_confirmation' });
+        candidates.push({ ...base, kind: 'purchase_receipt' });
         // Confirmation accompanied the original access-code email. Never regenerate a code from a hash.
-        if (action === 'approve' && typeof auditEvent.details.codeExpiresAt === 'string' && auditEvent.details.codeExpiresAt > now.toISOString()) {
+        if (typeof auditEvent.details.codeExpiresAt === 'string' && auditEvent.details.codeExpiresAt > now.toISOString()) {
           candidates.push({ ...base, kind: 'payment_confirmation' });
         }
       }));
@@ -745,6 +749,7 @@ async function reconcilePaymentEmails(env: AdminEnv, fetcher: typeof fetch, now:
 
   const references = [...new Set(candidates.map((item) => item.dedupeKey))];
   const ambiguous = await sharedReferencesInDb(env, references, fetcher);
+  let refundsNeedingReview = 0;
   for (let i = 0; i < references.length; i += 100) {
     const batch = references.slice(i, i + 100).filter((ref) => !ambiguous.has(ref));
     if (!batch.length) continue;
@@ -758,10 +763,21 @@ async function reconcilePaymentEmails(env: AdminEnv, fetcher: typeof fetch, now:
     for (let j = 0; j < missing.length; j += 10) {
       await Promise.all(missing.slice(j, j + 10).map(async (item) => {
         if (item.kind === 'payment_confirmation' && (await paymentAlreadyActivated(env, item.dedupeKey, fetcher))) return;
+        if (item.kind === 'refund_confirmation') {
+          // An applied full refund uses the bare reference for email; partial refunds have separate keyed hooks.
+          const ledger = await rest<Array<{ amount_cents: number }>>(env,
+            `navigator_payment_refunds?select=amount_cents&reference_number=eq.${enc(item.dedupeKey)}&refund_key=eq.${enc(`${item.dedupeKey}:full`)}&is_full=eq.true&limit=1`, {}, fetcher)
+            .catch(() => []);
+          const cents = ledger[0]?.amount_cents;
+          if (typeof cents !== 'number' || !Number.isSafeInteger(cents) || cents <= 0) { refundsNeedingReview++; return; }
+          await enqueueTransactionalEmail(env, { ...item, data: { ...item.data, amount: cents / 100 } }, fetcher);
+          return;
+        }
         await enqueueTransactionalEmail(env, item, fetcher);
       }));
     }
   }
+  if (refundsNeedingReview) console.warn('[EMAIL_RECONCILE_REFUND_LEDGER_REVIEW]', JSON.stringify({ count: refundsNeedingReview }));
 }
 
 async function suspendOrRestore(env: AdminEnv, admin: AdminIdentity, action: 'suspend' | 'restore', body: Record<string, unknown>, fetcher: typeof fetch, now: Date): Promise<Response> {

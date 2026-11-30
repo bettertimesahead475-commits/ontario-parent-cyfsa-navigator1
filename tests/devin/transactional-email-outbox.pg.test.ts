@@ -220,7 +220,7 @@ describe.skipIf(!url || !bin)('F transactional email outbox with PostgreSQL and 
     expect(await h.q(`select kind from ${OUTBOX_TABLE} where dedupe_key = $1`, [referenceNumber])).toEqual([{ kind: 'payment_instructions' }]);
   });
 
-  it('recovers interrupted checkout, approval receipt and completed refund under two concurrent drains', async () => {
+  it('recovers checkout and approval under concurrent drains but withholds refund notices without H', async () => {
     await h.q('grant update (status, approved_at) on public.payments to service_role');
     await h.q(`insert into payments (plan, amount, reference_number, status, notes) values
       ('Basic', 19.99, 'PS-APPROVE1', 'pending', $1),
@@ -254,6 +254,7 @@ describe.skipIf(!url || !bin)('F transactional email outbox with PostgreSQL and 
       }
     });
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     vi.spyOn(authCheck, 'verifyFirebaseRequest').mockResolvedValue({ status: 'verified', uid: 'synthetic-no-retry', email: recipient, emailVerified: true } as never);
     vi.stubGlobal('fetch', h.fetch);
     const order = await requestAccess({ request: new Request('https://app.test/api/request-access', {
@@ -297,6 +298,7 @@ describe.skipIf(!url || !bin)('F transactional email outbox with PostgreSQL and 
     const drains = await Promise.all([call('email-outbox/process', {}), call('email-outbox/process', {})]);
     expect(drains.map((r) => r.status)).toEqual([200, 200]);
     expect(readers).toBeGreaterThanOrEqual(2);
+    expect(warn).toHaveBeenCalledWith('[EMAIL_RECONCILE_REFUND_LEDGER_REVIEW]', '{"count":1}');
     expect(await rows()).toEqual(expect.arrayContaining([
       { kind: 'payment_instructions', dedupe_key: referenceNumber, amount: '19.99', attempts: 1 },
       { kind: 'purchase_receipt', dedupe_key: 'PS-APPROVE1', amount: '20', attempts: 1 },
@@ -304,9 +306,20 @@ describe.skipIf(!url || !bin)('F transactional email outbox with PostgreSQL and 
       { kind: 'payment_confirmation', dedupe_key: 'PS-APPROVE2', amount: '20', attempts: 1 },
       { kind: 'purchase_receipt', dedupe_key: 'PS-APPROVE2', amount: '20', attempts: 1 },
       { kind: 'purchase_receipt', dedupe_key: 'PS-APPROVE3', amount: '20', attempts: 1 },
-      { kind: 'refund_confirmation', dedupe_key: 'PS-REFUND01', amount: '19.99', attempts: 1 },
     ]));
-    expect(await rows()).toHaveLength(8);
+    expect(await rows()).toHaveLength(7);
+    expect(await h.q(`select id from ${OUTBOX_TABLE} where dedupe_key = 'PS-REFUND01'`)).toEqual([]);
+    await h.migrate(`create table public.navigator_payment_refunds (
+      refund_key text primary key, reference_number text, amount_cents integer, is_full boolean);
+      grant select on public.navigator_payment_refunds to service_role;`, 'navigator_payment_refunds?select=refund_key&limit=1');
+    warn.mockClear();
+    try {
+      expect((await call('email-outbox/process', {})).status).toBe(200);
+      expect(warn).toHaveBeenCalledWith('[EMAIL_RECONCILE_REFUND_LEDGER_REVIEW]', '{"count":1}');
+      expect(await h.q(`select id from ${OUTBOX_TABLE} where dedupe_key = 'PS-REFUND01'`)).toEqual([]);
+    } finally {
+      await h.q('drop table public.navigator_payment_refunds');
+    }
     expect(await h.q(`select kind, status from ${OUTBOX_TABLE} where dedupe_key = 'PS-APPROVE3' order by kind`)).toEqual([
       { kind: 'access_code', status: 'sent' },
       { kind: 'purchase_receipt', status: 'sent' },
