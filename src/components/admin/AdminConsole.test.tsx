@@ -133,10 +133,12 @@ describe("AdminConsole partial refund (Migration H)", () => {
     vi.spyOn(window, "prompt").mockImplementation(() => prompts.shift() ?? null);
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const refunds: Record<string, unknown>[] = [];
+    let previews = 0;
     apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
       if (url.endsWith("/session")) return json(200, { admin: true, email: "owner@example.com" });
       if (url.endsWith("/payments/overview")) return json(200, { payments: [payment], reporting: { warnings: [] } });
-      if (url.endsWith("/payments/refund-preview")) return json(200, preview);
+      // Once the first attempt may be recorded, a fresh preview of the same amount would exceed what is left.
+      if (url.endsWith("/payments/refund-preview")) { previews++; return previews === 1 ? json(200, preview) : json(409, { code: "REFUND_EXCEEDS_REMAINING", error: "More than is still refundable." }); }
       if (url.endsWith("/payments/refund")) {
         refunds.push(JSON.parse(String(init?.body)));
         return refunds.length === 1 ? json(503, { code: "ADMIN_STORE_UNAVAILABLE", error: "The database did not respond." })
@@ -156,6 +158,8 @@ describe("AdminConsole partial refund (Migration H)", () => {
     screen.getByRole("button", { name: "Record partial refund" }).click();
     expect(await screen.findByText(/Partial refund of \$20.00 recorded/)).toBeTruthy();
     expect(refunds).toHaveLength(2);
+    expect(previews).toBe(1); // the retry resends the saved key without a fresh preview
+    expect(confirm.mock.calls[1][0]).toContain("Retry the earlier PARTIAL refund of $20.00");
     expect(refunds[0]).toMatchObject({ referenceNumber: "PS-BBBB2222", amount: "20.00", reason: "goodwill" });
     expect(String(refunds[0].idempotencyKey)).toMatch(/^[0-9a-f]{32}$/);
     expect(refunds[1].idempotencyKey).toBe(refunds[0].idempotencyKey); // "20" is the same amount: same refund, not a second one

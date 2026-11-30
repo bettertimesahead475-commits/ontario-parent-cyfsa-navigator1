@@ -146,11 +146,20 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
     if (raw === null) return;
     const amount = raw.trim();
     if (!/^\$?\d+(\.\d{1,2})?$/.test(amount) || Number(amount.replace("$", "")) <= 0) { setMessage({ kind: "error", text: "Enter a positive amount in dollars and cents, for example 20.00." }); return; }
-    let v: any;
-    try { v = await adminPost("payments/refund-preview", { referenceNumber: p.referenceNumber, amount }); }
-    catch (e: any) { setMessage({ kind: "error", text: e.message }); return; }
-    const a = v.analyses;
-    const lines = [
+    const slot = `${p.referenceNumber}:${Math.round(Number(amount.replace("$", "")) * 100)}`;
+    const savedKey = refundKeys.current.get(slot);
+    // A retry of an attempt with no answer may already be recorded, so it skips the preview (which would count it
+    // against what is still refundable) and resends the same key: the server returns the recorded refund, never a second one.
+    let v: any = null;
+    if (!savedKey) {
+      try { v = await adminPost("payments/refund-preview", { referenceNumber: p.referenceNumber, amount }); }
+      catch (e: any) { setMessage({ kind: "error", text: e.message }); return; }
+    }
+    const a = v?.analyses;
+    const lines = !v ? [
+      `Retry the earlier PARTIAL refund of ${money(Number(amount.replace("$", "")))} for ${p.referenceNumber}?`,
+      "The earlier attempt got no answer and may already be recorded; retrying records it at most once.",
+    ] : [
       `Record a PARTIAL refund of ${money(v.amount)} for ${p.referenceNumber}?`,
       `Paid ${money(v.paidAmount)} · refunded before ${money(v.priorRefunds)} · still refundable after this ${money(v.remainingRefundable)}.`,
       a ? `Analyses: ${a.purchased} purchased, ${a.consumed} consumed, ${a.reserved} reserved (in progress), ${a.unused} unused.` : "",
@@ -158,8 +167,7 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
       ...(v.warnings || []).map((w: string) => `WARNING: ${w}`),
       "Send the money back by Interac e-Transfer yourself: this does not move funds.",
     ].filter(Boolean);
-    const slot = `${p.referenceNumber}:${Math.round(Number(amount.replace("$", "")) * 100)}`;
-    const idempotencyKey = refundKeys.current.get(slot) ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const idempotencyKey = savedKey ?? Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
     refundKeys.current.set(slot, idempotencyKey);
     const done = await act(lines.join("\n"), "payments/refund", { referenceNumber: p.referenceNumber, amount, idempotencyKey }, {
       reason: true, after: (r) => `Partial refund of ${money(r.amount)} recorded (${r.analysesRemoved} analysis(es) and ${r.daysRemoved} day(s) removed; ${money(r.remainingRefundable)} still refundable). ${r.note}`,
