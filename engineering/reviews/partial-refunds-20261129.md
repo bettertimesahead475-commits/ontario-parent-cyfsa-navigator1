@@ -54,7 +54,7 @@ date of a stacked session only inside `paid_record_refund`, which opts in the sa
 (`navigator.e_pack_refund`, transaction-local) and writes its ledger row in the same transaction. Without that opt-in the
 guard refuses H's topped-up and cumulative-limit refunds (2 tests fail). H's copy of `paid_refund_one_off_pack`, and its
 rollback copy, keep the guard opt-in. H's preflight now also requires the guard and #202's `paid_refund_one_off_pack`
-fingerprint (`e58053f1…`). H SHA-256: apply `90a41781…`, preflight `53fb51bc…`, rollback `4d7ff3e4…`.
+fingerprint (`e58053f1…`). H SHA-256: apply `876c292f…`, preflight `527b8178…`, rollback `4d7ff3e4…`, verify `7282dc2e…`.
 
 The harness now reloads PostgREST's schema cache a second time after each migration. Before this, a reload left over
 from an earlier migration could finish late and leave the email outbox missing (1 in 3 to 1 in 5 runs of the pre-H test
