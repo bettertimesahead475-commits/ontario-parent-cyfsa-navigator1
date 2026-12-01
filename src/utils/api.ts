@@ -319,6 +319,8 @@ export async function pollAnalysisJob(
     maxWaitMs?: number;
     /** How long status reads may keep failing transiently before polling gives up (default 5 minutes). */
     outageToleranceMs?: number;
+    /** Consecutive ANALYSIS_PERSISTENCE_FAILED answers before polling stops (default 8). */
+    persistenceFailureLimit?: number;
     /** Request function; defaults to apiFetch (which attaches the caller's identity headers). */
     fetcher?: (input: string, init?: RequestInit) => Promise<Response>;
   } = {}
@@ -333,6 +335,10 @@ export async function pollAnalysisJob(
   let notFoundCount = 0;
   let networkFailures = 0;
   let transientFailures = 0;
+  // The server answers ANALYSIS_PERSISTENCE_FAILED when the job is complete but its saved report cannot be loaded.
+  // Retrying helps only briefly, so the wait ends after a bounded number of these instead of running to the window.
+  const persistenceFailureLimit = options.persistenceFailureLimit ?? 8;
+  let persistenceFailures = 0;
   let quietPolls = 0;
   // The server finishes an accepted analysis whether or not the browser is watching (2026-11-28 incident: the report
   // was saved 36 s after this page stopped polling). Transient status or network failures therefore never end the wait
@@ -431,6 +437,17 @@ export async function pollAnalysisJob(
       const failure = res.body as { code?: unknown; error?: unknown; retryable?: unknown } | null;
       const code = typeof failure?.code === "string" ? failure.code : `HTTP_${res.status}`;
       const transientStatus = res.status === 408 || res.status === 429 || res.status >= 500;
+      if (code === "ANALYSIS_PERSISTENCE_FAILED") {
+        ++persistenceFailures;
+        if (persistenceFailures >= persistenceFailureLimit) {
+          throw new ApiResponseError(
+            "Your analysis finished, but its saved report could not be loaded. Your document is safe. Reopen this analysis from your saved reports in a few minutes.",
+            res.status,
+            code,
+            true
+          );
+        }
+      }
       // The server said retrying cannot help (for example a missing server credential), or the request
       // itself is wrong: stop now instead of polling until the wait limit.
       if (failure?.retryable === false || !transientStatus) {
@@ -454,6 +471,7 @@ export async function pollAnalysisJob(
       continue;
     }
     transientFailures = 0;
+    persistenceFailures = 0;
     lastSuccessfulRead = Date.now();
     const job = res.body as AnalysisJobSnapshot | null;
     if (job?.status === "completed" && job.report) return { status: "completed", report: job.report };
