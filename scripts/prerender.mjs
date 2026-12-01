@@ -28,12 +28,6 @@ export const ROUTE_SOURCES = {
   "/analysis-example": ["src/components/AnalysisExample.tsx"],
   "/lawyers": ["src/components/LawyerDirectoryTab.tsx", "shared/lawyerDirectoryPolicy.ts"],
   "/pricing": ["src/components/PricingTab.tsx"],
-  "/learn": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
-  "/learn/child-in-need-of-protection": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
-  "/learn/five-day-rule-cyfsa-s-88": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
-  "/learn/cas-plan-of-care": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
-  "/learn/access-orders-cas": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
-  "/learn/appeal-child-protection-order": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
   "/privacy": ["src/components/PrivacyNoticeTab.tsx"],
   "/data-deletion": ["src/components/DataDeletionPage.tsx"],
 };

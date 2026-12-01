@@ -54,7 +54,7 @@ async function jsonOf(res: Response): Promise<any> {
 }
 
 /** Selected case if it still exists for this account; otherwise the first case; otherwise a new one. */
-async function resolveCase(deps: SyncDeps): Promise<string> {
+export async function resolveCase(deps: SyncDeps): Promise<string> {
   const selected = readSelectedCaseId(deps.storage);
   if (selected) {
     const list = await deps.apiFetch('/api/review-matters');
@@ -235,10 +235,3 @@ export async function attachOriginalDocument(
   }
 }
 
-/** Fire-and-forget entry point for the analyzer. Never awaits, never throws, changes no analysis state. */
-export function attachOriginalToWorkspace(
-  input: { filename: string; mimeType: string; originalContent: string | null | undefined; extractedText: string },
-  fetcher: Fetch,
-): void {
-  void attachOriginalDocument(input, { apiFetch: fetcher, storage: browserSyncStorage }).catch(() => undefined);
-}

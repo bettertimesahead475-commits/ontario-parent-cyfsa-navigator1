@@ -37,18 +37,13 @@ export const PUBLIC_ROUTE_META = parseRouteTable(`
 /analysis-example :: Example Document Analysis Report | CYFSA Navigator :: An example analyzer report on a CAS document, with names and file numbers replaced: evidence strength, hearsay flags and CYFSA thresholds.
 /lawyers :: Legal Help for Ontario CAS Cases | CYFSA Navigator :: Our lawyer directory is paused while listings are verified. For a referral now, contact Legal Aid Ontario at 1-800-668-8258.
 /pricing :: CYFSA Navigator Pricing: Free and Paid Plans :: Free legal information and document review tools; one-time review packs and monthly case access, in CAD.
-/learn :: Plain-Language CYFSA Articles for Ontario Parents :: Short articles on Ontario's CYFSA for parents. Every legal point links to the section of the Act on Ontario e-Laws. Legal information, not legal advice.
-/learn/child-in-need-of-protection :: Child in Need of Protection in Ontario (CYFSA s. 74) :: The grounds in CYFSA s. 74(2) that a children's aid society relies on, in plain language, and the orders a court can make under s. 101.
-/learn/five-day-rule-cyfsa-s-88 :: CAS Took My Child: The Five-Day Rule (CYFSA s. 88) :: What CYFSA s. 88 requires within five days of a child being brought to a place of safety, how removal works under s. 81, and what to prepare.
-/learn/cas-plan-of-care :: The CAS Plan of Care: What CYFSA s. 100 Requires :: What a children's aid society's written plan of care must include under CYFSA s. 100, clause by clause, and questions parents can ask about it.
-/learn/access-orders-cas :: Access Visits With a Child in CAS Care (CYFSA s. 104) :: How access orders work under CYFSA s. 104: what the court can order, who can apply, notice, and the limits on applications.
-/learn/appeal-child-protection-order :: Appealing a Child Protection Order (CYFSA s. 121) :: Who can appeal an Ontario child protection order under CYFSA s. 121, which court hears it, and the 10-day stay. Get legal advice on deadlines.
 /privacy :: Privacy Policy | CYFSA Navigator :: How CYFSA Navigator collects, uses, shares and retains account, case and professional-access information, and how to contact us.
 /data-deletion :: Data Deletion Requests | CYFSA Navigator :: How to request deletion of your CYFSA Navigator information, and the current status of Facebook-related features.
 `);
 
 /** Signed-in, administrative, diagnostic and per-profile routes: never indexed, never in the sitemap. */
 export const NOINDEX_ROUTE_META = parseRouteTable(`
+/learn :: Plain-Language Articles | CYFSA Navigator :: Plain-language articles on Ontario child protection are being checked against the official text and are not published yet.
 /document-analyzer :: Document Analyzer | CYFSA Navigator :: Analyze and organize Ontario CAS case documents in your account.
 /templates :: Forms and Case Brief Workspace | CYFSA Navigator :: Prepare case notes, timelines and a lawyer case brief in your account.
 /signup :: Your Account | CYFSA Navigator :: Create or manage your CYFSA Navigator account.

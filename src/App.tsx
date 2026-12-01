@@ -5,7 +5,7 @@
 
 import React, { lazy, Suspense, useState, useEffect } from "react";
 import { Link, Route, Switch, useLocation, Redirect } from "wouter";
-import { LEARN_ARTICLES } from "./data/learnArticles";
+import { PUBLISHED_LEARN_ARTICLES } from "./data/learnArticles";
 import ParentJourney from "./components/ParentJourney";
 import { useGlobalResetListener } from "./hooks/useAppReset";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -154,7 +154,6 @@ export default function App() {
       { name: "45-Day Plan", path: "/45-day-roadmap" },
       { name: "Defense Strategies", path: "/defense-strategies" },
       { name: "Detailed CYFSA Guide", path: "/cyfsa-guide" },
-      { name: "Plain-Language Articles", path: "/learn" },
       { name: "Forms & Case Brief", path: "/templates" },
     ] },
     { name: "Document Analyzer", path: "/document-analyzer", icon: <Sparkles className="w-4 h-4" />, children: [
@@ -410,7 +409,7 @@ export default function App() {
             <LearnIndexView />
           </Route>
 
-          {LEARN_ARTICLES.map((a) => (
+          {PUBLISHED_LEARN_ARTICLES.map((a) => (
             <React.Fragment key={a.slug}>
               <Route path={`/learn/${a.slug}`}>
                 <LearnArticleView article={a} />

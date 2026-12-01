@@ -11,9 +11,10 @@
  *  - identical content in the same case is stored once and returned as the existing record;
  *  - delete removes the stored bytes first and marks the record deleted second, so a retry after a
  *    failure is safe; listings never show storage paths.
- * Retention: nothing is kept past the parent's own delete except the rows and bytes a parent has
- * not removed. A purge routine removes bytes of deleted records. Live use needs the bucket and
- * migration approved (see supabase/migrations_pending_approval/create_navigator_case_items.sql).
+ * Retention: every document gets a retain_until date at upload (CASE_DOCUMENT_RETENTION_DAYS after
+ * upload). A scheduled sweep (_case-retention.ts) deletes expired documents through the same removal
+ * path as a parent's own delete. A parent can delete a document at any time. Live use needs the
+ * bucket and migration approved (see supabase/migrations_pending_approval/create_navigator_case_items.sql).
  */
 import { CaseError, createRest, resolveActiveAccount, run, type CaseEnv, type Rest } from './_parent-cases';
 import { verifyFirebaseRequest } from './_auth-check';
@@ -21,6 +22,14 @@ import { verifyFirebaseRequest } from './_auth-check';
 export const CASE_DOCUMENT_BUCKET = 'case_documents';
 export const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024;
 export const MAX_TEXT_CHARS = 2_000_000;
+/** Default keep period for case documents, counted from upload. Disclosed in the privacy notice and the case workspace. */
+export const CASE_DOCUMENT_RETENTION_DAYS = 365;
+const DAY_MS = 24 * 60 * 60_000;
+
+/** The date after which an uploaded document is removed automatically. */
+export function retainUntilFor(createdAt: Date): string {
+  return new Date(createdAt.getTime() + CASE_DOCUMENT_RETENTION_DAYS * DAY_MS).toISOString();
+}
 const ALLOWED_TYPES = new Set(['application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -160,6 +169,7 @@ export async function uploadDocument(rest: Rest, store: ObjectStore, uid: string
     const inserted = await rest('POST', 'navigator_case_documents?select=*', {
       matter_id: matterId, account_id: account.id, filename, mime_type: body.mimeType, size_bytes: bytes.length,
       sha256: sha, storage_path: path, text_storage_path: textPath,
+      retain_until: retainUntilFor(new Date()),
     }, 'return=representation');
     const row = Array.isArray(inserted) ? inserted[0] : null;
     if (!row?.id) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
@@ -201,18 +211,29 @@ export async function deleteDocument(rest: Rest, store: ObjectStore, uid: string
   const row = Array.isArray(rows) ? rows[0] : null;
   if (!row) throw new CaseError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
   if (row.deleted_at) return { deleted: true, alreadyDeleted: true };
-  // Order matters: bytes first (a failure leaves the record so the delete can be retried), then the
-  // points derived from this document and their sync records, then the record itself.
+  const removed = await removeDocumentRow(rest, store, row);
+  return { deleted: true, alreadyDeleted: false, removedPoints: removed.removedPoints };
+}
+
+/**
+ * The one removal path, used by a parent's delete and by the retention sweep. Order matters: bytes first
+ * (a failure leaves the record so the removal can be retried), then the points derived from this document
+ * and their sync records, then the record itself. Ownership must be checked by the caller.
+ */
+export async function removeDocumentRow(rest: Rest, store: ObjectStore, row: Record<string, any>): Promise<{ removedPoints: number }> {
+  const docId = String(row.id);
+  const matterId = String(row.matter_id);
+  const accountId = String(row.account_id);
   await store.remove([row.storage_path, ...(row.text_storage_path ? [row.text_storage_path] : [])]);
-  const derived = await rest('GET', `navigator_case_items?select=analysis_id&matter_id=eq.${matterId}&account_id=eq.${account.id}&document_id=eq.${encodeURIComponent(docId)}&limit=5000`);
+  const derived = await rest('GET', `navigator_case_items?select=analysis_id&matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(docId)}&limit=5000`);
   const analysisIds = Array.isArray(derived) ? [...new Set(derived.map((r: { analysis_id: string }) => r.analysis_id))] : [];
-  await rest('DELETE', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${account.id}&document_id=eq.${encodeURIComponent(docId)}`);
+  await rest('DELETE', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(docId)}`);
   // A sync record left behind would stop the same analysis from being added again later.
   for (const analysisId of analysisIds) {
-    await rest('DELETE', `navigator_case_analysis_syncs?matter_id=eq.${matterId}&account_id=eq.${account.id}&analysis_id=eq.${encodeURIComponent(analysisId)}`);
+    await rest('DELETE', `navigator_case_analysis_syncs?matter_id=eq.${matterId}&account_id=eq.${accountId}&analysis_id=eq.${encodeURIComponent(analysisId)}`);
   }
-  await rest('PATCH', `navigator_case_documents?id=eq.${docId}&account_id=eq.${account.id}&select=id`, { deleted_at: new Date().toISOString() }, 'return=representation');
-  return { deleted: true, alreadyDeleted: false, removedPoints: derived?.length ?? 0 };
+  await rest('PATCH', `navigator_case_documents?id=eq.${docId}&account_id=eq.${accountId}&select=id`, { deleted_at: new Date().toISOString() }, 'return=representation');
+  return { removedPoints: derived?.length ?? 0 };
 }
 
 // ---- Route handlers ----

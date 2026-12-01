@@ -11,6 +11,7 @@ import React, { useEffect, useState, useRef, useCallback } from "react";
 import { apiFetch, safeReadJson } from "../utils/api";
 import CaseItemsPanel from "./CaseItemsPanel";
 import CaseAssessmentPanel from "./CaseAssessmentPanel";
+import CaseSaveStatus from "./CaseSaveStatus";
 import { browserSyncStorage, writeSelectedCaseId } from "../utils/caseWorkspace/syncClient";
 import {
   CheckCircle2,
@@ -829,6 +830,7 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+        <CaseSaveStatus />
         {matterId ? <div className="mb-6"><CaseItemsPanel matterId={matterId} /></div> : null}
         {matterId ? <div className="mb-6"><CaseAssessmentPanel matterId={matterId} /></div> : null}
         {!matterId ? (

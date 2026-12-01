@@ -106,9 +106,27 @@ describe("CaseAssessmentPanel", () => {
     render(<CaseAssessmentPanel matterId={MATTER} />);
     open();
     await waitFor(() => screen.getByText("No warrant is shown in the record."));
-    fireEvent.click(screen.getByRole("button", { name: /download parent view/i }));
+    fireEvent.click(screen.getByRole("button", { name: /download pdf \(parent view\)/i }));
 
+    await waitFor(() => expect(created).toHaveLength(1));
     expect(click).toHaveBeenCalled();
+    expect(created[0].type).toBe("application/pdf");
+    expect(created[0].size).toBeGreaterThan(500);
+    click.mockRestore();
+  });
+
+  it("offers the HTML copy as well, for a parent who wants to open it in a browser", async () => {
+    vi.mocked(apiModule.apiFetch).mockResolvedValueOnce(json(VIEW));
+    const created: Blob[] = [];
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn((blob: Blob) => { created.push(blob); return "blob:synthetic"; }) });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+
+    render(<CaseAssessmentPanel matterId={MATTER} />);
+    open();
+    await waitFor(() => screen.getByText("No warrant is shown in the record."));
+    fireEvent.click(screen.getByRole("button", { name: "Download HTML copy" }));
+
     expect(created).toHaveLength(1);
     expect(created[0].type).toBe("text/html;charset=utf-8");
     expect(await created[0].text()).toContain("No warrant is shown in the record.");

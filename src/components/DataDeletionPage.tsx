@@ -182,7 +182,7 @@ export default function DataDeletionPage() {
             <li><strong>Information required by law</strong>, or needed for an active security investigation, dispute, or court order, is kept for as long as that requirement applies.</li>
           </ul>
           <p>
-            We have not set fixed retention periods, and no automatic purge is enabled. Anything kept after a deletion request is limited to the reasons above, and we tell you what was kept when we confirm.
+            Original documents you add to a case are removed automatically 365 days after you add them, together with their extracted text and the points taken from them. You can delete any case document sooner from the case workspace. For other records we have not set fixed retention periods, and no automatic purge is enabled. Anything kept after a deletion request is limited to the reasons above, and we tell you what was kept when we confirm.
           </p>
         </section>
 

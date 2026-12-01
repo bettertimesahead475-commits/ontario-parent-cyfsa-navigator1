@@ -1,5 +1,7 @@
 /**
- * Published plain-language articles. Inline syntax (rendered by LearnArticlePage):
+ * Plain-language articles. WITHHELD: not published until every legal point is checked against the official
+ * text (owner decision: unverified legal content stays unpublished). See PUBLISHED_LEARN_ARTICLES below.
+ * Inline syntax (rendered by LearnArticlePage):
  *   {{label|74}}  link to CYFSA section 74 on Ontario e-Laws (anchor from CYFSA_ANCHORS)
  *   **bold**
  * Every "s. N" reference must be written as a {{...}} link; every "quoted" passage must appear word for word in the
@@ -258,6 +260,14 @@ export const LEARN_ARTICLES: LearnArticle[] = [
     ],
   },
 ];
+
+/**
+ * Publication switch. Off: no article is linked, routed or listed. The text stays in this file so it can be
+ * verified and then published by changing this one line. Enabling it requires the official e-Laws text to be
+ * confirmed for each section cited (see engineering/PROGRESS.md).
+ */
+export const LEARN_ARTICLES_PUBLISHED = false;
+export const PUBLISHED_LEARN_ARTICLES: LearnArticle[] = LEARN_ARTICLES_PUBLISHED ? LEARN_ARTICLES : [];
 
 export const LEARN_INDEX_META = {
   title: "Plain-Language CYFSA Articles for Ontario Parents",

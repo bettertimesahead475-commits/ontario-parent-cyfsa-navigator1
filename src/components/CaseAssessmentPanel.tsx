@@ -3,6 +3,7 @@ import { apiFetch } from "../utils/api";
 import {
   ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, renderCaseAssessmentHtml, type CaseAssessmentView,
 } from "../utils/caseWorkspace/assessmentExport";
+import { renderCaseAssessmentPdf } from "../utils/caseWorkspace/assessmentPdf";
 
 /** Case-wide assessment from the case's own stored documents. Nothing loads or charges until the user asks. */
 export default function CaseAssessmentPanel({ matterId }: { matterId: string }) {
@@ -52,17 +53,32 @@ export default function CaseAssessmentPanel({ matterId }: { matterId: string }) 
     }
   }
 
-  function download() {
-    if (!view) return;
-    const html = renderCaseAssessmentHtml(view, mode);
-    const url = URL.createObjectURL(new Blob([html], { type: "text/html;charset=utf-8" }));
+  function saveBlob(blob: Blob, filename: string) {
+    const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
     link.href = url;
-    link.download = `case-assessment-${mode}.html`;
+    link.download = filename;
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  /** Native PDF of the chosen view. */
+  async function downloadPdf() {
+    if (!view) return;
+    setError("");
+    try {
+      const bytes = await renderCaseAssessmentPdf(view, mode);
+      saveBlob(new Blob([bytes], { type: "application/pdf" }), `case-assessment-${mode}.pdf`);
+    } catch {
+      setError("The PDF could not be prepared. Nothing was downloaded. Try again, or download the HTML copy.");
+    }
+  }
+
+  function downloadHtml() {
+    if (!view) return;
+    saveBlob(new Blob([renderCaseAssessmentHtml(view, mode)], { type: "text/html;charset=utf-8" }), `case-assessment-${mode}.html`);
   }
 
   return (
@@ -104,8 +120,11 @@ export default function CaseAssessmentPanel({ matterId }: { matterId: string }) 
           <div className="flex flex-wrap gap-2" role="group" aria-label="View">
             <button type="button" aria-pressed={mode === "parent"} onClick={() => setMode("parent")} className="border rounded px-3 py-2">Parent view</button>
             <button type="button" aria-pressed={mode === "professional"} onClick={() => setMode("professional")} className="border rounded px-3 py-2">Professional brief</button>
-            <button type="button" onClick={download} className="border rounded px-3 py-2">
-              Download {mode === "parent" ? "parent view" : "professional brief"} (HTML, print to PDF)
+            <button type="button" onClick={() => void downloadPdf()} className="rounded bg-indigo-900 px-3 py-2 text-white">
+              Download PDF ({mode === "parent" ? "parent view" : "professional brief"})
+            </button>
+            <button type="button" onClick={downloadHtml} className="border rounded px-3 py-2">
+              Download HTML copy
             </button>
           </div>
           {mode === "parent" ? view.parent.sections.map(section => (

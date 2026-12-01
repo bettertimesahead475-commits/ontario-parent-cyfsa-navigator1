@@ -1,7 +1,7 @@
 import React from "react";
 import { Link } from "wouter";
 import {
-  CYFSA_CITATION, LEARN_ARTICLES, LEARN_INDEX_META, SOURCES_CHECKED, SOURCES_CHECKED_NOTE, sectionUrl,
+  CYFSA_CITATION, PUBLISHED_LEARN_ARTICLES, LEARN_INDEX_META, SOURCES_CHECKED, SOURCES_CHECKED_NOTE, sectionUrl,
   type Block, type LearnArticle,
 } from "../data/learnArticles";
 
@@ -79,8 +79,11 @@ export function LearnIndexView() {
       <h1 className="text-3xl font-bold text-slate-900">{LEARN_INDEX_META.title}</h1>
       <Disclaimer />
       <p className="mt-2 text-sm text-slate-600">Each article links every legal point to the section of the Act on Ontario e-Laws. Official-source check: {SOURCES_CHECKED}.</p>
+      {PUBLISHED_LEARN_ARTICLES.length === 0 && (
+        <p className="mt-6 text-slate-700">These articles are being checked against the official text of the Act and are not published yet.</p>
+      )}
       <ul className="mt-6 space-y-4">
-        {LEARN_ARTICLES.map((a) => (
+        {PUBLISHED_LEARN_ARTICLES.map((a) => (
           <li key={a.slug}>
             <Link href={`/learn/${a.slug}`} className="text-lg font-semibold text-brand-700 underline">{a.h1}</Link>
             <p className="text-sm text-slate-600">{a.description}</p>

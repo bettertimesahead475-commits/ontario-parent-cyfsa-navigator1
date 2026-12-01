@@ -112,6 +112,9 @@ export default function PrivacyNoticeTab() {
             7. Retention Policy, Governance & Privacy Requests
           </h2>
           <p>
+            Original documents you add to a case, and their extracted text and the case points taken from them, are kept for 365 days after you add them and are then deleted automatically by a daily scheduled process. You can delete any of them sooner from the case workspace, and deletion removes the stored file, the text and the points together.
+          </p>
+          <p>
             Professional-access records and security audit logs are retained under our current Stage 10 retention practices during initial platform operation. Automated background purge tools are not currently enabled. This retention model is subject to ongoing privacy governance and post-launch review.
           </p>
           <p>
