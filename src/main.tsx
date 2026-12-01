@@ -2,7 +2,7 @@
 // before App.tsx and its telemetry packages are even evaluated. See src/utils/invitationFragment.ts.
 import './utils/invitationFragment';
 import {StrictMode} from 'react';
-import {createRoot} from 'react-dom/client';
+import {createRoot, hydrateRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 
@@ -19,21 +19,54 @@ import './index.css';
 // --------------------------------------------
 
 // --- Service Worker Register for Courtroom Offline Access ---
+// Staging domains (*.pages.dev) must NEVER register a service worker to prevent
+// stale-chunk caching and white screens across rapid staging deployments.
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => {
-    navigator.serviceWorker
-      .register("/sw.js")
-      .then((reg) => {
-        console.log("[OPA SW] Standard Service Worker registered scope:", reg.scope);
-      })
-      .catch((err) => {
-        console.warn("[OPA SW] Registration omitted or blocked:", err);
+  const isStaging = typeof window !== "undefined" && 
+    (window.location.hostname.includes("pages.dev") || window.location.hostname === "localhost");
+  if (isStaging) {
+    // Proactively clear existing service workers and caches on staging
+    navigator.serviceWorker.getRegistrations().then((registrations) => {
+      for (const reg of registrations) {
+        reg.unregister().then(() => {
+          console.log("[OPA SW] Staging: Unregistered existing service worker scope:", reg.scope);
+        });
+      }
+    });
+    if ("caches" in window) {
+      caches.keys().then((keys) => {
+        for (const key of keys) {
+          caches.delete(key);
+        }
       });
-  });
+    }
+  } else {
+    window.addEventListener("load", () => {
+      navigator.serviceWorker
+        .register("/sw.js")
+        .then((reg) => {
+          console.log("[OPA SW] Standard Service Worker registered scope:", reg.scope);
+        })
+        .catch((err) => {
+          console.warn("[OPA SW] Registration omitted or blocked:", err);
+        });
+    });
+  }
 }
 
-createRoot(document.getElementById('root')!).render(
+// Public pages are pre-rendered at build time (scripts/prerender.mjs). Hydrate only markup made for this path;
+// anything else (an offline shell cached for another page) is replaced by a normal client render.
+const rootElement = document.getElementById('root')!;
+const app = (
   <StrictMode>
     <App />
-  </StrictMode>,
+  </StrictMode>
 );
+let currentPath = window.location.pathname.toLowerCase();
+while (currentPath.length > 1 && currentPath.endsWith('/')) currentPath = currentPath.slice(0, -1);
+if (rootElement.dataset.prerendered && rootElement.dataset.prerendered === currentPath) {
+  hydrateRoot(rootElement, app);
+} else {
+  rootElement.replaceChildren();
+  createRoot(rootElement).render(app);
+}

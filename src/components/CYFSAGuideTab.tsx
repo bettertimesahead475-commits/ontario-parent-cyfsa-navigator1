@@ -4,6 +4,8 @@
  */
 
 import React, { useState, useEffect } from "react";
+import { guideTextHtml } from "../utils/printExport";
+import { finishPrintWindow } from "../utils/printWindow";
 import { CYFSA_TOPICS } from "../data";
 import { CYFSATopic } from "../types";
 import { BookOpen, Scale, AlertTriangle, ShieldCheck, CheckSquare, Info, ChevronRight, HelpCircle, FileText, Search, Lock, UploadCloud } from "lucide-react";
@@ -61,8 +63,10 @@ export default function CYFSAGuideTab() {
       <html>
         <head>
           <title>${topic.title} - CYFSA Navigator</title>
+          <link rel="preconnect" href="https://fonts.googleapis.com" />
+          <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+          <link rel="stylesheet" data-print-fonts href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Playfair+Display:ital,wght@0,700;1,700&amp;display=swap" />
           <style>
-            @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,700;1,700&display=swap');
             body {
               font-family: 'Inter', sans-serif;
               color: #1e293b;
@@ -276,10 +280,16 @@ export default function CYFSAGuideTab() {
               border-top: 1px solid #f1f5f9;
               padding-top: 15px;
             }
+            /* After the base rules so it wins: long cards may break instead of leaving a title-only page. */
+            @media print {
+              .section-card { break-inside: auto; page-break-inside: auto; }
+              .section-title { break-after: avoid; page-break-after: avoid; }
+              .end-matter { break-inside: avoid; page-break-inside: avoid; }
+            }
           </style>
         </head>
         <body>
-          <button class="no-print-btn" onclick="window.print()">Print / Save as PDF</button>
+          <button class="no-print-btn" data-print-button>Print / Save as PDF</button>
 
           <div class="header-container">
             <span class="platform-label">CYFSA Navigator • Case Education Library</span>
@@ -292,51 +302,51 @@ export default function CYFSAGuideTab() {
           </div>
 
           <div class="section-card">
-            <h3 class="section-title">⚖️ Statutory Background & Context</h3>
-            <div class="body-text">${topic.fullBody}</div>
+            <h3 class="section-title">Statutory Background & Context</h3>
+            <div class="body-text">${guideTextHtml(topic.fullBody)}</div>
           </div>
 
           <div class="section-card">
-            <h3 class="section-title">📋 Recommended Actions & Guidelines</h3>
+            <h3 class="section-title">Recommended Actions & Guidelines</h3>
             <div class="guide-list">
               ${topic.guidelines.map((guide: string, idx: number) => `
                 <div class="guide-item">
                   <div class="guide-num">${idx + 1}</div>
-                  <div>${guide}</div>
+                  <div>${guideTextHtml(guide)}</div>
                 </div>
               `).join("")}
             </div>
           </div>
 
           <div class="section-card">
-            <h3 class="section-title">⚠️ Watchpoint Checklist for Parents</h3>
+            <h3 class="section-title">Watchpoint Checklist for Parents</h3>
             <div style="margin-top: 10px;">
               ${topic.checklistItems.map((item: any) => `
                 <div class="checklist-item">
-                  <span class="checklist-title">✓ ${item.label}</span>
-                  <span class="checklist-desc">${item.description}</span>
+                  <span class="checklist-title">${guideTextHtml(item.label)}</span>
+                  <span class="checklist-desc">${guideTextHtml(item.description)}</span>
                 </div>
               `).join("")}
             </div>
           </div>
 
           <div class="section-card">
-            <h3 class="section-title">💡 Fact vs. Fiction Mythbusters</h3>
+            <h3 class="section-title">Fact vs. Fiction Mythbusters</h3>
             <div class="fvf-container">
               ${topic.factVersusFiction.map((fvf: any) => `
                 <div class="fvf-card">
                   <div class="fvf-header fvf-fiction">
                     <span class="fvf-fiction-title">Misconception (Fiction)</span>
                   </div>
-                  <div class="fvf-fiction-body">"${fvf.fiction}"</div>
+                  <div class="fvf-fiction-body">"${guideTextHtml(fvf.fiction)}"</div>
                   
                   <div class="fvf-header fvf-fact">
                     <span class="fvf-fact-title">Statutory Reality (Fact)</span>
                   </div>
-                  <div class="fvf-fact-body">${fvf.fact}</div>
+                  <div class="fvf-fact-body">${guideTextHtml(fvf.fact)}</div>
                   
                   <div class="fvf-expl">
-                    <strong>Source Authority:</strong> ${fvf.sourceExplanation}
+                    <strong>Source Authority:</strong> ${guideTextHtml(fvf.sourceExplanation)}
                   </div>
                 </div>
               `).join("")}
@@ -344,17 +354,18 @@ export default function CYFSAGuideTab() {
           </div>
 
           <div class="section-card">
-            <h3 class="section-title">🔗 Official Verification Citations</h3>
+            <h3 class="section-title">Official Verification Citations</h3>
             <div style="margin-top: 10px;">
               ${topic.primarySources.map((source: any) => `
                 <div class="primary-source-item">
-                  <strong>Source Label:</strong> ${source.label}<br/>
-                  <strong>Live URL Path:</strong> ${source.url}
+                  <strong>Source Label:</strong> ${guideTextHtml(source.label)}<br/>
+                  <strong>Live URL Path:</strong> ${guideTextHtml(source.url)}
                 </div>
               `).join("")}
             </div>
           </div>
 
+          <div class="end-matter">
           <div class="legal-disclaimer">
             <strong>MANDATORY LEGAL EDUCATIONAL STATEMENT:</strong> This document is generated for informational/educational objectives only under secondary statutory guidelines of the Child, Youth and Family Services Act (CYFSA) S.O. 2017, Chapter 14. This does not represent formal counsel or legal aid representations. Please immediately secure local, verified counsel from the Law Society of Ontario or Legal Aid Ontario to represent your case before the Court.
           </div>
@@ -362,18 +373,14 @@ export default function CYFSAGuideTab() {
           <div class="footer-signature">
             Primary sources verified current through Q2 2026 • Saved dynamically via OPA PDF Legal Desk.
           </div>
-
-          <script>
-            setTimeout(() => {
-              window.print();
-            }, 600);
-          </script>
+          </div>
         </body>
       </html>
     `;
 
     printWindow.document.write(htmlContent);
     printWindow.document.close();
+    finishPrintWindow(printWindow);
   };
 
   const categories = ["All", "Removal", "Protection Grounds", "Worker Authority", "Rights", "Evidence Rules", "Timelines", "Indigenous Rights"];
@@ -423,11 +430,11 @@ export default function CYFSAGuideTab() {
               <UploadCloud className="w-4 h-4 shrink-0" />
             </div>
             <h4 className="font-display font-bold text-slate-900 text-sm md:text-base tracking-tight">
-              1 Free Document Review & 1 Free Evidence Extraction, then upgrade
+              1 Free Quick Review and 1 Free Forensic Deep Scan, then upgrade
             </h4>
           </div>
           <p className="text-slate-600 text-xs md:text-sm leading-relaxed">
-            Ready to audit your casework paperwork? You get <span className="font-extrabold text-brand-900">1 free document review and 1 free evidence extraction</span> in our **Document Analyzer** tab for immediate statutory cross-referencing and parent-focused strategy mapping — after that, upgrade to Individual Case Access for unlimited use.
+            Ready to audit your casework paperwork? Each account with a verified email gets <span className="font-extrabold text-brand-900">1 free Quick Document Review and 1 free Forensic Deep Scan</span>, once, in our **Document Analyzer** tab for statutory cross-referencing and parent-focused strategy mapping (up to 30 pages and 10 MB per document). After that, purchase a plan to analyze more documents; your completed reports stay viewable.
           </p>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 font-medium">
             <span className="flex items-center gap-1.5 text-emerald-700 font-semibold">

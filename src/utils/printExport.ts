@@ -1,3 +1,5 @@
+import { finishPrintWindow } from "./printWindow";
+import { escapeHtml } from "./reportSectionsHtml";
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -12,7 +14,6 @@
  */
 
 const LETTERHEAD_STYLES = `
-  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:ital,wght@0,700;1,700&display=swap');
   body { font-family: 'Inter', sans-serif; color: #1e293b; margin: 40px; line-height: 1.6; background-color: #fff; }
   .no-print-btn { background-color: #1e3a8a; color: white; border: none; padding: 10px 18px; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: bold; border-radius: 6px; cursor: pointer; margin-bottom: 25px; }
   @media print { .no-print-btn { display: none !important; } body { margin: 20px; } }
@@ -29,7 +30,25 @@ const LETTERHEAD_STYLES = `
   .watch-title { font-weight: 700; font-size: 13.5px; color: #92400e; display: block; margin-bottom: 4px; }
   .watch-desc { font-size: 12.5px; color: #78350f; line-height: 1.5; }
   .legal-disclaimer { background-color: #fafaf9; border: 1px solid #e7e5e4; padding: 16px; border-radius: 8px; font-size: 11px; color: #57534e; margin-top: 40px; line-height: 1.5; text-align: justify; page-break-inside: avoid; }
+  /* After the base rules so it wins: long cards may break across pages instead of leaving a title-only page. */
+  @media print {
+    .section-card { break-inside: auto; page-break-inside: auto; }
+    .section-title { break-after: avoid; page-break-after: avoid; }
+    .legal-disclaimer { break-before: avoid; page-break-before: avoid; }
+  }
 `;
+
+/**
+ * Guide copy (src/data.ts) marks emphasis with **bold** and sometimes starts a line with an emoji. Escapes the text,
+ * turns the markup into <strong> and drops the emoji, so a printed guide shows neither literal asterisks nor glyphs
+ * that PDF text extraction and screen readers cannot read.
+ */
+export function guideTextHtml(text: string): string {
+  return escapeHtml(text)
+    .replace(/[\p{Extended_Pictographic}\u2713\u2714\u2717\u2718]\uFE0F?\s*/gu, "")
+    .replace(/\*\*([^*]+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*\*/g, "");
+}
 
 export function printBrandedDocument(title: string, bodyHtml: string) {
   const printWindow = window.open("", "_blank");
@@ -42,10 +61,13 @@ export function printBrandedDocument(title: string, bodyHtml: string) {
     <html>
       <head>
         <title>${title} - CYFSA Navigator</title>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;family=Playfair+Display:ital,wght@0,700;1,700&amp;display=swap" />
         <style>${LETTERHEAD_STYLES}</style>
       </head>
       <body>
-        <button class="no-print-btn" onclick="window.print()">Print / Save as PDF</button>
+        <button class="no-print-btn" data-print-button>Print / Save as PDF</button>
         <div class="header-container">
           <span class="platform-label">CYFSA Navigator</span>
           <div class="title-main">${title}</div>
@@ -62,4 +84,5 @@ export function printBrandedDocument(title: string, bodyHtml: string) {
 
   printWindow.document.write(htmlContent);
   printWindow.document.close();
+  finishPrintWindow(printWindow, { autoPrint: false }); // This export has always printed only on request.
 }
