@@ -441,13 +441,13 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                   <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <span>On-Screen Document Understanding &amp; Timelines</span>
                 </div>
-                <div className="flex items-start gap-2.5 text-slate-400 line-through">
+                <div className="flex items-start gap-2.5 text-slate-500 line-through">
                   <span>Printable / PDF Lawyer Export Brief</span>
                 </div>
-                <div className="flex items-start gap-2.5 text-slate-400 line-through">
+                <div className="flex items-start gap-2.5 text-slate-500 line-through">
                   <span>Forensic In-Depth Dual-Pass scanning</span>
                 </div>
-                <div className="flex items-start gap-2.5 text-slate-400 line-through">
+                <div className="flex items-start gap-2.5 text-slate-500 line-through">
                   <span>Case Workspace &amp; Evidence Vault</span>
                 </div>
               </div>
@@ -526,13 +526,13 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                   <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
                   <span>Printable on-screen red-flag audit summary</span>
                 </div>
-                <div className="flex items-start gap-2.5 text-slate-400 line-through">
+                <div className="flex items-start gap-2.5 text-slate-500 line-through">
                   <span>Forensic In-Depth Dual-Pass scanning</span>
                 </div>
-                <div className="flex items-start gap-2.5 text-slate-400 line-through">
+                <div className="flex items-start gap-2.5 text-slate-500 line-through">
                   <span>Case Workspace &amp; court form builders</span>
                 </div>
-                <div className="flex items-start gap-2.5 text-slate-400 line-through">
+                <div className="flex items-start gap-2.5 text-slate-500 line-through">
                   <span>Lawyer PDF Brief Export Desk</span>
                 </div>
               </div>
@@ -636,7 +636,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                   <Check className="w-4 h-4 text-purple-600 shrink-0 mt-0.5" />
                   <span>Priority analysis processing queue</span>
                 </div>
-                <div className="flex items-start gap-2.5 text-slate-400 line-through">
+                <div className="flex items-start gap-2.5 text-slate-500 line-through">
                   <span>Case Workspace &amp; court form builders</span>
                 </div>
               </div>
@@ -847,38 +847,38 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
               </tr>
               <tr className="bg-slate-50/40">
                 <td className="py-3 px-4 font-semibold text-slate-900">CYFSA Statutory Search Guides</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Included</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Included</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Included</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Included</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Included</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Included</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Included</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Included</td>
               </tr>
               <tr>
                 <td className="py-3 px-4 font-semibold text-slate-900">Fact vs Allegation Extraction</td>
-                <td className="py-3 px-3 text-center text-slate-400">Preview Only</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Full Core Audit</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Full Forensic Audit</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Full Forensic Audit</td>
+                <td className="py-3 px-3 text-center text-slate-500">Preview Only</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Full Core Audit</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Full Forensic Audit</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Full Forensic Audit</td>
               </tr>
               <tr className="bg-slate-50/40">
                 <td className="py-3 px-4 font-semibold text-slate-900">Cross-Examination Vulnerabilities</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Included</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Included</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Included</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Included</td>
               </tr>
               <tr>
                 <td className="py-3 px-4 font-semibold text-slate-900">Hearsay &amp; Evidentiary Weight Scan</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Included</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Included</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Included</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Included</td>
               </tr>
               <tr className="bg-slate-50/40">
                 <td className="py-3 px-4 font-semibold text-slate-900">Case Workspace &amp; Evidence Vault</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Full Platform</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Full Platform</td>
               </tr>
               <tr>
                 <th scope="row" className="py-3 px-4 text-left font-semibold text-slate-900">
@@ -897,14 +897,14 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ All 5 Builders</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ All 5 Builders</td>
               </tr>
               <tr className="bg-slate-50/40">
                 <td className="py-3 px-4 font-semibold text-slate-900">Lawyer PDF Brief Export Desk</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
                 <td className="py-3 px-3 text-center text-slate-300">—</td>
-                <td className="py-3 px-3 text-center text-emerald-600 font-bold">✓ Unlimited</td>
+                <td className="py-3 px-3 text-center text-emerald-700 font-bold">✓ Unlimited</td>
               </tr>
             </tbody>
           </table>
@@ -1180,12 +1180,12 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
         <div className="flex items-center gap-4 text-gray-400 shrink-0">
           <div className="flex flex-col items-center">
             <span className="font-sans text-xs font-bold text-slate-800">INTERAC</span>
-            <span className="text-[10px] text-gray-400">e-Transfer Only</span>
+            <span className="text-[10px] text-gray-500">e-Transfer Only</span>
           </div>
           <div className="w-px h-8 bg-gray-200"></div>
           <div className="flex flex-col items-center">
             <span className="font-sans text-xs font-bold text-slate-800">ACCESS CODE</span>
-            <span className="text-[10px] text-gray-400">Server-Verified</span>
+            <span className="text-[10px] text-gray-500">Server-Verified</span>
           </div>
         </div>
       </div>

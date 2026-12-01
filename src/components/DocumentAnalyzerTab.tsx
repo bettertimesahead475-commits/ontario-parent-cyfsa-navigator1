@@ -3338,7 +3338,7 @@ export default function DocumentAnalyzerTab() {
         <div className="flex flex-wrap gap-3 items-stretch sm:items-center min-w-0">
           {/* Analysis Mode Selector */}
           <div className="flex min-w-0 max-w-full items-center gap-2 bg-slate-100 rounded-xl p-1.5 border border-slate-200">
-            <span className="text-[10px] text-slate-500 font-sans pl-1 shrink-0 flex items-center gap-1 font-bold uppercase tracking-wider">
+            <span className="text-[10px] text-slate-600 font-sans pl-1 shrink-0 flex items-center gap-1 font-bold uppercase tracking-wider">
               Analysis Mode
             </span>
             <select
@@ -3358,7 +3358,7 @@ export default function DocumentAnalyzerTab() {
 
           {/* Active AI Engine Indicator */}
           <div className="flex items-center gap-1.5 bg-slate-100 rounded-xl px-2.5 py-1.5 border border-slate-200">
-            <span className="text-[10px] text-slate-500 font-sans shrink-0 font-bold uppercase tracking-wider">
+            <span className="text-[10px] text-slate-600 font-sans shrink-0 font-bold uppercase tracking-wider">
               AI Engine
             </span>
             {analysisMode === "full" ? (
@@ -3376,7 +3376,7 @@ export default function DocumentAnalyzerTab() {
           
           {/* Active Session status & manual save controller */}
           <div className="flex flex-wrap items-center gap-2 bg-slate-100 rounded-xl p-1.5 border border-slate-200">
-            <span className="text-[10px] text-slate-500 font-sans pl-1 shrink-0 flex items-center gap-1">
+            <span className="text-[10px] text-slate-600 font-sans pl-1 shrink-0 flex items-center gap-1">
               <span className={`w-1.5 h-1.5 rounded-full ${saveStatus ? "bg-brand-500 animate-bounce" : "bg-emerald-500 animate-pulse"}`} />
               {saveStatus ? saveStatus : "Auto-saved"}
             </span>
@@ -3697,7 +3697,7 @@ export default function DocumentAnalyzerTab() {
               </div>
             ) : !isTranscribing && (
               <div className="space-y-2">
-                <p className="text-[10px] text-brand-900/70 leading-normal text-left">
+                <p className="text-[10px] text-brand-900/80 leading-normal text-left">
                   Record CAS meetings, unannounced worker visits, or telephone calls to transcribe, analyze, and instantly sync them into your active Case Folder documents list.
                 </p>
                 <div className="flex gap-2">
