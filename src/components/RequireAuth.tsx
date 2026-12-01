@@ -115,7 +115,7 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
 
         {error && <p className="text-xs text-red-600 mt-4 max-w-sm bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
         
-        <p className="text-[11px] text-slate-400 mt-5 max-w-xs leading-normal">
+        <p className="text-[11px] text-slate-600 mt-5 max-w-xs leading-normal">
           This only asks for your name and email to keep your account separate from others -
           it does not request access to your Gmail, Drive, or Photos.
         </p>

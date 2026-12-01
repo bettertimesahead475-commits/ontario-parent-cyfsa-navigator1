@@ -247,7 +247,7 @@ export default function App() {
             {/* Right Helpline Widget */}
             <div className="hidden lg:flex items-center gap-4">
               <div className="text-right">
-                <span className="text-[9px] text-slate-400 block font-bold uppercase tracking-wider">Free Help Center</span>
+                <span className="text-[9px] text-slate-500 block font-bold uppercase tracking-wider">Free Help Center</span>
                 <a
                   href="https://www.ontario.ca/page/legal-aid-ontario"
                   target="_blank"
