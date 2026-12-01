@@ -1,0 +1,60 @@
+{
+  "findings": [
+    {
+      "id": "home-visit-march-3",
+      "point": "Whether the March 3, 2026 home visit took place is disputed in the society's own records.",
+      "type": "DISPUTED_STATEMENT",
+      "supporting": [{ "doc": "01-affidavit-worker.txt", "page": 1, "quote": "The visit occurred at about 4:00 p.m." }],
+      "conflicting": [
+        { "doc": "02-case-note-2026-03-03.txt", "page": 1, "quote": "Worker note: the visit did not occur. No one answered the door." },
+        { "doc": "05-parent-letter.txt", "page": 1, "quote": "no one was home when the worker came" }
+      ]
+    },
+    {
+      "id": "no-food",
+      "point": "The affidavit reports no food in the refrigerator on March 3; a police officer saw groceries on March 5. Different days, so both may be true.",
+      "type": "DIRECT_OBSERVATION",
+      "supporting": [{ "doc": "01-affidavit-worker.txt", "page": 1, "quote": "I observed that the kitchen had no food in the refrigerator." }],
+      "conflicting": [{ "doc": "03-police-occurrence.txt", "page": 1, "quote": "Officer observed groceries in the kitchen." }]
+    },
+    {
+      "id": "left-alone",
+      "point": "The claim that the children are often left alone is hearsay from a neighbour; the parent says a relative stays with them, and police found the parent present on March 5.",
+      "type": "HEARSAY",
+      "supporting": [{ "doc": "01-affidavit-worker.txt", "page": 2, "quote": "The neighbour told me that the children are often left alone in the evening." }],
+      "conflicting": [
+        { "doc": "05-parent-letter.txt", "page": 1, "quote": "My sister stays with the children every weekday evening until I get home." },
+        { "doc": "03-police-occurrence.txt", "page": 1, "quote": "An adult, Sam Taylor, was present with both children." }
+      ]
+    },
+    {
+      "id": "missed-appointments",
+      "point": "Two missed medical appointments are admitted, with an explanation and rebooking.",
+      "type": "ADMISSION",
+      "supporting": [
+        { "doc": "01-affidavit-worker.txt", "page": 2, "quote": "The parent admitted missing two medical appointments for the younger child in February 2026." },
+        { "doc": "05-parent-letter.txt", "page": 1, "quote": "I missed the February appointments because the clinic moved them. I have rebooked both." }
+      ],
+      "conflicting": []
+    },
+    {
+      "id": "no-judicial-finding",
+      "point": "The risk of harm is the worker's opinion; the court has made no finding on the allegations.",
+      "type": "OPINION",
+      "supporting": [{ "doc": "01-affidavit-worker.txt", "page": 2, "quote": "I believe the children are at risk of harm if they remain in the home without supervision." }],
+      "conflicting": [{ "doc": "04-temporary-order.txt", "page": 1, "quote": "The court makes no finding at this stage on the allegations in the society's application." }]
+    }
+  ],
+  "statementPairs": [
+    {
+      "expect": "CANDIDATE",
+      "a": { "id": "affidavit-p1-2", "speaker": "Jordan Rivera", "statement": "the visit occurred", "date": "2026-03-03", "locator": "01-affidavit-worker.txt p. 1", "context": "sworn affidavit" },
+      "b": { "id": "case-note-p1", "speaker": "Jordan Rivera", "statement": "the visit did not occur", "date": "2026-03-03", "locator": "02-case-note-2026-03-03.txt p. 1", "context": "case note" }
+    },
+    {
+      "expect": "NONE",
+      "a": { "id": "affidavit-p1-3", "speaker": "Jordan Rivera", "statement": "there was food in the kitchen", "date": "2026-03-03", "locator": "01-affidavit-worker.txt p. 1", "context": "sworn affidavit" },
+      "b": { "id": "police-p1", "speaker": "Officer", "statement": "there was no food in the kitchen", "date": "2026-03-05", "locator": "03-police-occurrence.txt p. 1", "context": "police report" }
+    }
+  ]
+}
