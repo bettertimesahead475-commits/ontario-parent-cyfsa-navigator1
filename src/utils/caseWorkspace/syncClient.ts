@@ -24,6 +24,11 @@ export interface SyncStorage {
 export interface SyncDeps {
   apiFetch: Fetch;
   storage: SyncStorage;
+  /**
+   * The case a queued job was bound to when it was created. When set, the job is sent only there and is never
+   * moved to another case; a case that no longer belongs to the account fails visibly instead.
+   */
+  caseId?: string | null;
 }
 
 export interface AnalysisSyncPayload {
@@ -64,6 +69,7 @@ async function jsonOf(res: Response): Promise<any> {
 
 /** Selected case if it still exists for this account; otherwise the first case; otherwise a new one. */
 export async function resolveCase(deps: SyncDeps): Promise<string> {
+  if (deps.caseId) return deps.caseId;
   const selected = readSelectedCaseId(deps.storage);
   if (selected) {
     const list = await deps.apiFetch('/api/review-matters');
@@ -117,6 +123,8 @@ export async function sendAnalysisSync(payload: AnalysisSyncPayload, deps: SyncD
     let caseId = await resolveCase(deps);
     let res = await postSync(deps, caseId, payload);
     if (res.status === 404) {
+      // A bound job never moves to another case. Its case is gone for this account, so the failure is shown.
+      if (deps.caseId) return { status: 'failed', reason: 'http-404' };
       writeSelectedCaseId(deps.storage, '');
       caseId = await resolveCase(deps);
       res = await postSync(deps, caseId, payload);

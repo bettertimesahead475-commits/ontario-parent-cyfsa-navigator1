@@ -1,7 +1,7 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   analysisJobKeyFor, backoffMs, enqueueAnalysis, enqueueAttachment, flushQueue, jobKeyFor, MAX_ATTEMPTS, memoryJobStore,
-  migrateLegacySyncQueue, retryFailedJobs, syncAnalysisToWorkspace, type AttachJob, type JobStore,
+  migrateLegacySyncQueue, retryFailedJobs, setQueueOwnerProvider, syncAnalysisToWorkspace, withMemoryFallback, type AttachJob, type JobStore,
 } from "./durableQueue";
 import { LEGACY_SYNC_QUEUE_KEY, type SyncDeps, type SyncStorage } from "./syncClient";
 
@@ -37,6 +37,9 @@ const memStorage = (initial: Record<string, string> = {}): SyncStorage & { data:
 };
 const deps = (apiFetch: SyncDeps["apiFetch"], storage: SyncStorage = memStorage()): SyncDeps => ({ apiFetch, storage });
 
+const OWNER = "uid-a";
+beforeEach(() => { setQueueOwnerProvider(() => OWNER); });
+
 describe("durable attachment queue", () => {
   it("gives the same key for the same file and content, and a different key for a different filename", () => {
     expect(jobKeyFor(INPUT)).toBe(jobKeyFor({ ...INPUT }));
@@ -54,7 +57,7 @@ describe("durable attachment queue", () => {
     const store = memoryJobStore();
     const api = fakeApi(ok);
     await enqueueAttachment(store, INPUT, T0);
-    expect(await flushQueue(store, deps(api.apiFetch), T0)).toEqual({ saved: 1, waiting: 0, failed: 0 });
+    expect(await flushQueue(store, deps(api.apiFetch), T0)).toEqual({ saved: 1, waiting: 0, failed: 0, persistence: "memory" });
     const again = await enqueueAttachment(store, INPUT, T0 + 1);
     expect(again.status).toBe("saved");
     await flushQueue(store, deps(api.apiFetch), T0 + 2);
@@ -78,7 +81,7 @@ describe("durable attachment queue", () => {
     const store = memoryJobStore();
     await enqueueAttachment(store, INPUT, T0);
     const api = fakeApi(ok);
-    expect(await flushQueue(store, deps(api.apiFetch), T0 + 5)).toEqual({ saved: 1, waiting: 0, failed: 0 });
+    expect(await flushQueue(store, deps(api.apiFetch), T0 + 5)).toEqual({ saved: 1, waiting: 0, failed: 0, persistence: "memory" });
   });
 
   it("retries a server error with backoff, then stops and reports failure after the limit", async () => {
@@ -99,7 +102,7 @@ describe("durable attachment queue", () => {
     const store = memoryJobStore();
     const api = fakeApi(fail(413));
     await enqueueAttachment(store, INPUT, T0);
-    expect(await flushQueue(store, deps(api.apiFetch), T0)).toEqual({ saved: 0, waiting: 0, failed: 1 });
+    expect(await flushQueue(store, deps(api.apiFetch), T0)).toEqual({ saved: 0, waiting: 0, failed: 1, persistence: "memory" });
     await flushQueue(store, deps(api.apiFetch), T0 + 10 * 60 * 60_000);
     expect(api.uploads).toHaveLength(1);
   });
@@ -111,7 +114,7 @@ describe("durable attachment queue", () => {
     await flushQueue(store, deps(failing.apiFetch), T0);
     await retryFailedJobs(store, T0 + 1);
     const healthy = fakeApi(ok);
-    expect(await flushQueue(store, deps(healthy.apiFetch), T0 + 1)).toEqual({ saved: 1, waiting: 0, failed: 0 });
+    expect(await flushQueue(store, deps(healthy.apiFetch), T0 + 1)).toEqual({ saved: 1, waiting: 0, failed: 0, persistence: "memory" });
   });
 
   it("does not upload the same job twice when two flushes run at the same time", async () => {
@@ -151,7 +154,7 @@ describe("durable attachment queue", () => {
       remove: async () => { throw new Error("storage gone"); },
     };
     const api = fakeApi(ok);
-    await expect(flushQueue(broken, deps(api.apiFetch), T0)).resolves.toEqual({ saved: 0, waiting: 0, failed: 0 });
+    await expect(flushQueue(broken, deps(api.apiFetch), T0)).resolves.toEqual({ saved: 0, waiting: 0, failed: 0, persistence: "memory" });
   });
 });
 
@@ -169,7 +172,7 @@ describe("durable analysis-sync queue", () => {
     for (let i = 0; i < 25; i++) await enqueueAnalysis(store, { ...PAYLOAD, analysisId: `basic-${i}` }, T0);
     expect(await store.list()).toHaveLength(25);
     const api = fakeApi(ok, fail(503));
-    expect(await flushQueue(store, deps(api.apiFetch), T0)).toEqual({ saved: 0, waiting: 25, failed: 0 });
+    expect(await flushQueue(store, deps(api.apiFetch), T0)).toEqual({ saved: 0, waiting: 25, failed: 0, persistence: "memory" });
     expect((await store.list()).every(j => j.status === "pending")).toBe(true);
   });
 
@@ -187,9 +190,9 @@ describe("durable analysis-sync queue", () => {
     const store = memoryJobStore();
     const flaky = fakeApi(ok, fail(503));
     await enqueueAnalysis(store, PAYLOAD, T0);
-    expect(await flushQueue(store, deps(flaky.apiFetch), T0)).toEqual({ saved: 0, waiting: 1, failed: 0 });
+    expect(await flushQueue(store, deps(flaky.apiFetch), T0)).toEqual({ saved: 0, waiting: 1, failed: 0, persistence: "memory" });
     const healthy = fakeApi(ok);
-    expect(await flushQueue(store, deps(healthy.apiFetch), T0 + backoffMs(1))).toEqual({ saved: 1, waiting: 0, failed: 0 });
+    expect(await flushQueue(store, deps(healthy.apiFetch), T0 + backoffMs(1))).toEqual({ saved: 1, waiting: 0, failed: 0, persistence: "memory" });
     expect(healthy.syncs).toEqual(["basic-1"]);
   });
 
@@ -197,11 +200,11 @@ describe("durable analysis-sync queue", () => {
     const store = memoryJobStore();
     const refused = fakeApi(ok, fail(400));
     await enqueueAnalysis(store, PAYLOAD, T0);
-    expect(await flushQueue(store, deps(refused.apiFetch), T0)).toEqual({ saved: 0, waiting: 0, failed: 1 });
+    expect(await flushQueue(store, deps(refused.apiFetch), T0)).toEqual({ saved: 0, waiting: 0, failed: 1, persistence: "memory" });
     expect((await store.list())[0]).toMatchObject({ status: "failed", lastError: "http-400" });
     await retryFailedJobs(store, T0 + 1);
     const healthy = fakeApi(ok);
-    expect(await flushQueue(store, deps(healthy.apiFetch), T0 + 1)).toEqual({ saved: 1, waiting: 0, failed: 0 });
+    expect(await flushQueue(store, deps(healthy.apiFetch), T0 + 1)).toEqual({ saved: 1, waiting: 0, failed: 0, persistence: "memory" });
   });
 
   it("sends queued analyses in the order they were queued", async () => {
@@ -212,12 +215,12 @@ describe("durable analysis-sync queue", () => {
     expect(api.syncs).toEqual(["first", "second", "third"]);
   });
 
-  it("moves entries from the old localStorage queue into the durable store, then removes the old key", async () => {
+  it("does not move legacy entries into an account, since their owner is unknown; the old key is kept", async () => {
     const store = memoryJobStore();
-    const storage = memStorage({ [LEGACY_SYNC_QUEUE_KEY]: JSON.stringify([{ caseId: "case-1", payload: PAYLOAD }, { caseId: "case-1", payload: { ...PAYLOAD, analysisId: "basic-2" } }]) });
-    expect(await migrateLegacySyncQueue(store, storage, T0)).toBe(2);
-    expect((await store.list()).map(j => j.kind)).toEqual(["analysis", "analysis"]);
-    expect(storage.data[LEGACY_SYNC_QUEUE_KEY]).toBeUndefined();
+    const storage = memStorage({ [LEGACY_SYNC_QUEUE_KEY]: JSON.stringify([{ caseId: "case-1", payload: PAYLOAD }]) });
+    expect(await migrateLegacySyncQueue(store, storage, T0)).toBe(0);
+    expect(await store.list()).toHaveLength(0);
+    expect(storage.data[LEGACY_SYNC_QUEUE_KEY]).toBeDefined();
   });
 
   it("keeps an unreadable legacy queue untouched rather than dropping it", async () => {
@@ -241,5 +244,83 @@ describe("durable analysis-sync queue", () => {
     syncAnalysisToWorkspace({ mode: "basic", report, text: "Synthetic affidavit text, short." }, api.apiFetch);
     await new Promise(r => setTimeout(r, 50));
     expect(api.syncs).toHaveLength(1);
+  });
+});
+
+describe("durable queue isolation and safeguards", () => {
+  const documentCalls = (api: ReturnType<typeof fakeApi>) =>
+    api.calls.mock.calls.map(c => String(c[0])).filter(u => u.endsWith("/documents"));
+
+  it("never sends a job queued by another account; it waits untouched for its own account", async () => {
+    const store = memoryJobStore();
+    await enqueueAttachment(store, INPUT, T0, "case-1");
+    setQueueOwnerProvider(() => "uid-b");
+    const api = fakeApi(ok);
+    expect(await flushQueue(store, deps(api.apiFetch), T0 + 1)).toMatchObject({ saved: 0, waiting: 0, failed: 0 });
+    expect(api.uploads).toHaveLength(0);
+    expect(await store.list()).toHaveLength(1);
+    setQueueOwnerProvider(() => OWNER);
+    expect(await flushQueue(store, deps(api.apiFetch), T0 + 2)).toMatchObject({ saved: 1 });
+    expect(api.uploads).toHaveLength(1);
+  });
+
+  it("sends to the case selected when the job was queued, even if the selection has since changed", async () => {
+    const store = memoryJobStore();
+    await enqueueAttachment(store, INPUT, T0, "case-1");
+    const api = fakeApi(ok);
+    const storage = memStorage({ OPA_SELECTED_CASE_ID: "case-2" });
+    await flushQueue(store, deps(api.apiFetch, storage), T0);
+    expect(documentCalls(api)).toEqual(["/api/workspace/cases/case-1/documents"]);
+  });
+
+  it("does not move a bound job to another case when its case is gone; the failure is shown", async () => {
+    const store = memoryJobStore();
+    await enqueueAnalysis(store, PAYLOAD, T0, "case-gone");
+    const api = fakeApi(ok, fail(404));
+    expect(await flushQueue(store, deps(api.apiFetch), T0)).toMatchObject({ saved: 0, failed: 1 });
+    expect(api.syncs).toEqual(["basic-1"]);
+    expect(api.calls.mock.calls.map(c => String(c[0])).filter(u => u === "/api/review-matters")).toHaveLength(0);
+  });
+
+  it("removes the document bytes once a job is saved; only the record that prevents a repeat remains", async () => {
+    const store = memoryJobStore();
+    const api = fakeApi(ok);
+    await enqueueAttachment(store, INPUT, T0, "case-1");
+    await flushQueue(store, deps(api.apiFetch), T0);
+    const [job] = await store.list();
+    expect(job.status).toBe("saved");
+    expect(job.input).toBeNull();
+    expect(JSON.stringify(job)).not.toContain("missed visits");
+  });
+
+  it("two accounts that queue the same document keep separate jobs", async () => {
+    const store = memoryJobStore();
+    await enqueueAttachment(store, INPUT, T0, "case-1");
+    setQueueOwnerProvider(() => "uid-b");
+    await enqueueAttachment(store, INPUT, T0, "case-9");
+    expect(await store.list()).toHaveLength(2);
+    expect(new Set((await store.list()).map(j => j.owner))).toEqual(new Set([OWNER, "uid-b"]));
+  });
+
+  it("refuses to queue when no account is signed in, rather than queuing an unowned document", async () => {
+    setQueueOwnerProvider(() => null);
+    const store = memoryJobStore();
+    await expect(enqueueAttachment(store, INPUT, T0, "case-1")).rejects.toThrow("no-owner");
+    expect(await store.list()).toHaveLength(0);
+  });
+
+  it("keeps a job in memory when the durable store refuses the write (storage full), and reports it", async () => {
+    const refusing: JobStore = {
+      persistence: "durable",
+      list: async () => [],
+      put: async () => { throw new Error("QuotaExceededError"); },
+      remove: async () => undefined,
+    };
+    const store = withMemoryFallback(refusing);
+    await enqueueAttachment(store, INPUT, T0, "case-1");
+    expect(store.persistence).toBe("memory");
+    const api = fakeApi(ok);
+    expect(await flushQueue(store, deps(api.apiFetch), T0)).toMatchObject({ saved: 1, persistence: "memory" });
+    expect(api.uploads).toHaveLength(1);
   });
 });

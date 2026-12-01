@@ -7,12 +7,17 @@
  * same item is queued and saved only once. Nothing is dropped: a job that cannot be sent stays visible as
  * failed until the parent retries it or it is removed after it has been saved.
  *
+ * Isolation (added for release): every job is bound to the signed-in account that queued it and to the case
+ * selected at that time. A job is sent only while that same account is signed in, and only to its bound case.
+ * A shared browser therefore cannot send one customer's documents to another customer's case.
+ * Saved jobs drop their document bytes at once; only the small record that prevents a repeat remains.
+ *
  * States a parent can see: waiting (will retry), saved, failed (needs a retry), and an overall storage note
  * when this browser cannot keep jobs across a reload.
  */
 import { stableHash } from './analysisToWorkspace';
 import {
-  attachOriginalDocument, browserSyncStorage, LEGACY_SYNC_QUEUE_KEY, prepareAnalysisSync, sendAnalysisSync,
+  attachOriginalDocument, browserSyncStorage, LEGACY_SYNC_QUEUE_KEY, prepareAnalysisSync, readSelectedCaseId, sendAnalysisSync,
   type AnalysisSyncPayload, type AttachOutcome, type SyncDeps, type SyncStorage,
 } from './syncClient';
 
@@ -29,8 +34,12 @@ export interface AttachJob {
   lastError: string | null;
   savedAt: number | null;
   createdAt: number;
-  /** AttachInput for attachments, AnalysisSyncPayload for analysis syncs. */
-  input: AttachInput | AnalysisSyncPayload;
+  /** Signed-in account (Firebase uid) that queued the job. Only that account can send it. */
+  owner: string;
+  /** Case selected when the job was queued. The job is sent only there. Null when none was selected. */
+  caseId: string | null;
+  /** AttachInput or AnalysisSyncPayload while pending or failed. Null once saved (bytes are removed). */
+  input: AttachInput | AnalysisSyncPayload | null;
 }
 
 export interface JobStore {
@@ -46,6 +55,25 @@ const BASE_DELAY_MS = 30_000;
 const MAX_DELAY_MS = 60 * 60_000;
 const KEEP_SAVED_MS = 7 * 24 * 60 * 60_000;
 
+let ownerProvider: () => string | null = () => null;
+
+/**
+ * Set once by the app to report the signed-in account. Until it is set, nothing is queued or sent, so no document
+ * can be attached to a case without an account to own it.
+ */
+export function setQueueOwnerProvider(provider: () => string | null): void {
+  ownerProvider = provider;
+}
+
+export function currentQueueOwner(): string | null {
+  try {
+    const uid = ownerProvider();
+    return typeof uid === 'string' && uid.length > 0 ? uid : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Same file, same content, same key. Filename is part of it, so two files with the same text stay separate. */
 export function jobKeyFor(input: AttachInput): string {
   const content = input.originalContent ?? '';
@@ -55,6 +83,11 @@ export function jobKeyFor(input: AttachInput): string {
 /** One analysis sync per analysis id and document. The server also recognises a repeat by analysisId. */
 export function analysisJobKeyFor(payload: AnalysisSyncPayload): string {
   return `an-${payload.analysisId}-${payload.documentId}`;
+}
+
+/** The stored key includes the owner, so two accounts with the same document keep separate jobs. */
+function scopedKey(owner: string, key: string): string {
+  return `${owner}~${key}`;
 }
 
 export function backoffMs(attempts: number): number {
@@ -105,58 +138,79 @@ export async function indexedDbJobStore(factory: IDBFactory | undefined = global
   };
 }
 
+/**
+ * Wraps a durable store so that a refused write (storage full, quota, private mode) never loses a job: it is kept
+ * in memory for this page and the store reports 'memory' until a write succeeds again. Nothing is dropped silently.
+ */
+export function withMemoryFallback(store: JobStore): JobStore {
+  const overflow = new Map<string, AttachJob>();
+  let degraded = false;
+  return {
+    get persistence(): 'durable' | 'memory' {
+      return degraded || overflow.size > 0 ? 'memory' : store.persistence;
+    },
+    async list() {
+      let durable: AttachJob[] = [];
+      try { durable = await store.list(); } catch { degraded = true; }
+      const keys = new Set(durable.map(j => j.key));
+      return [...durable, ...[...overflow.values()].filter(j => !keys.has(j.key))];
+    },
+    async put(job) {
+      try {
+        await store.put(job);
+        overflow.delete(job.key);
+      } catch {
+        degraded = true;
+        overflow.set(job.key, { ...job });
+      }
+    },
+    async remove(key) {
+      overflow.delete(key);
+      try { await store.remove(key); } catch { degraded = true; }
+    },
+  };
+}
+
 let defaultStore: Promise<JobStore> | null = null;
 /** The browser's store: IndexedDB if it works, otherwise memory (the status line says so). */
 export function defaultJobStore(): Promise<JobStore> {
-  defaultStore ??= indexedDbJobStore().catch(() => memoryJobStore());
+  defaultStore ??= indexedDbJobStore().then(withMemoryFallback).catch(() => memoryJobStore());
   return defaultStore;
 }
 
-async function enqueue(store: JobStore, kind: JobKind, key: string, input: AttachJob['input'], now: number): Promise<AttachJob> {
-  const existing = (await store.list()).find(j => j.key === key);
+async function enqueue(
+  store: JobStore, kind: JobKind, key: string, input: AttachJob['input'], now: number, caseId: string | null,
+): Promise<AttachJob> {
+  const owner = currentQueueOwner();
+  if (!owner) throw new Error('no-owner');
+  const stored = scopedKey(owner, key);
+  const existing = (await store.list()).find(j => j.key === stored);
   if (existing?.status === 'saved') return existing;
   const job: AttachJob = {
-    key, kind, status: 'pending', attempts: 0, nextAttemptAt: now, lastError: null, savedAt: null,
-    createdAt: existing?.createdAt ?? now, input,
+    key: stored, kind, status: 'pending', attempts: 0, nextAttemptAt: now, lastError: null, savedAt: null,
+    createdAt: existing?.createdAt ?? now, owner, caseId, input,
   };
   await store.put(job);
   return job;
 }
 
-/** Queue one original. A document already saved is not queued again. */
-export function enqueueAttachment(store: JobStore, input: AttachInput, now = Date.now()): Promise<AttachJob> {
-  return enqueue(store, 'attachment', jobKeyFor(input), input, now);
+/** Queue one original for the signed-in account. A document already saved is not queued again. */
+export function enqueueAttachment(store: JobStore, input: AttachInput, now = Date.now(), caseId: string | null = null): Promise<AttachJob> {
+  return enqueue(store, 'attachment', jobKeyFor(input), input, now, caseId);
 }
 
-/** Queue one analysis sync. A sync already saved is not queued again. */
-export function enqueueAnalysis(store: JobStore, payload: AnalysisSyncPayload, now = Date.now()): Promise<AttachJob> {
-  return enqueue(store, 'analysis', analysisJobKeyFor(payload), payload, now);
+/** Queue one analysis sync for the signed-in account. A sync already saved is not queued again. */
+export function enqueueAnalysis(store: JobStore, payload: AnalysisSyncPayload, now = Date.now(), caseId: string | null = null): Promise<AttachJob> {
+  return enqueue(store, 'analysis', analysisJobKeyFor(payload), payload, now, caseId);
 }
 
 /**
- * Moves entries from the old localStorage queue into the durable store, then removes the old key. If the old
- * value cannot be read or any entry cannot be stored, the old key is kept, so nothing is lost. Never throws.
+ * The old localStorage queue is no longer moved. Its entries carry no account, so moving them would hand one customer's
+ * analysis results to whichever account signs in next. The key is left in place for manual handling.
+ * Returns 0 and never touches storage.
  */
-export async function migrateLegacySyncQueue(store: JobStore, storage: SyncStorage = browserSyncStorage, now = Date.now()): Promise<number> {
-  let raw: string | null;
-  try { raw = storage.get(LEGACY_SYNC_QUEUE_KEY); } catch { return 0; }
-  if (!raw) return 0;
-  let entries: unknown;
-  try { entries = JSON.parse(raw); } catch { return 0; }
-  if (!Array.isArray(entries)) return 0;
-  let moved = 0;
-  try {
-    for (const entry of entries) {
-      const payload = (entry as { payload?: AnalysisSyncPayload })?.payload;
-      if (!payload || typeof payload.analysisId !== 'string' || typeof payload.documentId !== 'string') continue;
-      await enqueueAnalysis(store, payload, now);
-      moved += 1;
-    }
-    storage.remove(LEGACY_SYNC_QUEUE_KEY);
-  } catch {
-    // Keep the old key: the next run tries again.
-  }
-  return moved;
+export async function migrateLegacySyncQueue(_store: JobStore, _storage: SyncStorage = browserSyncStorage, _now = Date.now()): Promise<number> {
+  return 0;
 }
 
 let chain: Promise<unknown> = Promise.resolve();
@@ -178,31 +232,39 @@ function permanentReason(reason: string): boolean {
 }
 
 async function runJob(job: AttachJob, deps: SyncDeps): Promise<JobOutcome> {
+  if (job.input === null) return { saved: false, reason: 'input-missing', permanent: true };
+  const bound: SyncDeps = { ...deps, caseId: job.caseId };
   if (job.kind === 'analysis') {
-    const outcome = await sendAnalysisSync(job.input as AnalysisSyncPayload, deps).catch(() => ({ status: 'failed' as const, reason: 'network' }));
+    const outcome = await sendAnalysisSync(job.input as AnalysisSyncPayload, bound).catch(() => ({ status: 'failed' as const, reason: 'network' }));
     if (outcome.status === 'synced') return { saved: true, reason: '', permanent: false };
     return { saved: false, reason: outcome.reason, permanent: permanentReason(outcome.reason) };
   }
-  const outcome: AttachOutcome = await attachOriginalDocument(job.input as AttachInput, deps).catch((): AttachOutcome => ({ status: 'failed', reason: 'unexpected' }));
+  const outcome: AttachOutcome = await attachOriginalDocument(job.input as AttachInput, bound).catch((): AttachOutcome => ({ status: 'failed', reason: 'unexpected' }));
   if (outcome.status === 'attached') return { saved: true, reason: '', permanent: false };
   if (outcome.status === 'skipped') return { saved: false, reason: outcome.reason, permanent: true };
   return { saved: false, reason: outcome.reason, permanent: permanentReason(outcome.reason) };
 }
 
-export interface FlushResult { saved: number; waiting: number; failed: number }
+export interface FlushResult { saved: number; waiting: number; failed: number; persistence: 'durable' | 'memory' }
 
-/** Attempts every job that is due. Safe to call repeatedly; it never throws. */
+/**
+ * Attempts every due job that belongs to the signed-in account. Jobs of other accounts are left untouched: they are
+ * neither sent nor removed. Safe to call repeatedly; it never throws.
+ */
 export function flushQueue(store: JobStore, deps: SyncDeps, now = Date.now()): Promise<FlushResult> {
   return serial(async () => {
+    const owner = currentQueueOwner();
     try {
       for (const job of await store.list()) {
         if (job.status === 'saved' && job.savedAt !== null && now - job.savedAt > KEEP_SAVED_MS) await store.remove(job.key);
       }
       for (const job of await store.list()) {
+        // Re-read the signed-in account for every job: a sign-out or switch during this flush stops sending at once.
+        if (!owner || currentQueueOwner() !== owner || job.owner !== owner) continue;
         if (job.status !== 'pending' || job.nextAttemptAt > now) continue;
         const outcome = await runJob(job, deps);
         if (outcome.saved) {
-          await store.put({ ...job, status: 'saved', savedAt: now, lastError: null });
+          await store.put({ ...job, status: 'saved', savedAt: now, lastError: null, input: null });
         } else if (outcome.permanent) {
           await store.put({ ...job, status: 'failed', lastError: outcome.reason });
         } else {
@@ -217,23 +279,29 @@ export function flushQueue(store: JobStore, deps: SyncDeps, now = Date.now()): P
     } catch {
       // Storage refused: nothing is lost, because the job is still in the store or was never written.
     }
-    return summarize(store);
+    return summarize(store, owner);
   });
 }
 
-async function summarize(store: JobStore): Promise<FlushResult> {
-  const jobs = await store.list().catch(() => [] as AttachJob[]);
+async function summarize(store: JobStore, owner: string | null): Promise<FlushResult> {
+  const all = await store.list().catch(() => [] as AttachJob[]);
+  const jobs = all.filter(j => owner !== null && j.owner === owner);
   return {
     saved: jobs.filter(j => j.status === 'saved').length,
     waiting: jobs.filter(j => j.status === 'pending').length,
     failed: jobs.filter(j => j.status === 'failed').length,
+    persistence: store.persistence,
   };
 }
 
-/** Failed jobs become due again, with their attempts reset. The parent asked for this. */
+/** Failed jobs of the signed-in account become due again, with their attempts reset. The parent asked for this. */
 export async function retryFailedJobs(store: JobStore, now = Date.now()): Promise<void> {
+  const owner = currentQueueOwner();
+  if (!owner) return;
   for (const job of await store.list()) {
-    if (job.status === 'failed') await store.put({ ...job, status: 'pending', attempts: 0, nextAttemptAt: now, lastError: null });
+    if (job.status === 'failed' && job.owner === owner) {
+      await store.put({ ...job, status: 'pending', attempts: 0, nextAttemptAt: now, lastError: null });
+    }
   }
 }
 
@@ -241,7 +309,7 @@ export async function retryFailedJobs(store: JobStore, now = Date.now()): Promis
 export async function queueAttachment(input: AttachInput, fetcher: SyncDeps['apiFetch']): Promise<void> {
   const store = await defaultJobStore();
   const deps: SyncDeps = { apiFetch: fetcher, storage: browserSyncStorage };
-  await enqueueAttachment(store, input);
+  await enqueueAttachment(store, input, Date.now(), readSelectedCaseId(browserSyncStorage));
   await flushQueue(store, deps);
 }
 
@@ -261,7 +329,7 @@ export function syncAnalysisToWorkspace(input: { mode: 'basic' | 'deep'; report:
     const store = await defaultJobStore();
     const deps: SyncDeps = { apiFetch: fetcher, storage: browserSyncStorage };
     await migrateLegacySyncQueue(store, browserSyncStorage);
-    await enqueueAnalysis(store, prepared.payload);
+    await enqueueAnalysis(store, prepared.payload, Date.now(), readSelectedCaseId(browserSyncStorage));
     await flushQueue(store, deps);
   })().catch(() => undefined);
 }

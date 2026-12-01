@@ -46,6 +46,7 @@ const CaseActionWorkspace = lazy(() => import("./components/CaseActionWorkspace"
 const RequireAuth = lazy(() => import("./components/RequireAuth"));
 const MigrationNotice = lazy(() => import("./components/MigrationNotice"));
 import { onAuthStateChanged, User as FirebaseUser } from "firebase/auth";
+import { setQueueOwnerProvider } from "./utils/caseWorkspace/durableQueue";
 import { auth, signOutOfAccount } from "./utils/firebase";
 
 // Core icons represent core section identity
@@ -93,6 +94,8 @@ export default function App() {
 
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(auth.currentUser);
   useEffect(() => onAuthStateChanged(auth, setFirebaseUser), []);
+  // Queued documents and analysis results belong to the account that queued them (see durableQueue.ts).
+  useEffect(() => { setQueueOwnerProvider(() => auth.currentUser?.uid ?? null); }, []);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [signingOut, setSigningOut] = useState(false);

@@ -3,7 +3,7 @@ import { apiFetch } from "../utils/api";
 import { defaultJobStore, flushQueue, retryFailedJobs, type FlushResult, type JobStore } from "../utils/caseWorkspace/durableQueue";
 import { browserSyncStorage } from "../utils/caseWorkspace/syncClient";
 
-const EMPTY: FlushResult = { saved: 0, waiting: 0, failed: 0 };
+const EMPTY: FlushResult = { saved: 0, waiting: 0, failed: 0, persistence: "durable" };
 
 /** Shows whether the documents from completed analyses have reached the case, and retries what has not. */
 export default function CaseSaveStatus() {
