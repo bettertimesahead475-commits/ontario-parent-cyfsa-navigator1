@@ -60,6 +60,7 @@ function fakeRest(initial: { members?: Row[] } = {}) {
           if (!(row.status === m[1] || (row.status === m[2] && row.updated_at < m[3]))) return false;
           continue;
         }
+        if (v.startsWith("in.(")) { if (!v.slice(4, -1).split(",").includes(String(row[k]))) return false; continue; }
         if (v.startsWith("eq.")) { if (String(row[k]) !== v.slice(3)) return false; continue; }
         if (v === "is.null") { if (row[k] != null) return false; continue; }
         if (v.startsWith("lt.")) { if (!(row[k] < v.slice(3))) return false; continue; }
@@ -96,13 +97,17 @@ function fakeStore(files: Record<string, string>): ObjectStore {
   } as unknown as ObjectStore;
 }
 
-function fakeRpc(reserve: Record<string, unknown> = { status: "reserved", reservation_id: "res-1" }) {
+function fakeRpc(
+  reserve: Record<string, unknown> = { status: "reserved", reservation_id: "res-1" },
+  opts: { finalize?: Record<string, unknown>[]; release?: Record<string, unknown> } = {},
+) {
   const calls: string[] = [];
+  const finalize = [...(opts.finalize ?? [])];
   const rpc = vi.fn(async (name: string) => {
     calls.push(name);
     if (name === "paid_reserve_credit") return reserve;
-    if (name === "paid_finalize_credit") return { status: "consumed" };
-    if (name === "paid_release_credit") return { status: "released" };
+    if (name === "paid_finalize_credit") return finalize.length ? finalize.shift()! : { status: "consumed" };
+    if (name === "paid_release_credit") return opts.release ?? { status: "released" };
     throw new Error("unexpected rpc " + name);
   });
   return { rpc, calls };
@@ -111,9 +116,10 @@ function fakeRpc(reserve: Record<string, unknown> = { status: "reserved", reserv
 function setup(o: {
   tier?: string; reserve?: Record<string, unknown>; generate?: () => Promise<unknown>;
   members?: Row[]; auth?: "verified" | "denied"; paid?: "verified" | "unavailable";
+  finalize?: Record<string, unknown>[]; release?: Record<string, unknown>;
 } = {}) {
   const rest = fakeRest({ members: o.members });
-  const { rpc, calls } = fakeRpc(o.reserve);
+  const { rpc, calls } = fakeRpc(o.reserve, { finalize: o.finalize, release: o.release });
   const generate = vi.fn(o.generate ?? (async () => ({ text: GOOD, model: "test", durationMs: 1 })));
   const deps: CaseAssessmentDeps = {
     fetcher: rest.fetcher as unknown as typeof fetch,
@@ -302,5 +308,105 @@ describe("case assessment route", () => {
     const body = await got.json();
     expect(body.reused).toBe(true);
     expect(body.parent.pointCount).toBe(2);
+  });
+});
+
+function getReq() {
+  return new Request(`https://navigator.test/api/workspace/cases/${MATTER}/assessment`);
+}
+
+async function seedGenerated(s: ReturnType<typeof setup>, rowOver: Record<string, unknown> = {}) {
+  const digest = await packetDigest(buildSourcePacket(DOCS));
+  const report: StoredReport = {
+    matterId: MATTER, createdAt: new Date().toISOString(), sections: JSON.parse(GOOD),
+    packet: buildSourcePacket(DOCS), documentsWithoutText: [],
+  };
+  s.rest.tables.navigator_case_assessments.push({
+    id: "assess-gen", matter_id: MATTER, account_id: ACCOUNT, packet_fingerprint: digest, status: "generated",
+    report, updated_at: new Date().toISOString(), request_id: "req-gen", session_id: SESSION, reservation_id: "res-gen", ...rowOver,
+  });
+}
+
+describe("settlement reconciliation for saved reports", () => {
+  it("a report whose settlement failed is delivered on the next read, settled once, and never regenerated", async () => {
+    const s = setup({ finalize: [{ status: "unavailable" }] });
+    const first = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(first.status).toBe(503);
+    expect((await first.json()).code).toBe("ACCOUNTING_PENDING");
+    expect(s.rest.tables.navigator_case_assessments[0].status).toBe("generated");
+
+    const read = await handleGetCaseAssessment(getReq(), ENV, MATTER, s.deps);
+    const body = await read.json();
+    expect(body.pendingSettlement).toBe(false);
+    expect(body.parent.pointCount).toBe(2);
+    expect(s.rest.tables.navigator_case_assessments[0].status).toBe("completed");
+
+    const again = await handleRequestCaseAssessment(req({ requestId: "req-00000009" }), ENV, MATTER, s.deps);
+    expect((await again.json()).reused).toBe(true);
+    expect(s.generate).toHaveBeenCalledTimes(1);
+    expect(s.calls).toEqual(["paid_reserve_credit", "paid_finalize_credit", "paid_finalize_credit"]);
+  });
+
+  it("a read while the ledger still cannot answer shows the saved report, marked pending, and leaves it saved", async () => {
+    const s = setup({ finalize: [{ status: "unavailable" }, { status: "unavailable" }] });
+    await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    const read = await handleGetCaseAssessment(getReq(), ENV, MATTER, s.deps);
+    const body = await read.json();
+    expect(body.pendingSettlement).toBe(true);
+    expect(body.parent.pointCount).toBe(2);
+    expect(s.rest.tables.navigator_case_assessments[0].status).toBe("generated");
+    const retry = await handleRequestCaseAssessment(req({ requestId: "req-00000010" }), ENV, MATTER, s.deps);
+    expect(retry.status).toBe(200);
+    expect(s.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("a released or missing reservation still delivers the saved report, and the customer is not charged", async () => {
+    const s = setup({ finalize: [{ status: "released" }] });
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(200);
+    expect((await res.json()).reused).toBe(false);
+    expect(s.rest.tables.navigator_case_assessments[0].status).toBe("completed");
+    expect(s.calls).toEqual(["paid_reserve_credit", "paid_finalize_credit"]);
+  });
+
+  it("simultaneous reads of one saved report settle it once and both return it", async () => {
+    const s = setup();
+    await seedGenerated(s);
+    const [a, b] = await Promise.all([
+      handleGetCaseAssessment(getReq(), ENV, MATTER, s.deps),
+      handleGetCaseAssessment(getReq(), ENV, MATTER, s.deps),
+    ]);
+    expect((await a.json()).parent.pointCount).toBe(2);
+    expect((await b.json()).parent.pointCount).toBe(2);
+    expect(s.rest.tables.navigator_case_assessments.filter(r => r.status === "completed")).toHaveLength(1);
+    expect(s.generate).not.toHaveBeenCalled();
+  });
+
+  it("a stale claim that still holds a reservation releases it before reserving again", async () => {
+    const s = setup();
+    const digest = await packetDigest(buildSourcePacket(DOCS));
+    s.rest.tables.navigator_case_assessments.push({
+      id: "assess-stale-res", matter_id: MATTER, account_id: ACCOUNT, packet_fingerprint: digest, status: "running",
+      report: null, updated_at: new Date(Date.now() - STALE_CLAIM_MS - 60_000).toISOString(), request_id: "req-old", session_id: SESSION, reservation_id: "res-old",
+    });
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(200);
+    expect(s.calls.slice(0, 2)).toEqual(["paid_release_credit", "paid_reserve_credit"]);
+    const release = (s.rpc.mock.calls as unknown as any[][]).find(c => c[0] === "paid_release_credit")!;
+    expect(release[1]).toMatchObject({ p_reservation_id: "res-old", p_request: "req-old" });
+  });
+
+  it("when the earlier reservation cannot be released, the stale claim is not reclaimed and nothing is reserved again", async () => {
+    const s = setup({ release: { status: "unavailable" } });
+    const digest = await packetDigest(buildSourcePacket(DOCS));
+    s.rest.tables.navigator_case_assessments.push({
+      id: "assess-stale-held", matter_id: MATTER, account_id: ACCOUNT, packet_fingerprint: digest, status: "running",
+      report: null, updated_at: new Date(Date.now() - STALE_CLAIM_MS - 60_000).toISOString(), request_id: "req-old", session_id: SESSION, reservation_id: "res-old",
+    });
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(503);
+    expect(s.calls).toEqual(["paid_release_credit"]);
+    expect(s.generate).not.toHaveBeenCalled();
+    expect(s.rest.tables.navigator_case_assessments[0]).toMatchObject({ status: "running", reservation_id: "res-old" });
   });
 });

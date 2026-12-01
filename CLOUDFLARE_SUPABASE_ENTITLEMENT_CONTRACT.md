@@ -3,7 +3,10 @@
 Status: **not enabled**. This document records verified schema and required security gates; it does not authorize migration or production changes.
 
 ## Verified staging facts (2026-10-29)
-- Supabase project: `nxfhvebzzobegubefcda`; production project: `qboidsfpjuxeqtfotryj`. Do not cross-connect them.
+- Supabase project: `nxfhvebzzobegubefcda`. The deployed analyzer Worker's runtime database is confirmed as `nxfhvebzzobegubefcda` (Cloudflare Worker binding and bundle, read-only, 2026-12-01).
+- `qboidsfpjuxeqtfotryj` is referenced only by Vercel-era code and an earlier note in this document. It is not a runtime database of the Cloudflare deployment, and its credentials are not to be modified from this repository.
+- **Unverified:** the Cloudflare Pages binding (`STAGING_SUPABASE_URL`) on project `cyfsa-navigator-git-staging`, which serves `cyfsanavigator.com`. The CLI lists its secret names but not plain-text variable values. Owner must confirm in the Pages dashboard before any release. See `engineering/PRODUCTION_READINESS.md`.
+- Do not cross-connect the two projects.
 - `navigator_paid_sessions` columns include `id`, `firebase_uid`, `tier`, `issued_at`, `expires_at`, `revoked_at`. There is **no** `remaining_credits` column.
 - `free_usage` stores counters, reservation markers, and suspension markers.
 - Existing `free_reserve_scan`, `free_finalize_scan`, `free_release_scan`, `paid_reserve_credit`, `paid_finalize_credit`, `paid_release_credit` are atomic PostgreSQL functions.

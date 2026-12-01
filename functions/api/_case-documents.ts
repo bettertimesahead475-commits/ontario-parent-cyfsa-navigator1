@@ -11,10 +11,11 @@
  *  - identical content in the same case is stored once and returned as the existing record;
  *  - delete removes the stored bytes first and marks the record deleted second, so a retry after a
  *    failure is safe; listings never show storage paths.
- * Retention: every document gets a retain_until date at upload (CASE_DOCUMENT_RETENTION_DAYS after
- * upload). A scheduled sweep (_case-retention.ts) deletes expired documents through the same removal
- * path as a parent's own delete. A parent can delete a document at any time. Live use needs the
- * bucket and migration approved (see supabase/migrations_pending_approval/create_navigator_case_items.sql).
+ * Retention: no automatic deletion is active. Documents keep retain_until NULL, which the sweep
+ * (_case-retention.ts) ignores. A parent deletes a document at any time from the case workspace. A
+ * retention period is only introduced after the owner approves the final policy (advance warnings and
+ * export first); see engineering/RETENTION_POLICY.md. Live use needs the bucket and migration approved
+ * (see supabase/migrations_pending_approval/create_navigator_case_items.sql).
  */
 import { CaseError, createRest, resolveActiveAccount, run, type CaseEnv, type Rest } from './_parent-cases';
 import { verifyFirebaseRequest } from './_auth-check';
@@ -22,14 +23,6 @@ import { verifyFirebaseRequest } from './_auth-check';
 export const CASE_DOCUMENT_BUCKET = 'case_documents';
 export const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024;
 export const MAX_TEXT_CHARS = 2_000_000;
-/** Default keep period for case documents, counted from upload. Disclosed in the privacy notice and the case workspace. */
-export const CASE_DOCUMENT_RETENTION_DAYS = 365;
-const DAY_MS = 24 * 60 * 60_000;
-
-/** The date after which an uploaded document is removed automatically. */
-export function retainUntilFor(createdAt: Date): string {
-  return new Date(createdAt.getTime() + CASE_DOCUMENT_RETENTION_DAYS * DAY_MS).toISOString();
-}
 const ALLOWED_TYPES = new Set(['application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -169,7 +162,6 @@ export async function uploadDocument(rest: Rest, store: ObjectStore, uid: string
     const inserted = await rest('POST', 'navigator_case_documents?select=*', {
       matter_id: matterId, account_id: account.id, filename, mime_type: body.mimeType, size_bytes: bytes.length,
       sha256: sha, storage_path: path, text_storage_path: textPath,
-      retain_until: retainUntilFor(new Date()),
     }, 'return=representation');
     const row = Array.isArray(inserted) ? inserted[0] : null;
     if (!row?.id) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');

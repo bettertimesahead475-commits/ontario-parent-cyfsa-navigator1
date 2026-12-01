@@ -2,14 +2,15 @@
  * Browser side of analyzer-to-workspace synchronization.
  *
  * Called when a Basic Review or Forensic Deep Scan completes. It only reads what the analysis already
- * produced (the report and the extracted text). It never calls a model. Failures are queued and retried
- * later; the server is idempotent, so a retry cannot duplicate points.
+ * produced (the report and the extracted text). It never calls a model. Delivery is queued in the durable
+ * queue (durableQueue.ts) and retried there; the server is idempotent by analysisId, so a retry cannot
+ * duplicate points. This module only prepares a payload and sends one; it keeps no queue of its own.
  */
 import { dedupeWithinAnalysis, mapAnalysisToWorkspace, stableHash } from './analysisToWorkspace';
 
 export const SELECTED_CASE_KEY = 'OPA_SELECTED_CASE_ID';
-export const SYNC_QUEUE_KEY = 'OPA_CASE_SYNC_QUEUE';
-const MAX_QUEUE = 20;
+/** Legacy localStorage queue. Read once by durableQueue to move any entries into the durable store; never written. */
+export const LEGACY_SYNC_QUEUE_KEY = 'OPA_CASE_SYNC_QUEUE';
 const DEFAULT_CASE_TITLE = 'My case';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -25,10 +26,18 @@ export interface SyncDeps {
   storage: SyncStorage;
 }
 
-export type SyncOutcome =
+export interface AnalysisSyncPayload {
+  analysisId: string;
+  mode: 'basic' | 'deep';
+  documentId: string;
+  items: unknown[];
+}
+
+export type PrepareOutcome = { status: 'ready'; payload: AnalysisSyncPayload } | { status: 'skipped'; reason: string };
+
+export type SendOutcome =
   | { status: 'synced'; caseId: string; inserted: number; duplicates: number; conflicts: number; alreadySynced: boolean }
-  | { status: 'queued'; reason: string }
-  | { status: 'skipped'; reason: string };
+  | { status: 'failed'; reason: string };
 
 /** Stable identity of a document: the same extracted text always gives the same key, across sessions. */
 export function documentKeyFor(text: string): string {
@@ -81,81 +90,38 @@ export async function resolveCase(deps: SyncDeps): Promise<string> {
   return body.matter.id;
 }
 
-function readQueue(storage: SyncStorage): { caseId: string; payload: unknown }[] {
-  try {
-    const parsed = JSON.parse(storage.get(SYNC_QUEUE_KEY) || '[]');
-    return Array.isArray(parsed) ? parsed : [];
-  } catch { return []; }
-}
-
-function writeQueue(storage: SyncStorage, queue: { caseId: string; payload: unknown }[]): void {
-  try {
-    if (queue.length === 0) storage.remove(SYNC_QUEUE_KEY);
-    else storage.set(SYNC_QUEUE_KEY, JSON.stringify(queue.slice(-MAX_QUEUE)));
-  } catch { /* storage full or blocked: the next completed analysis will sync the same points again */ }
-}
-
-async function postSync(deps: SyncDeps, caseId: string, payload: unknown): Promise<Response> {
+async function postSync(deps: SyncDeps, caseId: string, payload: AnalysisSyncPayload): Promise<Response> {
   return deps.apiFetch(`/api/workspace/cases/${encodeURIComponent(caseId)}/analysis-sync`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
   });
 }
 
-/** Retry queued syncs. Returns how many were applied. Safe to call repeatedly. */
-export async function flushSyncQueue(deps: SyncDeps): Promise<number> {
-  let applied = 0;
-  const remaining: { caseId: string; payload: unknown }[] = [];
-  for (const entry of readQueue(deps.storage)) {
-    try {
-      const res = await postSync(deps, entry.caseId, entry.payload);
-      if (res.ok) applied += 1; else remaining.push(entry);
-    } catch {
-      remaining.push(entry);
-    }
-  }
-  writeQueue(deps.storage, remaining);
-  return applied;
+/** Builds the sync payload from a completed analysis. Pure apart from hashing; never calls the network. */
+export function prepareAnalysisSync(input: { mode: 'basic' | 'deep'; report: Record<string, any>; text: string }): PrepareOutcome {
+  if (!input.text || !input.text.trim()) return { status: 'skipped', reason: 'no-extracted-text' };
+  if (looksLikeRawFile(input.text)) return { status: 'skipped', reason: 'text-not-extracted' };
+  const documentId = documentKeyFor(input.text);
+  const analysisId = `${input.mode}-${stableHash(JSON.stringify(input.report))}`;
+  const items = dedupeWithinAnalysis(
+    mapAnalysisToWorkspace(input.report, { documentId, text: input.text }, { id: analysisId, mode: input.mode }).items,
+  );
+  return { status: 'ready', payload: { analysisId, mode: input.mode, documentId, items } };
 }
 
 /**
- * Apply one completed analysis to the selected case. Returns what happened; never throws, so the
- * analyzer's own report display is never affected.
+ * Sends one prepared payload to the selected case. Never throws. A 404 means the stored case belongs to
+ * another account, so the case is chosen again once.
  */
-export async function syncCompletedAnalysis(
-  input: { mode: 'basic' | 'deep'; report: Record<string, any>; text: string },
-  deps: SyncDeps,
-): Promise<SyncOutcome> {
+export async function sendAnalysisSync(payload: AnalysisSyncPayload, deps: SyncDeps): Promise<SendOutcome> {
   try {
-    if (!input.text || !input.text.trim()) return { status: 'skipped', reason: 'no-extracted-text' };
-    if (looksLikeRawFile(input.text)) return { status: 'skipped', reason: 'text-not-extracted' };
-
-    const documentId = documentKeyFor(input.text);
-    const analysisId = `${input.mode}-${stableHash(JSON.stringify(input.report))}`;
-    const items = dedupeWithinAnalysis(
-      mapAnalysisToWorkspace(input.report, { documentId, text: input.text }, { id: analysisId, mode: input.mode }).items,
-    );
-    const payload = { analysisId, mode: input.mode, documentId, items };
-
-    // Earlier failures go first, so the queue drains in order.
-    await flushSyncQueue(deps);
-
-    let caseId: string;
-    try {
-      caseId = await resolveCase(deps);
-    } catch {
-      return { status: 'queued', reason: 'case-unavailable' };
-    }
+    let caseId = await resolveCase(deps);
     let res = await postSync(deps, caseId, payload);
     if (res.status === 404) {
-      // The stored case is not this account's (for example, another account used this browser).
       writeSelectedCaseId(deps.storage, '');
       caseId = await resolveCase(deps);
       res = await postSync(deps, caseId, payload);
     }
-    if (!res.ok) {
-      writeQueue(deps.storage, [...readQueue(deps.storage), { caseId, payload }]);
-      return { status: 'queued', reason: `sync-${res.status}` };
-    }
+    if (!res.ok) return { status: 'failed', reason: `http-${res.status}` };
     const body = await jsonOf(res);
     return {
       status: 'synced',
@@ -165,22 +131,17 @@ export async function syncCompletedAnalysis(
       conflicts: Number(body?.conflicts ?? 0),
       alreadySynced: Boolean(body?.alreadySynced),
     };
-  } catch {
-    return { status: 'queued', reason: 'network' };
+  } catch (error) {
+    return { status: 'failed', reason: error instanceof Error && error.message === 'case-unavailable' ? 'case-unavailable' : 'network' };
   }
 }
 
-/** localStorage adapter for the sync. Every call is guarded, so a blocked storage never breaks an analysis. */
+/** localStorage adapter for the selected-case key. Every call is guarded, so blocked storage never breaks an analysis. */
 export const browserSyncStorage: SyncStorage = {
   get: key => (typeof localStorage === 'undefined' ? null : localStorage.getItem(key)),
   set: (key, value) => { if (typeof localStorage !== 'undefined') localStorage.setItem(key, value); },
   remove: key => { if (typeof localStorage !== 'undefined') localStorage.removeItem(key); },
 };
-
-/** Fire-and-forget entry point for the analyzer. It never awaits, never throws, and changes no analysis state. */
-export function syncAnalysisToWorkspace(input: { mode: 'basic' | 'deep'; report: Record<string, any>; text: string }, fetcher: Fetch): void {
-  void syncCompletedAnalysis(input, { apiFetch: fetcher, storage: browserSyncStorage }).catch(() => undefined);
-}
 
 const ATTACHABLE_TYPES = new Set(['application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
@@ -234,4 +195,3 @@ export async function attachOriginalDocument(
     return { status: 'failed', reason: 'unexpected' };
   }
 }
-

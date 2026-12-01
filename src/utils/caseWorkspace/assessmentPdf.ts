@@ -1,11 +1,13 @@
 /**
- * Native PDF for a case assessment (parent view or professional brief), built with pdf-lib, which the
- * project already depends on. Pure: no network and no DOM. Text is wrapped and paginated here.
+ * Native PDF for a case assessment (parent view or professional brief), built with pdf-lib and an embedded
+ * Unicode font (Liberation Sans, public/fonts, licensed under the Liberation Fonts licence). Text is never
+ * converted to look-alike ASCII: quotations, names, punctuation and legal references are drawn as written.
  *
- * Standard PDF fonts only cover WinAnsi characters, so text is first mapped to that set: typographic quotes
- * and dashes become ASCII, and anything else outside it becomes "?". Words are never dropped.
+ * A character the font has no glyph for is written as a visible code such as [U+4E2D] so the reader can see
+ * that something was not drawn. It is never silently replaced. Pure: no DOM; font bytes are passed in.
  */
-import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
+import fontkit from "@pdf-lib/fontkit";
 import { ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, type CaseAssessmentView } from "./assessmentExport";
 
 const PAGE_W = 595;
@@ -14,24 +16,40 @@ const MARGIN = 50;
 const BOTTOM = 60;
 const WIDTH = PAGE_W - MARGIN * 2;
 
-/** Maps text to characters the standard fonts can draw. Exported for tests. */
-export function toWinAnsi(text: string): string {
-  const mapped = text
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/[–—]/g, "-")
-    .replace(/…/g, "...")
-    .replace(/[\t\r\n]+/g, " ");
-  return Array.from(mapped, ch => {
-    const code = ch.codePointAt(0) ?? 0;
-    return (code >= 0x20 && code <= 0x7e) || (code >= 0xa0 && code <= 0xff) ? ch : "?";
-  }).join("");
+export const PDF_FONT_URLS = { regular: "/fonts/LiberationSans-Regular.ttf", bold: "/fonts/LiberationSans-Bold.ttf" } as const;
+
+export interface PdfFontBytes { regular: Uint8Array; bold: Uint8Array }
+
+/** Loads the bundled fonts. Throws if either cannot be loaded, so a PDF is never produced with missing fonts. */
+export async function loadPdfFonts(fetcher: typeof fetch = fetch): Promise<PdfFontBytes> {
+  const load = async (url: string) => {
+    const res = await fetcher(url);
+    if (!res.ok) throw new Error(`Font unavailable: ${url}`);
+    return new Uint8Array(await res.arrayBuffer());
+  };
+  return { regular: await load(PDF_FONT_URLS.regular), bold: await load(PDF_FONT_URLS.bold) };
+}
+
+/**
+ * Keeps every character the font can draw, unchanged. Control characters become spaces (layout only). Any other
+ * character without a glyph becomes a visible [U+XXXX] code. Exported for tests.
+ */
+export function prepareText(text: string, hasGlyph: (codePoint: number) => boolean): string {
+  let out = "";
+  for (const ch of text) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp === 0x0a || cp === 0x0d || cp === 0x09) out += " ";
+    else if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) out += " ";
+    else if (hasGlyph(cp)) out += ch;
+    else out += `[U+${cp.toString(16).toUpperCase().padStart(4, "0")}]`;
+  }
+  return out;
 }
 
 /** Greedy word wrap by measured width. A single word longer than the line is broken by characters. */
 export function wrapText(text: string, font: PDFFont, size: number, maxWidth: number): string[] {
   const lines: string[] = [];
-  for (const paragraph of toWinAnsi(text).split("\n")) {
+  for (const paragraph of text.split(/\r?\n/)) {
     let line = "";
     for (const word of paragraph.split(/\s+/).filter(Boolean)) {
       const candidate = line ? `${line} ${word}` : word;
@@ -51,12 +69,20 @@ export function wrapText(text: string, font: PDFFont, size: number, maxWidth: nu
   return lines;
 }
 
-export async function renderCaseAssessmentPdf(view: CaseAssessmentView, kind: "parent" | "professional"): Promise<Uint8Array> {
+export async function renderCaseAssessmentPdf(
+  view: CaseAssessmentView,
+  kind: "parent" | "professional",
+  fonts: PdfFontBytes,
+): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
+  doc.registerFontkit(fontkit);
   doc.setTitle(kind === "parent" ? "Case assessment: parent view" : "Case assessment: professional brief");
   doc.setProducer("CYFSA Navigator");
-  const font = await doc.embedFont(StandardFonts.Helvetica);
-  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  doc.setLanguage("en-CA");
+  const font = await doc.embedFont(fonts.regular, { subset: true });
+  const bold = await doc.embedFont(fonts.bold, { subset: true });
+  const parsed = fontkit.create(fonts.regular) as unknown as { hasGlyphForCodePoint: (cp: number) => boolean };
+  const t = (text: string) => prepareText(text, cp => parsed.hasGlyphForCodePoint(cp));
 
   let page: PDFPage = doc.addPage([PAGE_W, PAGE_H]);
   let y = PAGE_H - MARGIN;
@@ -68,7 +94,7 @@ export async function renderCaseAssessmentPdf(view: CaseAssessmentView, kind: "p
     }
   };
   const write = (text: string, size: number, f: PDFFont = font, indent = 0, after = 4) => {
-    for (const line of wrapText(text, f, size, WIDTH - indent)) {
+    for (const line of wrapText(t(text), f, size, WIDTH - indent)) {
       ensure(size * 1.4);
       if (line) page.drawText(line, { x: MARGIN + indent, y: y - size, size, font: f, color: rgb(0.07, 0.09, 0.15) });
       y -= size * 1.4;
@@ -82,19 +108,19 @@ export async function renderCaseAssessmentPdf(view: CaseAssessmentView, kind: "p
   if (view.unpaginated.length) write(`Page numbers unavailable for: ${view.unpaginated.join(", ")}. Shown as page 1.`, 10);
   y -= 6;
 
-  const sections = kind === "parent"
-    ? view.parent.sections.map(s => ({ category: s.category, entries: s.entries }))
-    : view.professional;
-
-  for (const section of sections) {
-    write(CASE_ASSESSMENT_LABELS[section.category], 12, bold, 0, 4);
-    if (kind === "parent") {
-      for (const e of view.parent.sections.find(s => s.category === section.category)!.entries) {
+  if (kind === "parent") {
+    for (const section of view.parent.sections) {
+      write(CASE_ASSESSMENT_LABELS[section.category], 12, bold, 0, 4);
+      for (const e of section.entries) {
         write(`- ${e.text} (${e.basis})`, 10, font, 10, 1);
         write(e.references.join("; "), 8, font, 22, 6);
       }
-    } else {
-      for (const e of (section as { entries: CaseAssessmentView["professional"][number]["entries"] }).entries) {
+      y -= 4;
+    }
+  } else {
+    for (const section of view.professional) {
+      write(CASE_ASSESSMENT_LABELS[section.category], 12, bold, 0, 4);
+      for (const e of section.entries) {
         write(`- ${e.text} (${e.basis})`, 10, font, 10, 2);
         if (e.quote) write(`Quote: "${e.quote}"`, 9, font, 22, 2);
         for (const s of e.sources) {
@@ -102,8 +128,8 @@ export async function renderCaseAssessmentPdf(view: CaseAssessmentView, kind: "p
           write(s.text, 8, font, 22, 6);
         }
       }
+      y -= 4;
     }
-    y -= 4;
   }
 
   y -= 8;

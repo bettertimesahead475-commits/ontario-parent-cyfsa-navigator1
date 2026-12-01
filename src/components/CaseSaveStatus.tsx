@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from "react";
 import { apiFetch } from "../utils/api";
-import { defaultJobStore, flushAttachments, retryFailedAttachments, type FlushResult, type JobStore } from "../utils/caseWorkspace/durableQueue";
+import { defaultJobStore, flushQueue, retryFailedJobs, type FlushResult, type JobStore } from "../utils/caseWorkspace/durableQueue";
 import { browserSyncStorage } from "../utils/caseWorkspace/syncClient";
 
 const EMPTY: FlushResult = { saved: 0, waiting: 0, failed: 0 };
@@ -15,7 +15,7 @@ export default function CaseSaveStatus() {
   async function flush(current: JobStore) {
     setBusy(true);
     try {
-      setCounts(await flushAttachments(current, { apiFetch, storage: browserSyncStorage }));
+      setCounts(await flushQueue(current, { apiFetch, storage: browserSyncStorage }));
     } finally {
       setBusy(false);
     }
@@ -41,12 +41,12 @@ export default function CaseSaveStatus() {
   return (
     <section aria-label="Document save status" className="mb-4 rounded-lg border border-slate-200 bg-white p-3 text-sm space-y-2">
       {failed > 0 && <p role="alert">
-        {failed} document{failed === 1 ? "" : "s"} could not be saved to your case.{" "}
+        {failed} item{failed === 1 ? "" : "s"} from your documents could not be saved to your case. Nothing has been deleted; the items are kept here.{" "}
         <button type="button" disabled={busy} className="underline font-semibold"
-          onClick={async () => { await retryFailedAttachments(store); await flush(store); }}>Retry</button>
+          onClick={async () => { await retryFailedJobs(store); await flush(store); }}>Retry</button>
       </p>}
-      {waiting > 0 && <p role="status">Saving {waiting} document{waiting === 1 ? "" : "s"} to your case. They will be retried automatically.</p>}
-      {waiting === 0 && failed === 0 && saved > 0 && <p role="status">Documents are saved to your case.</p>}
+      {waiting > 0 && <p role="status">Saving {waiting} item{waiting === 1 ? "" : "s"} to your case. They will be retried automatically.</p>}
+      {waiting === 0 && failed === 0 && saved > 0 && <p role="status">Your documents and analysis results are saved to your case.</p>}
       {!durable && <p>This browser cannot keep documents waiting across a reload. Keep this page open until they are saved.</p>}
     </section>
   );

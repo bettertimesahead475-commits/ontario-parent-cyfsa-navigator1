@@ -8,12 +8,11 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 const MATTER = { id: "11111111-1111-4111-8111-111111111111", title: "Synthetic matter" };
 type Reply = { ok: boolean; body: unknown };
 let matterReply: Reply = { ok: true, body: { report: null } };
-let generateReply: Reply = { ok: true, body: { report: null } };
-const apiFetch = vi.fn(async (url: string, init?: { method?: string }) => {
-  const reply = !url.includes("matterId=") ? { ok: true, body: { matters: [MATTER] } } : init?.method === "POST" ? generateReply : matterReply;
+const apiFetch = vi.fn(async (url: string) => {
+  const reply = !url.includes("matterId=") ? { ok: true, body: { matters: [MATTER] } } : matterReply;
   return { ok: reply.ok, json: async () => reply.body };
 });
-vi.mock("../utils/api", () => ({ apiFetch: (url: string, init?: { method?: string }) => apiFetch(url, init) }));
+vi.mock("../utils/api", () => ({ apiFetch: (url: string) => apiFetch(url) }));
 const { default: FinalCaseAssessment } = await import("./FinalCaseAssessment");
 
 afterEach(() => cleanup());
@@ -25,29 +24,33 @@ async function openMatter() {
   fireEvent.change(await screen.findByLabelText("Assessment matter"), { target: { value: MATTER.id } });
 }
 
-describe("Final Case Assessment empty and error states", () => {
-  it("says when a matter has no saved report yet instead of showing nothing", async () => {
+describe("Earlier Final Case Assessment: empty and error states (read-only)", () => {
+  it("says when a matter has no earlier report, instead of showing nothing", async () => {
     matterReply = { ok: true, body: { report: null } };
     await openMatter();
-    expect((await screen.findByRole("status")).textContent).toContain("No saved report for this matter yet");
+    expect((await screen.findByRole("status")).textContent).toContain("No earlier assessment is saved for this matter.");
   });
 
   it("explains a known API error code in plain words, with no doubled full stop", async () => {
-    matterReply = { ok: true, body: { report: null } };
-    generateReply = { ok: false, body: { code: "MISSING_SOURCE_DOCUMENTS", error: "MISSING SOURCE DOCUMENTS", retryable: false } };
+    matterReply = { ok: false, body: { code: "INDIVIDUAL_CASE_ACCESS_REQUIRED", error: "INDIVIDUAL CASE ACCESS REQUIRED", retryable: false } };
     await openMatter();
-    await screen.findByRole("status");
-    fireEvent.click(screen.getByRole("button", { name: "Generate assessment / retry" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Add at least one text document to this matter before generating the assessment. Your saved documents remain available.");
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(alert.textContent).toBe("Your saved reports need active Individual Case Access.");
   });
 
   it("falls back to the server's wording for an unknown code", async () => {
-    generateReply = { ok: false, body: { code: "SOMETHING_NEW", error: "Assessment could not be completed. Retry safely." } };
+    matterReply = { ok: false, body: { code: "SOMETHING_NEW", error: "Assessment could not be completed. Retry safely." } };
     await openMatter();
-    fireEvent.click(await screen.findByRole("button", { name: "Generate assessment / retry" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Assessment could not be completed. Retry safely. Your saved documents remain available.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Assessment could not be completed. Retry safely.");
+  });
+
+  it("points to the Case Workspace for new assessments, and offers no generate or upload control", async () => {
+    matterReply = { ok: true, body: { report: null } };
+    await openMatter();
+    await screen.findByRole("status");
+    expect(screen.queryByRole("button", { name: /generate/i })).toBeNull();
+    expect(screen.queryByLabelText("Add a text document to this matter")).toBeNull();
+    expect(screen.getByRole("link", { name: "Case Workspace" }).getAttribute("href")).toBe("/case-workspace");
   });
 
   it("does not print an invalid date or a blank source when saved values are missing", async () => {

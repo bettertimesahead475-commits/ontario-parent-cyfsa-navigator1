@@ -3,7 +3,7 @@ import { apiFetch } from "../utils/api";
 import {
   ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, renderCaseAssessmentHtml, type CaseAssessmentView,
 } from "../utils/caseWorkspace/assessmentExport";
-import { renderCaseAssessmentPdf } from "../utils/caseWorkspace/assessmentPdf";
+import { loadPdfFonts, renderCaseAssessmentPdf } from "../utils/caseWorkspace/assessmentPdf";
 
 /** Case-wide assessment from the case's own stored documents. Nothing loads or charges until the user asks. */
 export default function CaseAssessmentPanel({ matterId }: { matterId: string }) {
@@ -69,10 +69,11 @@ export default function CaseAssessmentPanel({ matterId }: { matterId: string }) 
     if (!view) return;
     setError("");
     try {
-      const bytes = await renderCaseAssessmentPdf(view, mode);
+      const fonts = await loadPdfFonts();
+      const bytes = await renderCaseAssessmentPdf(view, mode, fonts);
       saveBlob(new Blob([bytes], { type: "application/pdf" }), `case-assessment-${mode}.pdf`);
     } catch {
-      setError("The PDF could not be prepared. Nothing was downloaded. Try again, or download the HTML copy.");
+      setError("The PDF could not be prepared. Nothing was downloaded. Try again, or download the HTML copy, which contains the same text.");
     }
   }
 

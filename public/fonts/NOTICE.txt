@@ -1,0 +1,10 @@
+Third-party fonts in this directory
+
+LiberationSans-Regular.ttf and LiberationSans-Bold.ttf
+  Font family: Liberation Sans (Regular and Bold).
+  Copied from the pdfjs-dist standard_fonts directory (npm package pdfjs-dist, version in package-lock.json).
+  Used to embed Unicode text in generated PDF reports (pdf-lib with @pdf-lib/fontkit, subset embedding).
+
+Licence: Liberation Fonts licence (see the licence text supplied with the font files).
+STATUS: The full licence text must be copied into this directory as LICENSE-Liberation.txt and checked by the owner
+before release. This notice does not reproduce the licence and has not been independently verified.

@@ -1,9 +1,9 @@
 /**
- * Offline tests for the case-document retention sweep and the upload date it depends on. PostgREST and the
- * object store are fakes; no network, no real storage.
+ * Offline tests for the case-document retention sweep. Destructive enforcement is disabled by default and no
+ * retention period is applied at upload. PostgREST and the object store are fakes; no network, no real storage.
  */
 import { describe, expect, it, vi } from "vitest";
-import { CASE_DOCUMENT_RETENTION_DAYS, retainUntilFor, uploadDocument, type ObjectStore } from "../functions/api/_case-documents";
+import { uploadDocument, type ObjectStore } from "../functions/api/_case-documents";
 import { createRest } from "../functions/api/_parent-cases";
 import { runRetentionSweep } from "../functions/api/_case-retention";
 
@@ -36,7 +36,7 @@ function fakeDb(seed: Record<string, Row[]>) {
     const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
     if (method === "GET") return json(rows.filter(matches));
     if (method === "PATCH") { const hit = rows.filter(matches); hit.forEach(r => Object.assign(r, body)); return json(hit); }
-    if (method === "DELETE") { const keep = rows.filter(r => !matches(r)); tables[table] = keep; return json([]); }
+    if (method === "DELETE") { tables[table] = rows.filter(r => !matches(r)); return json([]); }
     if (method === "POST") { const created = { id: `new-${rows.length + 1}`, ...body }; rows.push(created); return json([created], 201); }
     return json({}, 405);
   });
@@ -54,16 +54,17 @@ function fakeStore(failOn?: string): ObjectStore & { remove: ReturnType<typeof v
 const doc = (over: Row) => ({
   matter_id: MATTER, account_id: ACC, filename: "Synthetic.txt", mime_type: "text/plain", size_bytes: 10,
   sha256: "a".repeat(64), storage_path: "orig/x", text_storage_path: "text/x", created_at: "2025-11-01T00:00:00.000Z",
-  retain_until: "2026-11-01T00:00:00.000Z", deleted_at: null, ...over,
+  retain_until: null, deleted_at: null, ...over,
 });
 
+/** Synthetic rows: one past a (hypothetical, approved) retain_until, one not yet due, one with no date, one deleted. */
 function seededDb() {
   return fakeDb({
     navigator_case_documents: [
-      { id: "doc-old", ...doc({ storage_path: "orig/doc-old", text_storage_path: "text/doc-old" }) },
-      { id: "doc-new", ...doc({ storage_path: "orig/doc-new", text_storage_path: "text/doc-new", created_at: "2026-11-20T00:00:00.000Z", retain_until: "2027-11-20T00:00:00.000Z", sha256: "b".repeat(64) }) },
-      { id: "doc-legacy", ...doc({ storage_path: "orig/doc-legacy", text_storage_path: null, created_at: "2026-11-01T00:00:00.000Z", retain_until: null, sha256: "c".repeat(64) }) },
-      { id: "doc-gone", ...doc({ storage_path: "orig/doc-gone", text_storage_path: null, deleted_at: "2026-11-02T00:00:00.000Z", sha256: "d".repeat(64) }) },
+      { id: "doc-old", ...doc({ storage_path: "orig/doc-old", text_storage_path: "text/doc-old", retain_until: "2026-11-01T00:00:00.000Z" }) },
+      { id: "doc-new", ...doc({ storage_path: "orig/doc-new", text_storage_path: "text/doc-new", retain_until: "2027-11-20T00:00:00.000Z", sha256: "b".repeat(64) }) },
+      { id: "doc-undated", ...doc({ storage_path: "orig/doc-undated", text_storage_path: null, sha256: "c".repeat(64) }) },
+      { id: "doc-gone", ...doc({ storage_path: "orig/doc-gone", retain_until: "2026-11-01T00:00:00.000Z", deleted_at: "2026-11-02T00:00:00.000Z", sha256: "d".repeat(64) }) },
     ],
     navigator_case_items: [
       { id: "i1", matter_id: MATTER, account_id: ACC, document_id: "doc-old", analysis_id: "a1" },
@@ -76,12 +77,31 @@ function seededDb() {
   });
 }
 
-describe("case document retention sweep", () => {
-  it("removes an expired document with its bytes, derived points and sync record, and keeps the others", async () => {
+describe("case document retention sweep: enforcement disabled by default", () => {
+  it("makes no requests and removes nothing when enforce is not passed", async () => {
     const db = seededDb();
     const store = fakeStore();
     const result = await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store, now: NOW });
-    expect(result).toEqual({ backfilled: 1, removed: 1, failed: 0 });
+    expect(result).toEqual({ enforced: false, removed: 0, failed: 0 });
+    expect(db.fetcher).not.toHaveBeenCalled();
+    expect(store.remove).not.toHaveBeenCalled();
+  });
+
+  it("does not remove an expired document when enforce is false", async () => {
+    const db = seededDb();
+    const store = fakeStore();
+    await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store, now: NOW, enforce: false });
+    expect(store.remove).not.toHaveBeenCalled();
+    expect(db.tables.navigator_case_documents.find(d => d.id === "doc-old")?.deleted_at).toBeNull();
+  });
+});
+
+describe("case document retention sweep: gated enforcement path (for a future approved policy)", () => {
+  it("removes an expired document with its bytes, derived points and sync record, and keeps the others", async () => {
+    const db = seededDb();
+    const store = fakeStore();
+    const result = await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store, now: NOW, enforce: true });
+    expect(result).toEqual({ enforced: true, removed: 1, failed: 0 });
     expect(store.remove).toHaveBeenCalledWith(["orig/doc-old", "text/doc-old"]);
     const docs = db.tables.navigator_case_documents;
     expect(docs.find(d => d.id === "doc-old")?.deleted_at).toBeTruthy();
@@ -90,20 +110,20 @@ describe("case document retention sweep", () => {
     expect(db.tables.navigator_case_analysis_syncs.map(s => s.analysis_id)).toEqual(["a2"]);
   });
 
-  it("gives a legacy document a retention date counted from its upload, and does not remove it early", async () => {
+  it("never removes a document with no retention date, even when enforcement is on", async () => {
     const db = seededDb();
-    await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store: fakeStore(), now: NOW });
-    const legacy = db.tables.navigator_case_documents.find(d => d.id === "doc-legacy")!;
-    expect(legacy.retain_until).toBe(retainUntilFor(new Date("2026-11-01T00:00:00.000Z")));
-    expect(legacy.deleted_at).toBeNull();
+    const store = fakeStore();
+    await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store, now: NOW, enforce: true });
+    expect(store.remove.mock.calls.flat(2)).not.toContain("orig/doc-undated");
+    expect(db.tables.navigator_case_documents.find(d => d.id === "doc-undated")?.deleted_at).toBeNull();
   });
 
-  it("keeps the record when its bytes cannot be removed, and the next sweep retries it", async () => {
+  it("keeps the record when its bytes cannot be removed, and the next run retries it", async () => {
     const db = seededDb();
-    const failing = await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store: fakeStore("orig/doc-old"), now: NOW });
+    const failing = await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store: fakeStore("orig/doc-old"), now: NOW, enforce: true });
     expect(failing.failed).toBe(1);
     expect(db.tables.navigator_case_documents.find(d => d.id === "doc-old")?.deleted_at).toBeNull();
-    const retry = await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store: fakeStore(), now: NOW });
+    const retry = await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store: fakeStore(), now: NOW, enforce: true });
     expect(retry.removed).toBe(1);
     expect(db.tables.navigator_case_documents.find(d => d.id === "doc-old")?.deleted_at).toBeTruthy();
   });
@@ -111,30 +131,21 @@ describe("case document retention sweep", () => {
   it("ignores documents the parent already deleted", async () => {
     const db = seededDb();
     const store = fakeStore();
-    await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store, now: NOW });
+    await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store, now: NOW, enforce: true });
     expect(store.remove.mock.calls.flat(2)).not.toContain("orig/doc-gone");
-  });
-
-  it("does nothing when no document is due, and logs no document content", async () => {
-    const db = fakeDb({ navigator_case_documents: [] });
-    const result = await runRetentionSweep(ENV, { fetcher: db.fetcher as unknown as typeof fetch, store: fakeStore(), now: NOW });
-    expect(result).toEqual({ backfilled: 0, removed: 0, failed: 0 });
   });
 });
 
-describe("retention date at upload", () => {
-  it("is set to the configured number of days after the upload", async () => {
-    expect(CASE_DOCUMENT_RETENTION_DAYS).toBe(365);
+describe("retention at upload", () => {
+  it("does not set any retention date when a document is uploaded", async () => {
     const db = fakeDb({ navigator_case_documents: [] });
     const rest = createRest(ENV, db.fetcher as unknown as typeof fetch);
-    const before = Date.now();
     const body = Buffer.from("Synthetic statement for the case.", "utf8").toString("base64");
     const result = await uploadDocument(rest, fakeStore(), "uid-owner", null, MATTER, {
       filename: "Synthetic.txt", mimeType: "text/plain", contentBase64: body, extractedText: "Synthetic statement for the case.",
     });
     expect(result.duplicate).toBe(false);
     const stored = db.tables.navigator_case_documents[0];
-    const days = (new Date(stored.retain_until).getTime() - before) / 86_400_000;
-    expect(Math.round(days)).toBe(365);
+    expect("retain_until" in stored).toBe(false);
   });
 });

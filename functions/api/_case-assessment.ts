@@ -116,6 +116,29 @@ async function setRow(rest: Rest, accountId: string, rowId: string, patch: Recor
     { ...patch, updated_at: new Date().toISOString() }, 'return=representation');
 }
 
+/** Moves a row only from the status it is expected to hold. Returns whether this call made the move. */
+async function moveRow(rest: Rest, accountId: string, rowId: string, from: string, patch: Record<string, unknown>): Promise<boolean> {
+  const won = await rest('PATCH',
+    `navigator_case_assessments?id=eq.${rowId}&account_id=eq.${accountId}&status=eq.${from}&select=id`,
+    { ...patch, updated_at: new Date().toISOString() }, 'return=representation');
+  return Array.isArray(won) && won.length === 1;
+}
+
+/**
+ * Settles the credit of a saved report (status generated). The report is never regenerated. The ledger's
+ * finalize takes the credit at most once; the row then moves generated -> completed by compare-and-set, so
+ * concurrent readers record it once. A reservation that was released or is missing means no credit was taken,
+ * so the saved report is still delivered. Returns 'pending' only while the ledger cannot answer.
+ */
+async function settleGenerated(
+  rest: Rest, accountId: string, row: { id: string; session_id?: string | null; request_id?: string | null }, rpc: CreditRpc,
+): Promise<'completed' | 'pending'> {
+  const settled = await finalizePaidReservation(row.session_id ?? '', row.request_id ?? '', rpc);
+  if (settled.status === 'unavailable') return 'pending';
+  await moveRow(rest, accountId, row.id, 'generated', { status: 'completed' });
+  return 'completed';
+}
+
 const inProgress = () => new CaseError(409, 'ASSESSMENT_IN_PROGRESS', 'This assessment is already being prepared. Check again shortly.');
 
 /**
@@ -221,15 +244,24 @@ export async function handleRequestCaseAssessment(
     // Saved but not yet settled: settle it. Never regenerate.
     if (latest?.status === 'generated' && latest.report) {
       rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
-      const settled = await finalizePaidReservation(latest.session_id ?? '', latest.request_id ?? '', rpc);
-      if (settled.status !== 'consumed') {
+      const state = await settleGenerated(rest, accountId, latest as { id: string; session_id?: string; request_id?: string }, rpc);
+      if (state !== 'completed') {
         throw new CaseError(503, 'ACCOUNTING_PENDING', 'Your report is ready. Confirming it. Please try again shortly.');
       }
-      await setRow(rest, accountId, latest.id, { status: 'completed' });
       return reply({ reused: true, ...views(latest.report) });
     }
     // Another request is working on this now, and its claim has not gone stale.
     if (latest?.status === 'running' && Date.now() - Date.parse(latest.updated_at) < STALE_CLAIM_MS) throw inProgress();
+
+    // A stale claim may still hold a reservation from an attempt that stopped part way. Release it before the
+    // new attempt reserves, so no one holds two units. If the release cannot be confirmed, do not reclaim.
+    if (latest?.status === 'running' && latest.reservation_id) {
+      rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
+      const released = await releasePaidReservation(latest.session_id ?? '', latest.request_id ?? '', latest.reservation_id, rpc);
+      if (released.status === 'unavailable') {
+        throw new CaseError(503, 'ALLOWANCE_UNAVAILABLE', 'An earlier attempt could not be closed yet. Nothing was charged. Try again shortly.');
+      }
+    }
 
     // 1. Claim the attempt (no credit yet).
     const rowId = await claimAttempt(rest, accountId, matterId, digest, latest, { requestId, sessionId, sourceCount: packet.sources.length });
@@ -271,11 +303,10 @@ export async function handleRequestCaseAssessment(
     const report: StoredReport = { matterId, createdAt: new Date().toISOString(), sections, packet, documentsWithoutText: withoutText };
     await setRow(rest, accountId, rowId, { status: 'generated', report });
     generated = true;
-    const settled = await finalizePaidReservation(sessionId, requestId, rpc);
-    if (settled.status !== 'consumed') {
+    const state = await settleGenerated(rest, accountId, { id: rowId, session_id: sessionId, request_id: requestId }, rpc);
+    if (state !== 'completed') {
       throw new CaseError(503, 'ACCOUNTING_PENDING', 'Your report is ready. Confirming it. Please try again shortly.');
     }
-    await setRow(rest, accountId, rowId, { status: 'completed' });
     return reply({ reused: false, ...views(report) });
   } catch (error) {
     if (claim && rest && !generated) {
@@ -302,11 +333,19 @@ export async function handleGetCaseAssessment(
     const rest = createRest(env, fetcher);
     const account = await resolveActiveAccount(rest, auth.uid, auth.email ?? null);
     await requireOwnedMatter(rest, account.id, matterId);
+    // A saved report is shown even while its credit is still being confirmed, so a failed settlement never hides
+    // a report the customer has already paid for. Settling it here is the same idempotent step a retry would take.
     const rows = await rest('GET',
-      `navigator_case_assessments?select=report,updated_at&matter_id=eq.${matterId}&account_id=eq.${account.id}&status=eq.completed&order=updated_at.desc&limit=1`);
+      `navigator_case_assessments?select=*&matter_id=eq.${matterId}&account_id=eq.${account.id}&status=in.(completed,generated)&order=updated_at.desc&limit=1`);
     if (!Array.isArray(rows)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
-    const report = rows[0]?.report as StoredReport | undefined;
-    return reply(report ? { reused: true, ...views(report) } : { report: null });
+    const row = rows[0] as (Row & { report?: StoredReport; status: string }) | undefined;
+    if (!row?.report) return reply({ report: null });
+    if (row.status === 'generated') {
+      const rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
+      const state = await settleGenerated(rest, account.id, row as { id: string; session_id?: string; request_id?: string }, rpc);
+      return reply({ reused: true, pendingSettlement: state !== 'completed', ...views(row.report) });
+    }
+    return reply({ reused: true, ...views(row.report) });
   } catch (error) {
     return fail(error);
   }

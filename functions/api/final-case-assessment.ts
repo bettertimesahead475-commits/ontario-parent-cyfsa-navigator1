@@ -244,4 +244,17 @@ export async function handleAssessment(request: Request, env: AnalyzerEnv, deps:
     return reply({ code: known ? error.code : 'ASSESSMENT_UNAVAILABLE', error: known ? error.code.replace(/_/g, ' ') : 'Assessment could not be completed. Retry safely.', retryable: !known || error.status >= 500 }, known ? error.status : 503);
   }
 }
-export const onRequest = ({ request, env }: { request: Request; env: AnalyzerEnv }) => handleAssessment(request, env);
+/**
+ * The public route. Writes (creating a matter, uploading sources, generating) moved to the Case Workspace
+ * assessment, which is the only paid generation path. This route still answers reads of saved reports for
+ * entitled customers, so earlier reports stay available. A refused write reserves and charges nothing.
+ */
+export const onRequest = ({ request, env }: { request: Request; env: AnalyzerEnv }) => {
+  if (request.method === 'POST') {
+    return Response.json({
+      code: 'ASSESSMENT_MOVED_TO_WORKSPACE',
+      error: 'Final Case Assessments are now made in your Case Workspace. Your saved reports stay available here. Nothing was charged.',
+    }, { status: 410, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+  }
+  return handleAssessment(request, env);
+};

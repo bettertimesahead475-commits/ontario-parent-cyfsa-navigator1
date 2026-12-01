@@ -86,8 +86,10 @@ assumed to be production in the repo notes.
   `NODE_OPTIONS=--no-experimental-webstorage` on Node 26: 418 files, 6,007 tests; `tsc --noEmit` clean.
 - Caveat: the fake PostgREST implements only the filters this route uses. Verify the `or=(...)` claim
   filter and the unique insert against the staging project before release.
-- Caveat: `finalizePaidReservation` returning `missing` or `released` for a saved report leaves the row in
-  `generated` with a 503 retry. Needs an owner decision before release.
+- Superseded (2026-12-01): a saved report whose reservation is `released` or `missing` is now settled to
+  `completed` and delivered without a charge (`settleGenerated` in `functions/api/_case-assessment.ts`). Only an
+  `unavailable` settlement keeps the row `generated` (503). This is an owner decision: see
+  `engineering/PRODUCTION_READINESS.md`, open item 5.
 
 ## Recent commits (this branch)
 - `a538b82` fix migration sha256 check; PGlite migration tests
@@ -95,3 +97,32 @@ assumed to be production in the repo notes.
 - `233cbba` attach originals, page text, deletion cascade, assessment model
 - `f5b9ed8` withdraw unverified e-Laws anchors
 - `eb0ac88` readiness report (not ready)
+
+## Parent-report recovery directive (f9e3), 2026-12-01
+Offline work for items 1-10 is complete on this branch. Nothing is deployed, migrated, or tested with paid AI.
+Full status, evidence and owner decisions: `engineering/PRODUCTION_READINESS.md`. Retention draft:
+`engineering/RETENTION_POLICY.md`.
+
+- 1 Legacy assessment consolidated: `POST /api/final-case-assessment` returns 410 `ASSESSMENT_MOVED_TO_WORKSPACE`
+  before any lookup, credit or model call. Reads and the read-only panel remain. Tests:
+  `api/final-case-assessment-consolidation.test.ts`, `src/components/FinalCaseAssessment.*.test.tsx`.
+- 2 Settlement reconciliation: compare-and-set `generated` to `completed`; stale claims release first. Tests:
+  `api/case-assessment.test.ts` (22).
+- 3 Browser E2E: public pages checked at 375px and 1024px. Authenticated journey not built (needs a mocked
+  sign-in and mocked-AI harness).
+- 4 Analysis sync: durable IndexedDB queue with duplicate prevention, backoff, visible failure, retry, and legacy
+  localStorage migration. Tests: `src/utils/caseWorkspace/durableQueue.test.ts`, `syncClient.test.ts`.
+- 5 Retention: automatic deletion disabled (`enforce: true` required, no caller). Cron Worker removed.
+  Disclosures revised. Tests: `api/case-retention.test.ts`.
+- 6 Legal articles: withheld per the earlier decision. No change.
+- 7 Database documentation: runtime database `nxfhvebzzobegubefcda` confirmed from the deployed Worker. Pages
+  binding for `cyfsa-navigator-git-staging` is NOT verified (owner to confirm in the dashboard). No credential
+  was read or changed.
+- 8 PDF: embedded Unicode font, no ASCII conversion; unsupported glyphs shown as `[U+XXXX]`. Text layer verified;
+  raster inspection not done. Font licence text still to be confirmed (`public/fonts/NOTICE.txt`).
+- 9 Skipped tests: classified in the readiness report. Eight real-artifact form suites skip everywhere because
+  their sandbox fixtures are absent. This is an open coverage gap.
+- 10 This section and the readiness report.
+
+Open authorizations (not requested or performed): migrations `create_navigator_case_items` and
+`create_navigator_case_assessments`, storage bucket, retention enforcement, deployment, paid AI testing.

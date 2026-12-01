@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import CaseAssessmentPanel from "./CaseAssessmentPanel";
@@ -95,8 +97,19 @@ describe("CaseAssessmentPanel", () => {
     expect(screen.getByText("No warrant was produced to the respondent.")).toBeTruthy();
   });
 
-  it("downloads the chosen view as an HTML file", async () => {
+  it("downloads the chosen view as a PDF, using the bundled Unicode fonts", async () => {
     vi.mocked(apiModule.apiFetch).mockResolvedValueOnce(json(VIEW));
+    const fontFiles = new Map([
+      ["/fonts/LiberationSans-Regular.ttf", "LiberationSans-Regular.ttf"],
+      ["/fonts/LiberationSans-Bold.ttf", "LiberationSans-Bold.ttf"],
+    ]);
+    const fetched: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const file = fontFiles.get(String(url));
+      if (!file) return new Response("not found", { status: 404 });
+      fetched.push(String(url));
+      return new Response(readFileSync(resolve(process.cwd(), "public/fonts", file)));
+    }));
     const created: Blob[] = [];
     const createObjectURL = vi.fn((blob: Blob) => { created.push(blob); return "blob:synthetic"; });
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
@@ -109,10 +122,12 @@ describe("CaseAssessmentPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /download pdf \(parent view\)/i }));
 
     await waitFor(() => expect(created).toHaveLength(1));
+    expect(fetched).toEqual(["/fonts/LiberationSans-Regular.ttf", "/fonts/LiberationSans-Bold.ttf"]);
     expect(click).toHaveBeenCalled();
     expect(created[0].type).toBe("application/pdf");
     expect(created[0].size).toBeGreaterThan(500);
     click.mockRestore();
+    vi.unstubAllGlobals();
   });
 
   it("offers the HTML copy as well, for a parent who wants to open it in a browser", async () => {
