@@ -7,17 +7,18 @@
  */
 export const CYFSA_URL = "https://www.ontario.ca/laws/statute/17c14";
 export const CYFSA_CITATION = "Child, Youth and Family Services Act, 2017, S.O. 2017, c. 14, Sched. 1";
-export const SOURCES_CHECKED = "1 December 2026";
+export const SOURCES_CHECKED = "Not verified online";
 export const SOURCES_CHECKED_NOTE =
-  "checked against the official e-Laws consolidation (in force from July 1, 2026; last amendment 2025, c. 12, Sched. 1)";
+  "Quotations were compared with the copy of the Act held in the project's legal-reference folder. " +
+  "The official e-Laws page could not be read to confirm them, and its section anchors could not be confirmed. " +
+  "Each reference gives the section number and links to the statute as a whole.";
 
-/** e-Laws section anchors on the CYFSA page, read from the official page on the date above. */
-export const CYFSA_ANCHORS: Record<string, string> = {
-  "74": "BK108", "75": "BK110", "77": "BK112", "79": "BK118", "81": "BK122", "83": "BK125", "88": "BK131",
-  "90": "BK133", "98": "BK142", "100": "BK144", "101": "BK145", "102": "BK146", "104": "BK149", "105": "BK150",
-  "114": "BK162", "116": "BK164", "121": "BK170",
-};
-export const sectionUrl = (section: string) => `${CYFSA_URL}#${CYFSA_ANCHORS[section]}`;
+/**
+ * Section anchors on the CYFSA e-Laws page are NOT verified (they did not resolve when checked).
+ * Links therefore go to the statute page itself, and the section number is shown beside every link.
+ */
+export const CYFSA_ANCHORS: Record<string, string> = {};
+export const sectionUrl = (_section: string) => CYFSA_URL;
 
 export type Block =
   | { type: "h2"; text: string }

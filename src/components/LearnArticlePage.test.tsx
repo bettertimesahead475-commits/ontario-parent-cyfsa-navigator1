@@ -15,10 +15,11 @@ describe.each(LEARN_ARTICLES.map((a) => [a.slug, a] as const))("rendered article
     expect(text).not.toMatch(/\{\{|\}\}|\*\*/);
     const raw = JSON.stringify(article.blocks);
     const inline = (raw.match(/\{\{/g) ?? []).length;
-    const links = [...container.querySelectorAll<HTMLAnchorElement>('a[href^="https://www.ontario.ca/laws/statute/17c14#BK"]')];
+    const links = [...container.querySelectorAll<HTMLAnchorElement>('a[href="https://www.ontario.ca/laws/statute/17c14"]')];
     expect(links.length).toBe(inline + 1 + article.sections.length);
     for (const a of links) expect(a.rel).toContain("noopener");
     expect(text).toContain("Legal information, not legal advice");
-    expect(text).toMatch(/Sources checked against the official e-Laws consolidation/);
+    expect(text).toMatch(/Quotations were compared with the copy of the Act/);
+    expect(text).toMatch(/Official-source check: Not verified online/);
   });
 });

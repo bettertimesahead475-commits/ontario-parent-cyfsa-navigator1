@@ -58,7 +58,7 @@ export function LearnArticleView({ article }: { article: LearnArticle }) {
       <nav aria-label="Breadcrumb" className="text-sm text-slate-600"><Link href="/learn" className="text-brand-700 underline">Articles</Link></nav>
       <h1 className="mt-2 text-3xl font-bold text-slate-900">{article.h1}</h1>
       <Disclaimer />
-      <p className="mt-2 text-sm text-slate-600">Sources {SOURCES_CHECKED_NOTE} on {SOURCES_CHECKED}. Statute text: <a href={sectionUrl(article.sections[0])} target="_blank" rel="noopener noreferrer" className="text-brand-700 underline">Ontario e-Laws</a>.</p>
+      <p className="mt-2 text-sm text-slate-600">{SOURCES_CHECKED_NOTE} Official-source check: {SOURCES_CHECKED}. Statute text: <a href={sectionUrl(article.sections[0])} target="_blank" rel="noopener noreferrer" className="text-brand-700 underline">Ontario e-Laws</a>.</p>
       {article.blocks.map((b, i) => <React.Fragment key={i}><BlockView block={b} /></React.Fragment>)}
       <h2 className="mt-8 text-xl font-bold text-slate-900">Limits of this article</h2>
       <ul className="mt-3 list-disc space-y-2 pl-6 text-slate-700">{article.limits.map((t, i) => <li key={i}>{t}</li>)}</ul>
@@ -78,7 +78,7 @@ export function LearnIndexView() {
     <section className="mx-auto max-w-3xl rounded-2xl border border-slate-200 bg-white p-6 sm:p-10">
       <h1 className="text-3xl font-bold text-slate-900">{LEARN_INDEX_META.title}</h1>
       <Disclaimer />
-      <p className="mt-2 text-sm text-slate-600">Each article links every legal point to the section of the Act on Ontario e-Laws. Sources checked on {SOURCES_CHECKED}.</p>
+      <p className="mt-2 text-sm text-slate-600">Each article links every legal point to the section of the Act on Ontario e-Laws. Official-source check: {SOURCES_CHECKED}.</p>
       <ul className="mt-6 space-y-4">
         {LEARN_ARTICLES.map((a) => (
           <li key={a.slug}>
