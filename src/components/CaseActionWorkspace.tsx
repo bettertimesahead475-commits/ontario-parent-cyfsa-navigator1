@@ -9,6 +9,8 @@
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { apiFetch, safeReadJson } from "../utils/api";
+import CaseItemsPanel from "./CaseItemsPanel";
+import { browserSyncStorage, writeSelectedCaseId } from "../utils/caseWorkspace/syncClient";
 import {
   CheckCircle2,
   Clock,
@@ -292,6 +294,7 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
       }
       setMatters((prev) => [...prev, { id: data.matter.id, title: data.matter.title }]);
       setMatterId(data.matter.id);
+      writeSelectedCaseId(browserSyncStorage, data.matter.id);
       setNewCaseName("");
     } catch {
       setCaseCreateError("Your case could not be created. Please try again.");
@@ -692,7 +695,7 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
                     <select
                       id="matter-selector"
                       value={matterId}
-                      onChange={(e) => setMatterId(e.target.value)}
+                      onChange={(e) => { setMatterId(e.target.value); writeSelectedCaseId(browserSyncStorage, e.target.value); }}
                       className="bg-white border border-slate-300 text-xs rounded-lg px-2.5 py-1.5 font-medium focus:ring-2 focus:ring-brand-500 focus:outline-none"
                     >
                       {matters.map((m) => (
@@ -825,6 +828,7 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+        {matterId ? <div className="mb-6"><CaseItemsPanel matterId={matterId} /></div> : null}
         {!matterId ? (
           <div className="p-12 text-center bg-white border border-slate-200 rounded-2xl shadow-xs">
             <Shield className="w-12 h-12 text-brand-500 mx-auto mb-3" />

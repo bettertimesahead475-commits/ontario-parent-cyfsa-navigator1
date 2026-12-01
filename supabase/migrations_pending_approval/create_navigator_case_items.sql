@@ -3,11 +3,13 @@
 -- Creates:
 --   1. public.navigator_case_items         one row per analysed point, with its source location and verification
 --   2. public.navigator_case_analysis_syncs one row per (matter, analysis): a repeat sync is a no-op
+--   3. public.navigator_case_documents     original file metadata, checksum and retention; bytes stored privately
 -- Purpose: store analyzer output inside a case without re-running any analysis or model call.
 -- Duplicate prevention: unique (matter_id, fingerprint, content_hash). Same point with different wording is
 -- stored as a conflict row (conflict_of), never overwriting the earlier row.
 -- Parent notes live in parent_note and are never written by the sync path.
--- Rollback: create_navigator_case_items.down.sql (drops only these two new tables).
+-- Also creates public.navigator_case_documents (original file metadata; bytes live in a PRIVATE bucket).
+-- Rollback: create_navigator_case_items.down.sql (drops only the tables this file creates).
 
 begin;
 
@@ -56,6 +58,37 @@ create table if not exists public.navigator_case_analysis_syncs (
   created_at timestamptz not null default now(),
   primary key (matter_id, analysis_id)
 );
+
+create table if not exists public.navigator_case_documents (
+  id uuid primary key default gen_random_uuid(),
+  matter_id uuid not null references public.navigator_matters(id) on delete cascade,
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  filename text not null check (char_length(filename) between 1 and 255),
+  mime_type text not null check (mime_type in (
+    'application/pdf',
+    'text/plain',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+  )),
+  size_bytes integer not null check (size_bytes > 0 and size_bytes <= 15728640),
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}
+alter table public.navigator_case_analysis_syncs enable row level security;
+
+commit;
+),
+  storage_path text not null check (char_length(storage_path) between 1 and 600),
+  text_storage_path text check (text_storage_path is null or char_length(text_storage_path) <= 600),
+  retain_until timestamptz,
+  deleted_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+-- Live records only: a deleted document does not block uploading the same content again.
+create unique index if not exists navigator_case_documents_live_content_idx
+  on public.navigator_case_documents (matter_id, sha256) where deleted_at is null;
+create unique index if not exists navigator_case_documents_live_path_idx
+  on public.navigator_case_documents (storage_path) where deleted_at is null;
+
+alter table public.navigator_case_documents enable row level security;
 
 alter table public.navigator_case_items enable row level security;
 alter table public.navigator_case_analysis_syncs enable row level security;
