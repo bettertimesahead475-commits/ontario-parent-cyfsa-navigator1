@@ -5,6 +5,7 @@
 
 import React, { lazy, Suspense, useState, useEffect } from "react";
 import { Link, Route, Switch, useLocation, Redirect } from "wouter";
+import { LEARN_ARTICLES } from "./data/learnArticles";
 import ParentJourney from "./components/ParentJourney";
 import { useGlobalResetListener } from "./hooks/useAppReset";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -21,6 +22,8 @@ const FamilyCourtTab = lazy(() => import("./components/FamilyCourtTab"));
 const ChildDevelopmentTab = lazy(() => import("./components/ChildDevelopmentTab"));
 const DocumentAnalyzerTab = lazy(() => import("./components/DocumentAnalyzerTab"));
 const AnalysisExample = lazy(() => import("./components/AnalysisExample"));
+const LearnIndexView = lazy(() => import("./components/LearnArticlePage").then((m) => ({ default: m.LearnIndexView })));
+const LearnArticleView = lazy(() => import("./components/LearnArticlePage").then((m) => ({ default: m.LearnArticleView })));
 const TemplatesTab = lazy(() => import("./components/TemplatesTab"));
 const VoiceAssistantTab = lazy(() => import("./components/VoiceAssistantTab"));
 const LawyerDirectoryTab = lazy(() => import("./components/LawyerDirectoryTab"));
@@ -151,6 +154,7 @@ export default function App() {
       { name: "45-Day Plan", path: "/45-day-roadmap" },
       { name: "Defense Strategies", path: "/defense-strategies" },
       { name: "Detailed CYFSA Guide", path: "/cyfsa-guide" },
+      { name: "Plain-Language Articles", path: "/learn" },
       { name: "Forms & Case Brief", path: "/templates" },
     ] },
     { name: "Document Analyzer", path: "/document-analyzer", icon: <Sparkles className="w-4 h-4" />, children: [
@@ -401,6 +405,18 @@ export default function App() {
           <Route path="/child-development">
             <ChildDevelopmentTab />
           </Route>
+
+          <Route path="/learn">
+            <LearnIndexView />
+          </Route>
+
+          {LEARN_ARTICLES.map((a) => (
+            <React.Fragment key={a.slug}>
+              <Route path={`/learn/${a.slug}`}>
+                <LearnArticleView article={a} />
+              </Route>
+            </React.Fragment>
+          ))}
 
           <Route path="/analysis-example">
             <AnalysisExample />

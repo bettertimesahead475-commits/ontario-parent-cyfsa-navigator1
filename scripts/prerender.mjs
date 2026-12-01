@@ -4,7 +4,7 @@
 //   dist/404.html                       any other path; Cloudflare Pages answers it with HTTP 404
 //   dist/sitemap.xml                    adds <lastmod> from git when the checkout has full history
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -28,6 +28,12 @@ export const ROUTE_SOURCES = {
   "/analysis-example": ["src/components/AnalysisExample.tsx"],
   "/lawyers": ["src/components/LawyerDirectoryTab.tsx", "shared/lawyerDirectoryPolicy.ts"],
   "/pricing": ["src/components/PricingTab.tsx"],
+  "/learn": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
+  "/learn/child-in-need-of-protection": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
+  "/learn/five-day-rule-cyfsa-s-88": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
+  "/learn/cas-plan-of-care": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
+  "/learn/access-orders-cas": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
+  "/learn/appeal-child-protection-order": ["src/data/learnArticles.ts", "src/components/LearnArticlePage.tsx"],
   "/privacy": ["src/components/PrivacyNoticeTab.tsx"],
   "/data-deletion": ["src/components/DataDeletionPage.tsx"],
 };
@@ -83,7 +89,10 @@ async function main() {
     const { renderRoute, renderDocument, resolveRouteMeta, PUBLIC_ROUTE_META, NOINDEX_ROUTE_META, NOT_FOUND_META } =
       await import(pathToFileURL(path.join(ssrOut, "entry-prerender.js")).href);
     const template = readFileSync(path.join(dist, "index.html"), "utf8");
-    const write = (file, html) => writeFileSync(path.join(dist, file), html);
+    const write = (file, html) => {
+      mkdirSync(path.dirname(path.join(dist, file)), { recursive: true });
+      writeFileSync(path.join(dist, file), html);
+    };
 
     for (const route of Object.keys(PUBLIC_ROUTE_META)) {
       if (!ROUTE_SOURCES[route]) throw new Error(`No ROUTE_SOURCES entry for ${route}`);
