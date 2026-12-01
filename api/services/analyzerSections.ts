@@ -312,7 +312,7 @@ export function validateChronology(raw: any, mode: "fast" | "full"): Validation 
       locationInDocument: str(e.locationInDocument),
       evidenceClassification: normalizeClassification(e.evidenceClassification),
     }))
-    .slice(0, mode === "fast" ? 15 : 25);
+    .slice(0, mode === "fast" ? 10 : 15);
   const contradictions = Array.isArray(raw?.contradictions)
     ? raw.contradictions
         .filter((c: any) => c && typeof c === "object" && str(c.description))
@@ -321,7 +321,7 @@ export function validateChronology(raw: any, mode: "fast" | "full"): Validation 
           locations: strList(c.locations, 6),
           significance: str(c.significance),
         }))
-        .slice(0, 8)
+        .slice(0, 5)
     : [];
   return { ok: true, value: { chronology, contradictions } };
 }
@@ -405,7 +405,7 @@ export function validateThresholds(raw: any): Validation {
     }
   }
 
-  return { ok: true, value: { thresholdAnalysis: items.slice(0, 6) } };
+  return { ok: true, value: { thresholdAnalysis: items.slice(0, 4) } };
 }
 
 export const CANONICAL_TIMELINES = [
@@ -485,7 +485,7 @@ export function validateTimeline(raw: any): Validation {
     charter.push(CANONICAL_CHARTER[i] || "No additional charter issues determinable from this record.");
   }
 
-  return { ok: true, value: { proceduralTimelineViolations: items.slice(0, 6), charterAndHumanRightsIssues: charter } };
+  return { ok: true, value: { proceduralTimelineViolations: items.slice(0, 4), charterAndHumanRightsIssues: charter } };
 }
 
 export const CHRONOLOGY_SCHEMA = `"chronology": [
