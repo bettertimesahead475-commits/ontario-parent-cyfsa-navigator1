@@ -89,7 +89,7 @@ export function validateItem(raw: unknown, envelope: { analysisId: string; mode:
   };
 }
 
-async function requireOwnedMatter(rest: Rest, accountId: string, matterId: string): Promise<void> {
+export async function requireOwnedMatter(rest: Rest, accountId: string, matterId: string): Promise<void> {
   if (!UUID.test(matterId)) throw new CaseError(404, 'CASE_NOT_FOUND', 'Case not found.');
   const rows = await rest('GET',
     `navigator_matter_members?select=matter_id&matter_id=eq.${matterId}&account_id=eq.${accountId}&role=eq.OWNER&limit=2`);

@@ -31,7 +31,7 @@ These were checked with grep against `src/` and `functions/`:
 | `FinalCaseAssessment.tsx` UI | yes, but calls the OLD paid route `functions/api/final-case-assessment.ts`, which reads its own source store, not case documents, and keeps the fixed five-section schema | DISCONNECTED from case documents |
 
 ## Known gaps (to fix, in order)
-1. **Final Case Assessment is not connected to case documents.** Needs a server route
+1. **Final Case Assessment: server route now built and tested offline; UI not yet wired (see Exact next action).** Original requirement: a server route
    `POST /api/workspace/cases/:matterId/assessment` that: resolves the verified account; checks matter
    ownership; loads only that matter's live documents and their stored extracted text; builds the packet
    with `buildSourcePacket`; checks `paidRunDecision` (explicit request + entitlement + no earlier run for
@@ -59,8 +59,25 @@ These were checked with grep against `src/` and `functions/`:
 - Any paid AI test.
 
 ## Exact next action
-Implement item 1 above (server route + tests with a mocked generator), then connect the UI. Keep the
-paid path unreachable from tests.
+1. Wire `src/components/FinalCaseAssessment.tsx` to `POST /api/workspace/cases/:matterId/assessment` (explicit
+   button, parent confirms the credit cost first) and `GET` the same path for the latest report. Render
+   `parent` and `professional` from the response, with download controls, loading and error states.
+2. Check the layout at phone width (16px gutter, no horizontal scroll).
+3. Then items 2 to 8 below, in order.
+
+## Assessment route (built offline, not deployed)
+- `functions/api/_case-assessment.ts`, route `functions/api/workspace/cases/[matterId]/assessment.ts`.
+- Attempt is claimed in `navigator_case_assessments` before any credit is reserved (unique per matter and
+  SHA-256 packet digest). Failure releases the credit and marks the claim `failed`. A saved report is
+  settled, never regenerated. A `running` claim older than 15 minutes is reclaimed.
+- Migration `create_navigator_case_assessments.sql` (+ `.down.sql`) is PENDING OWNER APPROVAL, not applied.
+- Tests: `api/case-assessment.test.ts` (14, fake REST/store/RPC/model) and
+  `api/migration-case-assessments.test.ts` (PGlite, 8). Full suite passes with
+  `NODE_OPTIONS=--no-experimental-webstorage` on Node 26: 418 files, 6,007 tests; `tsc --noEmit` clean.
+- Caveat: the fake PostgREST implements only the filters this route uses. Verify the `or=(...)` claim
+  filter and the unique insert against the staging project before release.
+- Caveat: `finalizePaidReservation` returning `missing` or `released` for a saved report leaves the row in
+  `generated` with a 503 retry. Needs an owner decision before release.
 
 ## Recent commits (this branch)
 - `a538b82` fix migration sha256 check; PGlite migration tests
