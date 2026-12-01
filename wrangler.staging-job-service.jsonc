@@ -16,7 +16,7 @@
     "ANTHROPIC_QUICK_MODEL": "claude-sonnet-5",
     "ANTHROPIC_FORENSIC_MODEL": "claude-opus-5",
     "QUICK_ANALYSIS_BUDGET_MS": "100000",
-    "FORENSIC_ANALYSIS_BUDGET_MS": "180000",
+    "FORENSIC_ANALYSIS_BUDGET_MS": "290000",
     // Forensic output stays "standard": Stage 2 (2026-11-29, REAL) found compact missed one more issue per run than standard and
     // produced one unverified quote; the split/light configuration missed the central allegation once. Not qualified for production.
     "ANALYZER_JOB_CHECKPOINTS": "on",
