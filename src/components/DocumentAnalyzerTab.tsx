@@ -73,6 +73,7 @@ import { getUserKey } from "../utils/storage";
 import { normalizeAnalysisReport } from "../utils/analysisReport";
 import { ReportSections } from "./ReportSections";
 import { REPORT_SECTIONS_UI_ENABLED, COURT_PREP_UI_ENABLED, PARENT_QA_UI_ENABLED, PARENT_REPORT_UI_ENABLED } from "../config/featureFlags";
+import { renderParentReportHtml } from "../utils/parentReportPdf";
 import { BUNDLED_STATUTE_ENTRIES, STATUTE_ROOT_URL, statuteDetailsFor } from "../utils/statuteReference";
 import { containsTrigger } from "../../shared/glossaryMatch";
 import { ParentReportSection } from "./ParentReportPanel";
@@ -2472,7 +2473,8 @@ export default function DocumentAnalyzerTab() {
     return () => window.removeEventListener("trigger-print-pdf", handleFooterPrint);
   }, [activeTab, ragChatMessages, selectedReport, organizedFiles, selectedFileId, redactionEnabled, deepScanReports, quickReviewSnapshots]);
 
-  const printAnalyzer = (reportMode: "combined" | "quick" | "deep" = "combined") => {
+  // "parent" is the default download (plain-language report). "professional" is the full analysis brief.
+  const printAnalyzer = (reportMode: "combined" | "quick" | "deep" = "combined", printVariant: "parent" | "professional" = "parent") => {
     const quickReport = activeSelectedFile && (quickReviewSnapshots[activeSelectedFile.id] || activeSelectedFile.analysisReport);
     const rawDeepReport = activeSelectedFile && deepScanReports[activeSelectedFile.id];
     // A redacted copy removes free text and names before anything is written, and keeps no chat text.
@@ -2484,6 +2486,22 @@ export default function DocumentAnalyzerTab() {
     if (!printWindow) {
       alert("Please allow popups to save/print the RAG consultation history or analysis reports.");
       return;
+    }
+    if (PARENT_REPORT_UI_ENABLED && printVariant === "parent" && (reportMode === "quick" || reportMode === "deep")) {
+      const parentSource = reportMode === "quick"
+        ? (redactionEnabled && quickReport ? redactForExport(quickReport) : quickReport)
+        : deepReport;
+      if (parentSource) {
+        printWindow.document.write(renderParentReportHtml(parentSource as Record<string, any>, {
+          documentTitle: displayFileName || "Uploaded document",
+          reportLabel: reportMode === "quick" ? "Quick Review" : "Forensic Deep Scan",
+          detail: reportMode === "quick" ? "quick" : "full",
+          redacted: redactionEnabled,
+        }));
+        printWindow.document.close();
+        finishPrintWindow(printWindow);
+        return;
+      }
     }
 
     let title = "Document Audit & Case File Explorer";
@@ -4219,6 +4237,8 @@ export default function DocumentAnalyzerTab() {
                         <div className="flex flex-wrap gap-2 py-2">
                           <button type="button" onClick={() => printAnalyzer("quick")} className="rounded-lg border border-slate-500 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700">Export Quick Review PDF</button>
                           <button type="button" onClick={() => printAnalyzer("deep")} className="rounded-lg bg-brand-600 px-3 py-2 text-xs font-bold text-white hover:bg-brand-500">Export Deep Scan PDF</button>
+                          <button type="button" onClick={() => printAnalyzer("deep", "professional")} className="rounded-lg border border-slate-500 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700">Professional brief (Deep Scan)</button>
+                          <button type="button" onClick={() => printAnalyzer("quick", "professional")} className="rounded-lg border border-slate-500 px-3 py-2 text-xs font-bold text-white hover:bg-slate-700">Professional brief (Quick Review)</button>
                         </div>
                       )}
                       {/* Deep Scan Report Content */}

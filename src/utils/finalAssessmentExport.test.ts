@@ -26,7 +26,7 @@ describe("Final Case Assessment PDF", () => {
   const html = renderFinalAssessmentHtml(report, { generatedAt: new Date("2026-11-26T12:00:00Z") });
 
   it("has a cover, contents, every section and the source appendix", () => {
-    for (const text of ["Final Case Assessment", "Contents", "Case Overview", "Chronology", "Conflicting Accounts", "Evidence Gaps", "Questions for Counsel", "Source Pages Reviewed"]) {
+    for (const text of ["Final Case Assessment", "Contents", "What this case is about", "Key dates", "Where the accounts do not match", "What evidence is missing", "Questions for your lawyer", "The evidence behind each point"]) {
       expect(html).toContain(text);
     }
     expect(html).toContain("No items were identified for this section.");
@@ -110,7 +110,7 @@ describe("redacted FCA export preview", () => {
     const report = { title: "Smith matter", createdAt: "2026-11-20T15:00:00Z", sources: [{ id: "S1", document: "smith.txt", page: 1, text: "Jane Smith said" }, { id: "S2", document: "b.txt", page: 2, text: "" }], sections: { overview: [{ text: "a", sources: ["S1"] }], chronology: [{ text: "b", sources: ["S2"] }, { text: "c", sources: [] }], conflicts: [], gaps: [], questions: [] } } as never;
     const p = describeRedactedFinalAssessment(report);
     expect(p.withheld).toEqual(["The matter title", "2 source file names", "The wording of 3 findings", "1 source excerpt"]);
-    expect(p.included[0]).toContain("Case Overview: 1, Chronology: 2");
+    expect(p.included[0]).toContain("What this case is about: 1, Key dates: 2");
     expect(JSON.stringify(p)).not.toMatch(/Smith|smith\.txt/);
   });
 });

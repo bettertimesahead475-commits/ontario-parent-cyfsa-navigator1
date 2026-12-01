@@ -204,6 +204,25 @@ describe("analyzer summary log export (exportSummaryLog)", () => {
 });
 
 describe("analyzer print export (printAnalyzer)", () => {
+  it("downloads the plain-language parent report by default for Quick Review", async () => {
+    seed({ redact: false });
+    render(<DocumentAnalyzerTab />);
+    fireEvent.click(screen.getByRole("button", { name: /Export Quick Review PDF/i }));
+    const html = printedHtml[printedHtml.length - 1];
+    expect(html).toContain("Quick Review: your document explained");
+    expect(html).toContain("Points raised in this document");
+    expect(html).toContain("ZQQUOTE a neighbour told me");
+  });
+
+  it("downloads the plain-language parent report by default for Deep Scan", async () => {
+    seed({ redact: false });
+    render(<DocumentAnalyzerTab />);
+    fireEvent.click(screen.getByRole("button", { name: /Export Deep Scan PDF/i }));
+    const html = printedHtml[printedHtml.length - 1];
+    expect(html).toContain("Forensic Deep Scan: your document explained");
+    expect(html).not.toContain("ZQDEEP");
+  });
+
   it("keeps titles, quotes, chat and file text in the printed page when redaction is off", async () => {
     seed({ redact: false });
     render(<DocumentAnalyzerTab />);
@@ -244,7 +263,7 @@ describe("analyzer print export (printAnalyzer)", () => {
   it("prints the deep scan without its findings or file name when redaction is on", async () => {
     seed({ redact: true });
     render(<DocumentAnalyzerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /Export Deep Scan PDF/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Professional brief \(Deep Scan\)/i }));
     const html = printedHtml[printedHtml.length - 1];
     expect(html).toBeDefined();
     for (const token of ALL_TOKENS) {
@@ -255,7 +274,7 @@ describe("analyzer print export (printAnalyzer)", () => {
   it("prints the deep scan findings when redaction is off", async () => {
     seed({ redact: false });
     render(<DocumentAnalyzerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /Export Deep Scan PDF/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Professional brief \(Deep Scan\)/i }));
     const html = printedHtml[printedHtml.length - 1];
     expect(html).toContain("ZQDEEP");
   });
@@ -263,7 +282,7 @@ describe("analyzer print export (printAnalyzer)", () => {
   it("keeps the quick review printout free of quoted and free text when redaction is on", async () => {
     seed({ redact: true });
     render(<DocumentAnalyzerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /Export Quick Review PDF/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Professional brief \(Quick Review\)/i }));
     const html = printedHtml[printedHtml.length - 1];
     expect(html).not.toContain("ZQQUOTE");
     expect(html).not.toContain("ZQFREE");
@@ -276,7 +295,7 @@ describe("analyzer print export with missing report data", () => {
     void completenessScore; void evidenceStrengthIndex; void documentType;
     seed({ redact: false, report: rest });
     render(<DocumentAnalyzerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /Export Quick Review PDF/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Professional brief \(Quick Review\)/i }));
     const html = printedHtml[printedHtml.length - 1];
     expect(html).toContain("Not stated in the document");
     expect(html).toContain("Not recorded");
@@ -290,7 +309,7 @@ describe("quick review PDF fidelity to the saved analysis", () => {
   it("includes the saved document summary", async () => {
     seed({ redact: false });
     render(<DocumentAnalyzerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /Export Quick Review PDF/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Professional brief \(Quick Review\)/i }));
     const html = printedHtml[printedHtml.length - 1];
     expect(html).toContain("Document Summary");
     expect(html).toContain("ZQFREE summary of the affidavit.");
@@ -299,7 +318,7 @@ describe("quick review PDF fidelity to the saved analysis", () => {
   it("says the verification guide is not stated instead of leaving an empty heading", async () => {
     seed({ redact: false, report: { ...REPORT, whatToVerify: [], whatToAskALawyer: [], whatIsMissing: [] } });
     render(<DocumentAnalyzerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /Export Quick Review PDF/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Professional brief \(Quick Review\)/i }));
     const html = printedHtml[printedHtml.length - 1];
     expect(html).toMatch(/Practical Verification & Next Steps Guide<\/h3>\s*<p[^>]*>Not stated in the document\.<\/p>/);
   });
@@ -307,7 +326,7 @@ describe("quick review PDF fidelity to the saved analysis", () => {
   it("omits the not-stated line when the guide has items", async () => {
     seed({ redact: false, report: { ...REPORT, whatToVerify: ["ZQVERIFY item"] } });
     render(<DocumentAnalyzerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /Export Quick Review PDF/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Professional brief \(Quick Review\)/i }));
     const html = printedHtml[printedHtml.length - 1];
     expect(html).toContain("ZQVERIFY item");
     expect(html.split("Practical Verification")[1]).not.toContain("Not stated in the document.");
@@ -450,7 +469,7 @@ describe("quick review PDF layout", () => {
   function quickHtml(report: Record<string, unknown> = REPORT) {
     seed({ redact: false, report });
     render(<DocumentAnalyzerTab />);
-    fireEvent.click(screen.getByRole("button", { name: /Export Quick Review PDF/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Professional brief \(Quick Review\)/i }));
     return printedHtml[printedHtml.length - 1];
   }
 

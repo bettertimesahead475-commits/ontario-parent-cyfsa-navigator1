@@ -4,16 +4,16 @@ import { REDACTED_COPY_NOTICE, redactForExport } from "../../shared/exportRedact
 import type { AssessmentReport } from "../../functions/api/final-case-assessment";
 
 export const FINAL_ASSESSMENT_SECTIONS = [
-  ["overview", "Case Overview"],
-  ["chronology", "Chronology"],
-  ["conflicts", "Conflicting Accounts"],
-  ["gaps", "Evidence Gaps"],
-  ["questions", "Questions for Counsel"],
+  ["overview", "What this case is about"],
+  ["chronology", "Key dates"],
+  ["conflicts", "Where the accounts do not match"],
+  ["gaps", "What evidence is missing"],
+  ["questions", "Questions for your lawyer"],
 ] as const;
 
 export const FINAL_ASSESSMENT_NOTICE =
-  "Educational legal information prepared by CYFSA Navigator from an automated review of the source documents listed in this report. " +
-  "It is not legal advice, not a court filing, and not certified. Findings are preliminary: check each one against the cited source page before relying on it.";
+  "This is legal information to help you prepare. It was made by computer from the source pages listed in this report. " +
+  "It is not legal advice, not a court filing, and not certified. Check each point against the cited source page before you rely on it.";
 
 export const FINAL_ASSESSMENT_REDACTED_NOTICE =
   REDACTED_COPY_NOTICE +
@@ -121,7 +121,7 @@ function renderHtml(report: AssessmentReport, options: FinalAssessmentExportOpti
     return s ? `${s.document}, p. ${s.page}` : "";
   };
   const title = report.title || "Untitled matter";
-  const contents = [...FINAL_ASSESSMENT_SECTIONS.map(([, label]) => label), "Source Pages Reviewed"];
+  const contents = [...FINAL_ASSESSMENT_SECTIONS.map(([, label]) => label), "The evidence behind each point"];
 
   const sectionHtml = FINAL_ASSESSMENT_SECTIONS.map(([key, label]) => {
     const points = Array.isArray(report.sections?.[key]) ? report.sections[key] : [];
@@ -173,7 +173,7 @@ function renderHtml(report: AssessmentReport, options: FinalAssessmentExportOpti
 </section>
 <section class="block toc"><h2>Contents</h2><ol>${contents.map((c) => `<li>${escapeHtml(c)}</li>`).join("")}</ol></section>
 ${sectionHtml}
-<section class="block"><h2>Source Pages Reviewed</h2>${sourcesHtml}</section>
+<section class="block"><h2>The evidence behind each point</h2>${sourcesHtml}</section>
 </body>
 </html>`;
 }

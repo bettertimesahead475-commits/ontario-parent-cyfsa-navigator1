@@ -312,7 +312,7 @@ export function validateChronology(raw: any, mode: "fast" | "full"): Validation 
       locationInDocument: str(e.locationInDocument),
       evidenceClassification: normalizeClassification(e.evidenceClassification),
     }))
-    .slice(0, mode === "fast" ? 10 : 15);
+    .slice(0, mode === "fast" ? 15 : 25);
   const contradictions = Array.isArray(raw?.contradictions)
     ? raw.contradictions
         .filter((c: any) => c && typeof c === "object" && str(c.description))
