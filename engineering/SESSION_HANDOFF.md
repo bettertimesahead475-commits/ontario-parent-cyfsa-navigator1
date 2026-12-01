@@ -2,6 +2,19 @@
 
 Last updated: 2026-11-26 by Claude (backend); see `engineering/handoffs/claude-2026-11-26.md`.
 
+## PRODUCTION (2026-12-01 UTC, Claude): deployed `b1d5484` from `release/rc-20261128`
+
+- Pages production deployment `4af3de7a`. Rollback: `0cc59589` (commit `82dfe65`).
+- Executor `cyfsa-analyzer-queue-consumer` version `bff45e40`. Rollback: `npx wrangler rollback d030585d-e453-4865-9ff5-cf8b01c6a088 --config wrangler.staging-job-service.jsonc`. The relay `fe359bd3` is unchanged.
+- Executor vars:
+  - `ANALYZER_JOB_CHECKPOINTS=on` (storage only, no migration);
+  - `ANALYZER_MAX_JOB_CLAIMS=4`;
+  - standard Forensic output, because compact and split/light failed Stage 2 quality;
+  - `ANALYZER_JOB_LEDGER` off.
+- **No `cpu_ms`:** the account is on Workers Free (API code 100328). Workers Paid is an owner decision.
+- **No migrations applied:** no verified backup.
+- **Smoke:** unauthenticated checks passed (home, health, status analyzerReady and forensicQueueReady, CSP, admin 401, job 401, free allowance 1+1). Signed-in paid smoke needs the owner (Google sign-in); the $2 allowance is unused.
+
 ## Task register: release completion directive (2026-11-28; Claude Code implements, the browser Claude reviews)
 
 Branch `release/rc-20261128`, draft PR #214. Update this list in the same commit as the work it describes.
