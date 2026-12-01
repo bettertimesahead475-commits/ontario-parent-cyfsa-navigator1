@@ -1,6 +1,8 @@
 # Agent B — T-11 follow-up (branded-PDF disclaimer page) and T-12 follow-up (remaining contrast)
 
-Branch `devin/1796086355-exports-repairs-pdf-contrast`, based on `engineering/integration`.
+Branch `devin/1796086355-exports-repairs-pdf-contrast`, based on `engineering/integration` `b1d5484`.
+
+Full suite on this branch: 5775 passed, 655 skipped, 0 failed (395 files passed, 25 skipped); `tsc` clean.
 
 ## Branded-PDF disclaimer-only last page (open item from `agent-b-pdf2.md`)
 
