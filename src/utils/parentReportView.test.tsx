@@ -76,10 +76,13 @@ describe("buildParentReportView - accuracy of parent-facing claims", () => {
       thresholdAnalysis: [{ thresholdChecked: "Child in need of protection", isMet: "Inconclusive", reasoning: "The file does not show the harm alleged.", primarySourceLaw: "CYFSA s. 74" }],
       proceduralTimelineViolations: [{ timelineRule: "Hearing within five days", documentAssertion: "", evaluation: "No hearing date appears in the upload.", citation: "CYFSA s. 88" }],
     });
+    // Legal checks are listed in their own block, not folded into the summary paragraph.
+    const checks = [...view.thresholdChecks, ...view.timelineChecks].join(" ");
+    expect(checks).toMatch(/Child in need of protection/);
+    expect(checks).toMatch(/Question to check/);
+    expect(checks).not.toMatch(/No hearing date appears|Inconclusive/);
     const concerns = view.summary.find((part: { heading: string }) => part.heading.startsWith("5."))?.body ?? "";
-    expect(concerns).toMatch(/Child in need of protection/);
-    expect(concerns).toMatch(/Question to check/);
-    expect(concerns).not.toMatch(/No hearing date appears|Inconclusive/);
+    expect(concerns).not.toMatch(/Child in need of protection/);
     expect(view.thresholdChecks).toHaveLength(1);
     expect(view.timelineChecks).toHaveLength(1);
   });
@@ -101,7 +104,9 @@ describe("buildParentReportView - accuracy of parent-facing claims", () => {
     });
     expect(view.chronology).toHaveLength(1);
     expect(view.contradictions).toHaveLength(1);
-    expect(view.summary.find((part: { heading: string }) => part.heading.startsWith("2."))?.body).toMatch(/Child placed in care/);
+    // Key dates are shown in their own list, not folded into the summary paragraph.
+    expect(view.chronology.join(" ")).toMatch(/Child placed in care/);
+    expect(view.summary.find((part: { heading: string }) => part.heading.startsWith("2."))?.body).not.toMatch(/Child placed in care/);
     expect(view.summary.find((part: { heading: string }) => part.heading.startsWith("5."))?.body).toMatch(/two different dates/);
   });
 
@@ -124,10 +129,17 @@ describe("buildParentReportView - accuracy of parent-facing claims", () => {
     expect(whatHappened).toMatch(/could not be found|unverified allegation/);
   });
 
-  it("does not say no rights were identified when the rights section was never run", () => {
+  it("names the rights points it raised instead of saying none were identified", () => {
     const view = buildParentReportView({ ...REPORT, charterAndHumanRightsIssues: [] });
     const rights = view.summary.find((part: { heading: string }) => part.heading.startsWith("4."));
     expect(rights?.body).not.toMatch(/No specific rights were identified/);
+    expect(rights?.body).not.toMatch(/No rights issues are listed/);
+    expect(rights?.body).toMatch(/Possible (procedural problem|rights concern|step beyond)/);
+  });
+
+  it("says a full analysis is needed when no rights points were raised at all", () => {
+    const view = buildParentReportView({ ...REPORT, redFlags: [], charterAndHumanRightsIssues: [] });
+    const rights = view.summary.find((part: { heading: string }) => part.heading.startsWith("4."));
     expect(rights?.body).toMatch(/full analysis/);
   });
 

@@ -287,6 +287,29 @@ describe("deterministic guards", () => {
     expect(verifyQuoteAgainstSource(DOC, "the parent admitted neglect")).toBe("ABSENT");
   });
 
+  it("removes a misquoted or unsupported finding from the published report", () => {
+    const report: any = {
+      redFlags: [
+        { id: "rf1", severity: "Affects Evidentiary Weight", phraseDetected: "kept" },
+        { id: "rf2", severity: "Affects Evidentiary Weight", phraseDetected: "quote not in document" },
+        { id: "rf3", severity: "Affects Evidentiary Weight", phraseDetected: "unsupported claim" },
+        { id: "rf4", severity: "Worth Raising With Counsel", phraseDetected: "needs records" },
+      ],
+    };
+    mergeVerification(report, {
+      findings: [
+        { id: "rf1", verdict: "SUPPORTED" },
+        { id: "rf2", verdict: "MISQUOTED", note: "The quoted sentence is not in the document." },
+        { id: "rf3", verdict: "UNSUPPORTED", note: "The document does not say this." },
+        { id: "rf4", verdict: "NEEDS_CONTEXT", note: "Needs the school records." },
+      ],
+    }, "opus");
+    expect(report.redFlags.map((f: any) => f.id)).toEqual(["rf1", "rf4"]);
+    expect(report.redFlags[1].reconciledStatus).toBe("NEEDS_CONTEXT");
+    expect(report.redFlags[1].reconciliationNote).toBe("Needs the school records.");
+    expect(report.auditTrail.unsupportedFindings.map((f: any) => f.reconciledStatus)).toEqual(["MISQUOTED_REMOVED", "UNSUPPORTED_REMOVED"]);
+  });
+
   it("never raises severity through verification", () => {
     const report: any = { redFlags: [{ id: "rf1", severity: "Affects Evidentiary Weight" }] };
     mergeVerification(report, { findings: [{ id: "rf1", verdict: "SUPPORTED", recommendedSeverity: "CRITICAL" }] }, "opus");

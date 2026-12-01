@@ -59,8 +59,17 @@ function text(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+/** Analyzer-internal finding ids (for example "rf3") must never reach a parent. */
+function stripInternalIds(value: string): string {
+  return value
+    .replace(/\b(?:answers|see)\s+rf\d+\.?/gi, "")
+    .replace(/\(rf\d+\)/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
+
 function list(value: unknown): string[] {
-  return Array.isArray(value) ? value.map(text).filter(Boolean) : [];
+  return Array.isArray(value) ? value.map((v) => stripInternalIds(text(v))).filter(Boolean) : [];
 }
 
 const INTERNAL_MATCH_LINE =
@@ -190,7 +199,10 @@ function timelineLine(check: Loose): string {
 function lawWithStatus(flag: Loose): string {
   const law = text(flag.legalReference);
   if (!law) return "No statute is cited for this point.";
-  const unverified = citationStatus(flag) === UNVERIFIED_CITATION && !/unverified/i.test(law);
+  const status = citationStatus(flag);
+  // A section on the internal reference list keeps its caveat: it is not checked against official e-Laws.
+  if (status === INTERNAL_MATCH_LINE) return `${law}. ${INTERNAL_MATCH_LINE}`;
+  const unverified = status === UNVERIFIED_CITATION && !/unverified/i.test(law);
   return unverified ? `${law} ${UNVERIFIED_CITATION}` : law;
 }
 
@@ -228,17 +240,31 @@ function locationText(flag: Loose): string {
   return page !== null ? `Page ${page} (quoted passage)` : "Location not given";
 }
 
+/** Plain-language headings. Rights and procedure points come first, so the parent sees them before weaker points. */
+const HEADING_BY_CATEGORY: Record<string, { heading: string; rank: number }> = {
+  "procedural defect": { heading: "Possible procedural problem", rank: 0 },
+  "rights omission": { heading: "Possible rights concern", rank: 0 },
+  "authority overreach": { heading: "Possible step beyond the Society's authority", rank: 0 },
+  "unsupported claim": { heading: "Allegation that may not be supported", rank: 1 },
+  hearsay: { heading: "Second-hand information", rank: 2 },
+};
+
+function headingFor(flag: Loose, index: number): { heading: string; rank: number } {
+  const key = text(flag.category).toLowerCase();
+  return HEADING_BY_CATEGORY[key] ?? { heading: `Point ${index + 1}`, rank: 3 };
+}
+
 function findingView(flag: Loose, index: number): ParentFindingView {
   const quote = text(flag.phraseDetected);
   return {
     id: text(flag.id) || `finding-${index + 1}`,
-    // The analyzer's category is a breach-type label, so it is not used as a heading.
-    heading: `Point ${index + 1}`,
+    heading: headingFor(flag, index).heading,
     evidenceLabel: evidenceLabel(flag.evidenceClassification),
     severityLabel: "",
     whatHappened: quote ? quoteSentence(effectiveQuoteStatus(flag), quote) + warningSuffix(flag) : "The record quote for this point was not found.",
-    // The analyzer's explanation is its reasoning about the point. The parent gets a question to check instead.
-    whyItMatters: CHECK_QUESTION,
+    // The analyzer's explanation says what the quoted passage means and why it matters, in plain words.
+    // It is shown as written; the parent still checks the quote and the location.
+    whyItMatters: text(flag.explanation) || CHECK_QUESTION,
     whatTheLawSays: lawWithStatus(flag),
     whatCourtsHaveSaid: CASE_LAW_LIMITATION,
     whatIsUnknown: text(flag.verifyRequirement),
@@ -250,6 +276,18 @@ function findingView(flag: Loose, index: number): ParentFindingView {
       citationStatus: citationStatus(flag),
     },
   };
+}
+
+/**
+ * Section 4 names the rights and procedure points the analysis raised, and the Charter and human-rights issues it listed.
+ * They are for a lawyer to check. They are not findings that a right was breached.
+ */
+function rightsSummary(redFlags: Loose[], charter: string[]): string {
+  const raised = redFlags
+    .map((flag, i) => ({ flag, rank: headingFor(flag, i).rank, heading: headingFor(flag, i).heading }))
+    .filter((x) => x.rank === 0)
+    .map((x) => `${x.heading} at ${text(x.flag.locationInDocument) || "a location not given"}. See the points below.`);
+  return [...raised, ...charter.map((issue) => `Raised for a lawyer to check, not a finding: ${issue}`)].join(" ");
 }
 
 /** Builds the seven-part parent summary from fields the analyzer already returns. */
@@ -281,7 +319,7 @@ export function buildParentReportView(report: Loose): ParentReportView {
     { heading: "1. What is this document?", body: text(report.documentType) || "Document type not identified." },
     {
       heading: "2. What happened?",
-      body: [text(report.fileSummary) || "No summary was produced for this document.", ...chronology].join(" "),
+      body: text(report.fileSummary) || "No summary was produced for this document.",
     },
     {
       heading: "3. What does this mean for you?",
@@ -296,13 +334,14 @@ export function buildParentReportView(report: Loose): ParentReportView {
       // Fast Analysis does not run the rights section, and normalization turns that absence into an empty list.
       // An empty list therefore means "not checked here", not "no rights issues".
       // These are issues the analysis raised for a lawyer to check. They are not findings that a right was breached.
-      body: list(report.charterAndHumanRightsIssues).map((issue) => `Raised for a lawyer to check, not a finding: ${issue}`).join(" ")
+      body: rightsSummary(redFlags, list(report.charterAndHumanRightsIssues))
         || "No rights issues are listed in this report. A full analysis is needed before anyone can say whether rights apply.",
     },
     {
       heading: "5. Is anything missing or concerning?",
-      body: [notice, ...gaps, ...missing, ...thresholds, ...timelines, ...contradictions].filter(Boolean).length
-        ? [notice, ...gaps, ...missing, ...thresholds, ...timelines, ...contradictions].filter(Boolean).join(" ")
+      // Legal checks are listed separately below the summary, so this paragraph holds only what is missing or conflicting.
+      body: [notice, ...gaps, ...missing, ...contradictions].filter(Boolean).length
+        ? [notice, ...gaps, ...missing, ...contradictions].filter(Boolean).join(" ")
         : "This analysis listed no missing records. That does not show that none exist; a lawyer should check the file.",
     },
     {
@@ -313,13 +352,19 @@ export function buildParentReportView(report: Loose): ParentReportView {
     },
     {
       heading: "7. What should you check before your next court date?",
-      body: questions.length ? questions.join(" ") : "Write down your questions for your lawyer or duty counsel before the date.",
+      body: questions.length
+        ? "Take the questions listed at the end of this report to your lawyer or duty counsel. Each one shows what the document says and what is still unknown."
+        : "Write down your questions for your lawyer or duty counsel before the date.",
     },
   ];
 
   return {
     summary,
-    findings: redFlags.map((flag, i) => findingView(flag, i)),
+    // Rights, procedure and authority points first; weaker or second-hand points after. Order is stable within a rank.
+    findings: redFlags
+      .map((flag, i) => ({ flag, i, rank: headingFor(flag, i).rank }))
+      .sort((a, b) => a.rank - b.rank || a.i - b.i)
+      .map(({ flag, i }) => findingView(flag, i)),
     thresholdChecks: thresholds,
     timelineChecks: timelines,
     gaps,

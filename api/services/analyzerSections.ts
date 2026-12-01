@@ -321,7 +321,7 @@ export function validateChronology(raw: any, mode: "fast" | "full"): Validation 
           locations: strList(c.locations, 6),
           significance: str(c.significance),
         }))
-        .slice(0, 5)
+        .slice(0, 8)
     : [];
   return { ok: true, value: { chronology, contradictions } };
 }
@@ -405,7 +405,7 @@ export function validateThresholds(raw: any): Validation {
     }
   }
 
-  return { ok: true, value: { thresholdAnalysis: items.slice(0, 4) } };
+  return { ok: true, value: { thresholdAnalysis: items.slice(0, 6) } };
 }
 
 export const CANONICAL_TIMELINES = [
@@ -485,7 +485,7 @@ export function validateTimeline(raw: any): Validation {
     charter.push(CANONICAL_CHARTER[i] || "No additional charter issues determinable from this record.");
   }
 
-  return { ok: true, value: { proceduralTimelineViolations: items.slice(0, 4), charterAndHumanRightsIssues: charter } };
+  return { ok: true, value: { proceduralTimelineViolations: items.slice(0, 6), charterAndHumanRightsIssues: charter } };
 }
 
 export const CHRONOLOGY_SCHEMA = `"chronology": [
@@ -1520,11 +1520,15 @@ export function mergeVerification(report: Record<string, any>, parsed: any, mode
     const verdict = (VERDICTS as readonly string[]).includes(str(v.verdict).toUpperCase()) ? str(v.verdict).toUpperCase() : "NEEDS_CONTEXT";
     flag.forensicVerification = { verdict, note: str(v.note), verifiedBy: VERIFIER_LABEL };
 
-    if (verdict === "UNSUPPORTED") {
+    // A quotation the document does not contain, or one taken out of context, is a defective finding:
+    // it is removed from the customer report exactly like an unsupported one, never published with a note.
+    if (verdict === "UNSUPPORTED" || verdict === "MISQUOTED") {
       unsupportedFindings.push({
         ...flag,
-        removalReason: str(v.note) || "Independent second review confirmed finding is unsupported by document text.",
-        reconciledStatus: "UNSUPPORTED_REMOVED",
+        removalReason: str(v.note) || (verdict === "MISQUOTED"
+          ? "Independent second review found the quoted text is not in the document or is taken out of context."
+          : "Independent second review confirmed finding is unsupported by document text."),
+        reconciledStatus: verdict === "MISQUOTED" ? "MISQUOTED_REMOVED" : "UNSUPPORTED_REMOVED",
       });
       checked++;
       continue;
@@ -1538,6 +1542,10 @@ export function mergeVerification(report: Record<string, any>, parsed: any, mode
       }
     } else if (verdict === "SUPPORTED") {
       flag.reconciledStatus = "CONFIRMED_SUPPORTED";
+    } else if (verdict === "NEEDS_CONTEXT") {
+      // Kept, but qualified so the parent does not treat it as established.
+      flag.reconciledStatus = "NEEDS_CONTEXT";
+      flag.reconciliationNote = str(v.note) || "This point cannot be judged from this document alone. Get the records that would confirm or challenge it.";
     }
 
     // Verification may calibrate severity down, never up: escalation needs the generating rules.

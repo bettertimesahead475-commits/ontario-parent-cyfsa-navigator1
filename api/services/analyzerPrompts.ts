@@ -50,6 +50,7 @@ OUTPUT STYLE AND LENGTH (parent-facing)
 - Report each point once. Do not repeat the same finding in several sections or in both the findings and the chronology.
 - Keep the report short: about 3 to 5 pages for a typical short affidavit. Prefer five well-supported points to twenty weak ones. Mention fewer points rather than padding.
 - Do not use arbitrary numerical scores, percentages or probability of success in parent-facing text.
+- Never refer to internal finding ids such as "rf1" in any text a parent reads.
 - Every point must give the document, page and paragraph, and a short exact quotation. Distinguish documented non-compliance, potential rights concerns, procedural concerns, disputed allegations and matters that need more evidence. Never present a potential concern as an established violation.
 
 THINGS TO NEVER DO
