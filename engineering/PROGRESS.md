@@ -59,11 +59,21 @@ These were checked with grep against `src/` and `functions/`:
 - Any paid AI test.
 
 ## Exact next action
-1. Wire `src/components/FinalCaseAssessment.tsx` to `POST /api/workspace/cases/:matterId/assessment` (explicit
-   button, parent confirms the credit cost first) and `GET` the same path for the latest report. Render
-   `parent` and `professional` from the response, with download controls, loading and error states.
-2. Check the layout at phone width (16px gutter, no horizontal scroll).
+1. DONE: `CaseAssessmentPanel` (`src/components/CaseAssessmentPanel.tsx`) is mounted in the case workspace beside the
+   case items. It loads the saved report only when opened, asks for confirmation before the paid POST, shows the
+   parent view and the professional brief, and downloads either as standalone HTML (print to PDF). Tests:
+   `CaseAssessmentPanel.test.tsx` (5), `assessmentExport.test.ts` (4).
+   The legacy `FinalCaseAssessment.tsx` (old `/api/final-case-assessment` store, mounted in the analyzer tab) is still
+   there with its own tests. Retiring it needs owner approval.
+2. Check the panel at phone width in the browser (16px gutter, no horizontal scroll) using synthetic data only.
 3. Then items 2 to 8 below, in order.
+
+## MCP audit (2026-12-01)
+Recorded in `CLAUDE.md`. Working: GitHub (`gh`), Supabase reads, Cloudflare reads, Cloudflare docs, browser.
+Not connected: Firebase (no MCP or CLI; server-side token checks only). Vercel MCP is obsolete and not to be used.
+Blocker for the owner: the production Supabase project (`cyfsa-navigator live`) returned a password authentication
+error (28P01) to a migration listing. Production project identity is unconfirmed: the staging-named project is
+assumed to be production in the repo notes.
 
 ## Assessment route (built offline, not deployed)
 - `functions/api/_case-assessment.ts`, route `functions/api/workspace/cases/[matterId]/assessment.ts`.
