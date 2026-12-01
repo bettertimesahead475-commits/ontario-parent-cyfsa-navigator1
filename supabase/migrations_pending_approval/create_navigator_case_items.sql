@@ -40,6 +40,8 @@ create table if not exists public.navigator_case_items (
   content_hash text not null check (content_hash ~ '^[0-9a-f]{8}$'),
   conflict_of uuid references public.navigator_case_items(id) on delete set null,
   parent_note text check (parent_note is null or char_length(parent_note) <= 1000),
+  -- Parent's own status for the point. Null means not yet set. Analysis fields are never changed by it.
+  parent_status text check (parent_status is null or parent_status in ('completed', 'disputed', 'outstanding', 'not_applicable')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   constraint navigator_case_items_identity unique (matter_id, fingerprint, content_hash)

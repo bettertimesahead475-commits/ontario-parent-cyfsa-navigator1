@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { apiFetch, safeReadJson } from "../utils/api";
+import CaseReviewSections from "./CaseReviewSections";
 
 /** Plain-English headings, in the order a parent should read them. */
 export const ITEM_SECTIONS: { kind: string; heading: string }[] = [
@@ -30,6 +31,8 @@ export interface CaseItem {
   analysisMode: "basic" | "deep";
   conflictOf: string | null;
   parentNote: string | null;
+  documentId?: string | null;
+  parentStatus?: "completed" | "disputed" | "outstanding" | "not_applicable" | null;
 }
 
 function placeOf(item: CaseItem): string {
@@ -46,6 +49,7 @@ export default function CaseItemsPanel({ matterId }: { matterId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
+  const [documentNames, setDocumentNames] = useState<Map<string, string>>(new Map());
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -55,6 +59,14 @@ export default function CaseItemsPanel({ matterId }: { matterId: string }) {
       const body = await safeReadJson(res);
       if (!res.ok) throw new Error("load");
       setItems(Array.isArray(body?.items) ? body.items : []);
+      // Document names only label the review sections; if they fail, the points still show.
+      try {
+        const docRes = await apiFetch(`/api/workspace/cases/${encodeURIComponent(matterId)}/documents`);
+        const docBody = await safeReadJson(docRes);
+        if (docRes.ok && Array.isArray(docBody?.items)) {
+          setDocumentNames(new Map(docBody.items.map((d: { id: string; filename: string }) => [d.id, d.filename])));
+        }
+      } catch { /* keep the default labels */ }
     } catch {
       setError("Your case points could not be loaded. Please try again.");
     } finally {
@@ -91,6 +103,7 @@ export default function CaseItemsPanel({ matterId }: { matterId: string }) {
   return (
     <section aria-labelledby="case-items-heading" className="space-y-5">
       <h2 id="case-items-heading" className="text-base font-bold text-slate-900">Points from your documents</h2>
+      <CaseReviewSections matterId={matterId} items={items} documentNames={documentNames} today={new Date().toISOString().slice(0, 10)} />
       {ITEM_SECTIONS.map(section => {
         const group = items.filter(i => i.kind === section.kind);
         if (group.length === 0) return null;

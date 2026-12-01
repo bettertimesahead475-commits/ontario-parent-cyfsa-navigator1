@@ -359,8 +359,12 @@ export default function DocumentAnalyzerTab() {
   // this, the tool can only compare documents against each other, not against what the
   // parent actually believes happened.
   const [parentClaimsInput, setParentClaimsInput] = useState<string>("");
+  // The paid build asks first. Nothing is sent until the parent confirms the disclosed cost.
+  const [timelineConfirmOpen, setTimelineConfirmOpen] = useState<boolean>(false);
 
   const handleBuildCaseTimeline = async () => {
+    // A second start while one is running would be a duplicate charge; refuse it.
+    if (isBuildingTimeline) return;
     const docsForTimeline = organizedFiles
       .filter(f => f.content && f.content.trim().length > 0)
       .map(f => ({ name: f.name, text: f.content }));
@@ -5614,7 +5618,7 @@ export default function DocumentAnalyzerTab() {
                           </p>
                         </div>
                         <button
-                          onClick={handleBuildCaseTimeline}
+                          onClick={() => setTimelineConfirmOpen(true)}
                           disabled={isBuildingTimeline || organizedFiles.filter(f => f.content?.trim()).length < 2}
                           className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-2xs cursor-pointer transition-all disabled:bg-slate-300 shrink-0"
                           title={organizedFiles.filter(f => f.content?.trim()).length < 2 ? "Add at least two documents with text first" : ""}
@@ -5636,6 +5640,30 @@ export default function DocumentAnalyzerTab() {
                           className="mt-1 w-full text-xs border border-gray-200 rounded-lg p-2.5 focus:outline-none focus:ring-2 focus:ring-brand-200"
                         />
                       </div>
+
+                      {timelineConfirmOpen && (
+                        <div role="dialog" aria-label="Confirm AI case timeline" className="bg-amber-50 border border-amber-200 text-amber-900 rounded-xl p-3 text-xs font-sans space-y-2">
+                          <p className="font-semibold">This uses AI credit.</p>
+                          <p>
+                            Building this timeline sends the full extracted text of {organizedFiles.filter(f => f.content?.trim()).length} document(s)
+                            to the AI service and can use credit from your plan. It runs once, only when you confirm.
+                          </p>
+                          <p className="text-amber-800">The case points and the timeline shown from your own analyses are built without AI credit.</p>
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={isBuildingTimeline}
+                              onClick={() => { setTimelineConfirmOpen(false); void handleBuildCaseTimeline(); }}
+                              className="px-3 py-1.5 bg-slate-900 text-white rounded-lg text-xs font-semibold disabled:bg-slate-300"
+                            >
+                              Build timeline and use credit
+                            </button>
+                            <button type="button" onClick={() => setTimelineConfirmOpen(false)} className="px-3 py-1.5 border border-slate-300 rounded-lg text-xs">
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       {timelineError && (
                         <div className="bg-red-50 border border-red-200 text-red-800 rounded-xl p-3 text-xs font-sans flex items-start gap-2">

@@ -184,7 +184,7 @@ export async function listItems(rest: Rest, uid: string, email: string | null, m
   const account = await resolveActiveAccount(rest, uid, email);
   await requireOwnedMatter(rest, account.id, matterId);
   const rows = await rest('GET',
-    `navigator_case_items?select=id,kind,title,description,quote,verification,event_date,page_number,paragraph_number,start_offset,end_offset,legal_reference,suggested_action,analyzer_severity,analysis_mode,analysis_id,document_id,fingerprint,content_hash,conflict_of,parent_note,created_at&matter_id=eq.${matterId}&account_id=eq.${account.id}&order=created_at.asc&limit=1000`);
+    `navigator_case_items?select=id,kind,title,description,quote,verification,event_date,page_number,paragraph_number,start_offset,end_offset,legal_reference,suggested_action,analyzer_severity,analysis_mode,analysis_id,document_id,fingerprint,content_hash,conflict_of,parent_note,parent_status,created_at&matter_id=eq.${matterId}&account_id=eq.${account.id}&order=created_at.asc&limit=1000`);
   if (!Array.isArray(rows)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
   return { items: rows.map(mapItemRow) };
 }
@@ -207,6 +207,7 @@ export function mapItemRow(r: any) {
     documentId: r.document_id,
     conflictOf: r.conflict_of ?? null,
     parentNote: r.parent_note ?? null,
+    parentStatus: r.parent_status ?? null,
     createdAt: r.created_at,
   };
 }
@@ -216,14 +217,30 @@ export function handleListItems(request: Request, env: CaseEnv, matterId: string
 }
 
 /** Parent note on one item. Writes only parent_note and updated_at; the analysis fields stay as analysed. */
+const PARENT_STATUSES = ['completed', 'disputed', 'outstanding', 'not_applicable'] as const;
+
+/**
+ * Parent's note and/or status on one item. Only the fields present in the body are written, so
+ * saving a note never changes the status and the reverse. The analysis fields are never written.
+ */
 export async function setParentNote(rest: Rest, uid: string, email: string | null, matterId: string, itemId: string, body: Record<string, any>) {
   if (!UUID.test(itemId)) throw new CaseError(404, 'ITEM_NOT_FOUND', 'Item not found.');
-  const note = body.parentNote === null ? null : boundedText(body.parentNote, 1000, false);
+  const patch: Record<string, unknown> = {};
+  if ('parentNote' in body) {
+    patch.parent_note = body.parentNote === null ? null : boundedText(body.parentNote, 1000, false);
+  }
+  if ('parentStatus' in body) {
+    if (body.parentStatus !== null && !(PARENT_STATUSES as readonly string[]).includes(body.parentStatus)) {
+      throw new CaseError(400, 'INVALID_REQUEST', 'Unknown status.');
+    }
+    patch.parent_status = body.parentStatus;
+  }
+  if (Object.keys(patch).length === 0) throw new CaseError(400, 'INVALID_REQUEST', 'Nothing to save.');
   const account = await resolveActiveAccount(rest, uid, email);
   await requireOwnedMatter(rest, account.id, matterId);
   const updated = await rest('PATCH',
     `navigator_case_items?id=eq.${itemId}&matter_id=eq.${matterId}&account_id=eq.${account.id}&select=*`,
-    { parent_note: note, updated_at: new Date().toISOString() }, 'return=representation');
+    { ...patch, updated_at: new Date().toISOString() }, 'return=representation');
   const row = Array.isArray(updated) ? updated[0] : null;
   if (!row?.id) throw new CaseError(404, 'ITEM_NOT_FOUND', 'Item not found.');
   return { item: mapItemRow(row) };
