@@ -72,7 +72,7 @@ function mapMatter(row: any): CaseMatter {
 }
 
 /** Thin PostgREST client. Any non-2xx answer is reported without database detail. */
-function createRest(env: CaseEnv, fetcher: typeof fetch) {
+export function createRest(env: CaseEnv, fetcher: typeof fetch) {
   const base = env.STAGING_SUPABASE_URL;
   const key = normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '';
   if (!base || !key) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
@@ -94,10 +94,10 @@ function createRest(env: CaseEnv, fetcher: typeof fetch) {
   };
 }
 
-type Rest = ReturnType<typeof createRest>;
+export type Rest = ReturnType<typeof createRest>;
 
 /** Resolves the verified caller to an active account. Never trusts browser-supplied identity. */
-async function resolveActiveAccount(rest: Rest, uid: string, email: string | null): Promise<Account> {
+export async function resolveActiveAccount(rest: Rest, uid: string, email: string | null): Promise<Account> {
   const lookup = () => rest('GET', `accounts?select=id,status,primary_role&firebase_uid=eq.${encodeURIComponent(uid)}&limit=2`);
   let rows = (await lookup()) as Account[];
   if (!Array.isArray(rows)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
@@ -176,7 +176,7 @@ export async function renameParentCase(rest: Rest, uid: string, email: string | 
 }
 
 /** Shared envelope: authenticate first, then check configuration, then run the action. */
-async function run(request: Request, env: CaseEnv, deps: Deps, action: (rest: Rest, uid: string, email: string | null) => Promise<unknown>, status = 200): Promise<Response> {
+export async function run(request: Request, env: CaseEnv, deps: Deps, action: (rest: Rest, uid: string, email: string | null) => Promise<unknown>, status = 200): Promise<Response> {
   try {
     const identity = await (deps.authenticate || verifyFirebaseRequest)(request, env);
     if (identity.status !== 'verified') {

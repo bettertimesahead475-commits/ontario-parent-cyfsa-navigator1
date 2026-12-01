@@ -11,6 +11,7 @@ import PaperDocumentScanner from "./PaperDocumentScanner";
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { AnalysisReport, SavedBrief } from "../types";
 import { apiFetch, safeReadJson, ApiResponseError, readAnalysisEventStream, readAnalysisResponse, pollAnalysisJob, STREAM_INTERRUPTED, type AnalysisJobSnapshot } from "../utils/api";
+import { syncAnalysisToWorkspace } from "../utils/caseWorkspace/syncClient";
 import { signInMinimal } from "../utils/firebase";
 import { requireCompleteExtraction } from "../utils/extractionCompleteness";
 import {
@@ -827,6 +828,8 @@ export default function DocumentAnalyzerTab() {
         console.warn("Unable to persist Deep Scan report", err);
       }
 
+      // Case workspace: the Deep Scan reads the same extracted text; no model call; failures are queued.
+      syncAnalysisToWorkspace({ mode: "deep", report, text: documentTextToScan }, apiFetch);
       showReport(report);
     } catch (err: any) {
       if (!deepScanMountedRef.current) return;
@@ -2301,6 +2304,8 @@ export default function DocumentAnalyzerTab() {
         f.id === file.id ? { ...f, analysisStatus: "completed", analysisReport: report, analysisError: undefined, analysisId: undefined, content: payload.textContent || f.content } : f
       ));
       autoUploadToTemplates(report, file.name, file.id);
+      // Case workspace: same extracted text and report, no model call; failures are queued and never affect this report.
+      syncAnalysisToWorkspace({ mode: "basic", report, text: payload.textContent || file.content || "" }, apiFetch);
       autoBuildCaseTimeline(
         organizedFiles.map(f => f.id === file.id ? { ...f, content: payload.textContent || f.content } : f)
       );
