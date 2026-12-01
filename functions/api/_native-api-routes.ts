@@ -24,9 +24,11 @@ export const NATIVE_API_ROUTES: Record<string, readonly string[]> = {
   '/api/health': ['GET'],
   '/api/my-payments': ['GET'],
   '/api/request-access': ['POST'],
+  '/api/review-matters': ['GET'],
   '/api/status': ['GET'],
   '/api/transcribe-audio': ['POST'],
   '/api/transcribe': ['POST'],
+  '/api/workspace/cases': ['POST'],
 };
 
 /** Allowed methods for a native route path (ignoring a trailing slash), or null when not native. */
