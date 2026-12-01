@@ -94,7 +94,7 @@ describe('durable analyzer queue producer', () => {
         ownerUid: 'premium_user_1',
         tier: 'Premium',
         issuedAt: '2026-11-01T00:00:00Z',
-        expiresAt: '2026-12-01T00:00:00Z',
+        expiresAt: '2099-01-01T00:00:00Z', // was 2026-12-01: the fixture expired on that date and the (correct) expiry check denied it
       },
     });
     const id = 'job_forensic_queued_123';

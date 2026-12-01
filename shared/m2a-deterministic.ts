@@ -1,4 +1,5 @@
-import { createHash } from 'crypto';
+// Pure-JS SHA-256: this module is bundled into Pages Functions, which have no Node built-ins (no nodejs_compat).
+import { sha256Hex } from './sha256';
 import { byCodeUnit } from "./codeUnitOrder";
 
 export type DatePrecision =
@@ -114,7 +115,7 @@ export function computeFingerprint(dependencies: { id: string; version: number |
   // Sort dependencies for deterministic order
   const sortedDeps = [...dependencies].sort((a, b) => a.id.localeCompare(b.id));
   const payload = stableStringify({ dependencies: sortedDeps, data });
-  return createHash('sha256').update(payload).digest('hex');
+  return sha256Hex(payload);
 }
 
 export type ProvenanceType = 'ASSERTS' | 'SUPPORTS' | 'DISPUTES' | 'MENTIONS' | 'DATES' | 'IDENTIFIES' | 'ATTRIBUTES' | 'DERIVED_FROM';
