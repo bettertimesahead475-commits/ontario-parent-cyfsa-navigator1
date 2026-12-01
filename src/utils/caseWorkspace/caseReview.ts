@@ -79,7 +79,12 @@ function clean(value: unknown): string {
 }
 
 function tokens(text: string): Set<string> {
-  return new Set(text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(" ").filter(w => w.length > 2 && !STOP.has(w)));
+  // Dates are removed before comparing wording, so the same event with a different date still matches.
+  const withoutDates = text
+    .replace(/\b\d{4}-\d{2}-\d{2}\b/g, " ")
+    .replace(/\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}\b/gi, " ")
+    .replace(/\b\d+\b/g, " ");
+  return new Set(withoutDates.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").split(" ").filter(w => w.length > 2 && !STOP.has(w)));
 }
 
 function similarity(a: string, b: string): number {
@@ -141,6 +146,43 @@ function sideOf(item: ReviewItem, names: Map<string, string>): ReviewSide {
 }
 
 const SIMILAR_ENOUGH = 0.4;
+const SIMILAR_FOR_DATES = 0.5;
+
+const NOT_A_PERSON = new Set([
+  "The", "This", "That", "These", "Those", "Court", "Worker", "Society", "Agency", "Parent", "Mother", "Father",
+  "Child", "Children", "Respondent", "Applicant", "Judge", "Justice", "Ontario", "Family", "Affidavit", "Order",
+  "CAS", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday", "January", "February", "March",
+  "April", "May", "June", "July", "August", "September", "October", "November", "December", "Page", "Paragraph", "Section",
+]);
+
+const MONTHS = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"];
+
+/** Named people and child labels (e.g. "Child A", "Joseph") mentioned in a point. */
+export function peopleIn(text: string): Set<string> {
+  const found = new Set<string>();
+  for (const m of text.matchAll(/\bChild\s+([A-Z])\b/g)) found.add(`child ${m[1].toLowerCase()}`);
+  for (const m of text.matchAll(/\b[A-Z][a-z]{2,}\b/g)) {
+    if (!NOT_A_PERSON.has(m[0])) found.add(m[0].toLowerCase());
+  }
+  return found;
+}
+
+/** A date stated in the point, as YYYY-MM-DD when it is unambiguous; otherwise null. */
+export function isoDateIn(text: string): string | null {
+  const iso = /\b(\d{4})-(\d{2})-(\d{2})\b/.exec(text);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`;
+  const named = /\b(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{1,2}),?\s+(\d{4})\b/i.exec(text);
+  if (named) {
+    const month = String(MONTHS.indexOf(named[1].toLowerCase()) + 1).padStart(2, "0");
+    return `${named[3]}-${month}-${named[2].padStart(2, "0")}`;
+  }
+  return null;
+}
+
+function sharesPerson(a: Set<string>, b: Set<string>): boolean {
+  for (const p of a) if (b.has(p)) return true;
+  return false;
+}
 
 /** Compares points from different documents. Only pairs on the same topic with overlapping wording are compared. */
 export function detectPossibleInconsistencies(items: ReviewItem[], documentNames: Map<string, string>): PossibleInconsistency[] {
@@ -158,22 +200,40 @@ export function detectPossibleInconsistencies(items: ReviewItem[], documentNames
       if (!bothEvents && a.topic !== b.topic) continue;
       const aText = `${a.item.title} ${a.item.description}`;
       const bText = `${b.item.title} ${b.item.description}`;
-      if (similarity(aText, bText) < SIMILAR_ENOUGH) continue;
-      const sameDate = !a.item.date || !b.item.date || clean(a.item.date) === clean(b.item.date);
-      const sameWording = clean(a.item.quote) !== "" && clean(a.item.quote) === clean(b.item.quote);
-      if (sameDate && sameWording) continue; // the documents agree on this point
+      const sim = similarity(aText, bText);
+      if (sim < SIMILAR_ENOUGH) continue;
+
+      // Same person: when both points name people, they must name at least one common person.
+      // Two statements about different people, or different children, are not compared.
+      // Names come from the description only: titles are headings and capitalise ordinary words.
+      const aPeople = peopleIn(clean(a.item.description));
+      const bPeople = peopleIn(clean(b.item.description));
+      if (aPeople.size > 0 && bPeople.size > 0 && !sharesPerson(aPeople, bPeople)) continue;
+      // With no names on one side, the wording must be close before the points are compared.
+      if (aPeople.size === 0 || bPeople.size === 0) { if (sim < 0.6) continue; }
+
       const [first, second] = [sideOf(a.item, documentNames), sideOf(b.item, documentNames)];
       const topic: ReviewTopic = bothEvents ? "dates" : a.topic;
+
+      if (bothEvents) {
+        // Same event, different stated dates. Needs a closer match, and both dates present.
+        if (sim < SIMILAR_FOR_DATES) continue;
+        const aDate = clean(a.item.date) || isoDateIn(aText);
+        const bDate = clean(b.item.date) || isoDateIn(bText);
+        if (!aDate || !bDate || aDate === bDate) continue;
+        const key = keyOf([topic, first.itemId, second.itemId].sort());
+        if (seen.has(key)) continue;
+        seen.add(key);
+        found.push({ key, topic, label: DATE_LABEL, sides: [first, second] });
+        continue;
+      }
+
+      const sameWording = clean(a.item.quote) !== "" && clean(a.item.quote) === clean(b.item.quote);
+      if (sameWording) continue; // identical verbatim wording: the documents agree on this point
       const key = keyOf([topic, first.itemId, second.itemId].sort());
       if (seen.has(key)) continue;
       seen.add(key);
-      const dateDiffers = bothEvents && !sameDate;
-      found.push({
-        key,
-        topic,
-        label: dateDiffers ? DATE_LABEL : INCONSISTENCY_LABEL,
-        sides: [first, second],
-      });
+      found.push({ key, topic, label: INCONSISTENCY_LABEL, sides: [first, second] });
     }
   }
   return found.sort((x, y) => x.key.localeCompare(y.key));
@@ -187,10 +247,10 @@ function sourceOf(item: ReviewItem): { source: OpenItemSource; label: string } |
   if (item.kind === "EVIDENCE_TO_GATHER") return { source: "analyzer_gap", label: "Analyzer: records to gather" };
   if (item.kind === "QUESTION_FOR_LAWYER") return { source: "analyzer_question", label: "Question for your lawyer" };
   if (item.kind === "SUGGESTED_ACTION") return { source: "suggested_action", label: "Suggested action (not a court requirement)" };
-  if (topicOf(item) === "court_order" && /\bshall\b|must|ordered|required to/i.test(text)) {
+  if (topicOf(item) === "court_order" && /\bshall\b|must|ordered|requires?\b|required to/i.test(text)) {
     return { source: "court_order", label: "Court-ordered requirement" };
   }
-  if (/disclos|produce|provide .* (records|notes|file)/i.test(text) && /\brequest|asked|requir/i.test(text)) {
+  if (/disclos|produc|provid|requested .*(records|notes|file)/i.test(text) && /\brequest|asked|requir/i.test(text)) {
     const society = /\bcas\b|society|worker|agency/i.test(text);
     return society
       ? { source: "society_request", label: "Society request (not a court order)" }

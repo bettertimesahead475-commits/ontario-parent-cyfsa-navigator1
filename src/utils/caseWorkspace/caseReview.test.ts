@@ -57,6 +57,39 @@ describe("detectPossibleInconsistencies", () => {
     expect(detectPossibleInconsistencies(items, names)).toEqual([]);
   });
 
+  it("does not compare the same topic about two different named people", () => {
+    const items = [
+      item({ id: "1", kind: "PARTY", title: "Supervised visit", description: "Joseph was given a supervised visit on Monday", documentId: "doc-a" }),
+      item({ id: "2", kind: "PARTY", title: "Supervised visit", description: "Mira was given a supervised visit on Monday", documentId: "doc-b" }),
+    ];
+    expect(detectPossibleInconsistencies(items, names)).toEqual([]);
+  });
+
+  it("does not treat two different hearings for the same person as one event with conflicting dates", () => {
+    const items = [
+      item({ id: "1", kind: "EVENT", title: "Court hearing", description: "Court hearing held for Joseph", date: "2026-02-10", documentId: "doc-a" }),
+      item({ id: "2", kind: "EVENT", title: "Court hearing", description: "Court hearing adjourned for Joseph to a later date", date: "2026-04-01", documentId: "doc-b" }),
+    ];
+    expect(detectPossibleInconsistencies(items, names)).toEqual([]);
+  });
+
+  it("finds a date conflict when the same event is dated in different formats in the text", () => {
+    const items = [
+      item({ id: "1", kind: "EVENT", title: "Joseph placed", description: "Joseph was placed in foster care on 2026-03-05", documentId: "doc-a" }),
+      item({ id: "2", kind: "EVENT", title: "Joseph placed", description: "Joseph was placed in foster care on March 7, 2026", documentId: "doc-b" }),
+    ];
+    const [found] = detectPossibleInconsistencies(items, names);
+    expect(found?.label).toBe(DATE_LABEL);
+  });
+
+  it("does not flag when only one side states a date", () => {
+    const items = [
+      item({ id: "1", kind: "EVENT", title: "Joseph placed", description: "Joseph was placed in foster care", documentId: "doc-a" }),
+      item({ id: "2", kind: "EVENT", title: "Joseph placed", description: "Joseph was placed in foster care on 2026-03-07", documentId: "doc-b" }),
+    ];
+    expect(detectPossibleInconsistencies(items, names)).toEqual([]);
+  });
+
   it("gives a stable key for the same pair, however the items are ordered", () => {
     const a = item({ id: "1", kind: "EVENT", title: "Child A taken", description: "Child A was taken to a place of safety", date: "2026-03-05", documentId: "doc-a" });
     const b = item({ id: "2", kind: "EVENT", title: "Child A taken", description: "Child A was taken to a place of safety", date: "2026-03-07", documentId: "doc-b" });
