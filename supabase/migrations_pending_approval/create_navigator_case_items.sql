@@ -72,11 +72,7 @@ create table if not exists public.navigator_case_documents (
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
   )),
   size_bytes integer not null check (size_bytes > 0 and size_bytes <= 15728640),
-  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}
-alter table public.navigator_case_analysis_syncs enable row level security;
-
-commit;
-),
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
   storage_path text not null check (char_length(storage_path) between 1 and 600),
   text_storage_path text check (text_storage_path is null or char_length(text_storage_path) <= 600),
   retain_until timestamptz,
