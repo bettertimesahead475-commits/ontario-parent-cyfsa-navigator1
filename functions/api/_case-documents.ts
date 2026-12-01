@@ -201,9 +201,18 @@ export async function deleteDocument(rest: Rest, store: ObjectStore, uid: string
   const row = Array.isArray(rows) ? rows[0] : null;
   if (!row) throw new CaseError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
   if (row.deleted_at) return { deleted: true, alreadyDeleted: true };
+  // Order matters: bytes first (a failure leaves the record so the delete can be retried), then the
+  // points derived from this document and their sync records, then the record itself.
   await store.remove([row.storage_path, ...(row.text_storage_path ? [row.text_storage_path] : [])]);
+  const derived = await rest('GET', `navigator_case_items?select=analysis_id&matter_id=eq.${matterId}&account_id=eq.${account.id}&document_id=eq.${encodeURIComponent(docId)}&limit=5000`);
+  const analysisIds = Array.isArray(derived) ? [...new Set(derived.map((r: { analysis_id: string }) => r.analysis_id))] : [];
+  await rest('DELETE', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${account.id}&document_id=eq.${encodeURIComponent(docId)}`);
+  // A sync record left behind would stop the same analysis from being added again later.
+  for (const analysisId of analysisIds) {
+    await rest('DELETE', `navigator_case_analysis_syncs?matter_id=eq.${matterId}&account_id=eq.${account.id}&analysis_id=eq.${encodeURIComponent(analysisId)}`);
+  }
   await rest('PATCH', `navigator_case_documents?id=eq.${docId}&account_id=eq.${account.id}&select=id`, { deleted_at: new Date().toISOString() }, 'return=representation');
-  return { deleted: true, alreadyDeleted: false };
+  return { deleted: true, alreadyDeleted: false, removedPoints: derived?.length ?? 0 };
 }
 
 // ---- Route handlers ----

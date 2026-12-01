@@ -11,7 +11,7 @@ import PaperDocumentScanner from "./PaperDocumentScanner";
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { AnalysisReport, SavedBrief } from "../types";
 import { apiFetch, safeReadJson, ApiResponseError, readAnalysisEventStream, readAnalysisResponse, pollAnalysisJob, STREAM_INTERRUPTED, type AnalysisJobSnapshot } from "../utils/api";
-import { syncAnalysisToWorkspace } from "../utils/caseWorkspace/syncClient";
+import { syncAnalysisToWorkspace, attachOriginalToWorkspace } from "../utils/caseWorkspace/syncClient";
 import { aggregateCaseTimeline } from "../utils/caseWorkspace/timelineAggregation";
 import { signInMinimal } from "../utils/firebase";
 import { requireCompleteExtraction } from "../utils/extractionCompleteness";
@@ -835,6 +835,8 @@ export default function DocumentAnalyzerTab() {
 
       // Case workspace: the Deep Scan reads the same extracted text; no model call; failures are queued.
       syncAnalysisToWorkspace({ mode: "deep", report, text: documentTextToScan }, apiFetch);
+      // Keep the original upload with the case; the parent does not upload it again. Never blocks the report.
+      attachOriginalToWorkspace({ filename: file.name, mimeType: file.mimeType, originalContent: file.originalContent ?? file.content, extractedText: documentTextToScan }, apiFetch);
       showReport(report);
     } catch (err: any) {
       if (!deepScanMountedRef.current) return;
@@ -2294,6 +2296,7 @@ export default function DocumentAnalyzerTab() {
       autoUploadToTemplates(report, file.name, file.id);
       // Case workspace: same extracted text and report, no model call; failures are queued and never affect this report.
       syncAnalysisToWorkspace({ mode: "basic", report, text: payload.textContent || file.content || "" }, apiFetch);
+      attachOriginalToWorkspace({ filename: file.name, mimeType: file.mimeType, originalContent: file.originalContent ?? file.content, extractedText: payload.textContent || "" }, apiFetch);
       autoBuildCaseTimeline(
         organizedFiles.map(f => f.id === file.id ? { ...f, content: payload.textContent || f.content, analysisReport: report } : f)
       );

@@ -181,3 +181,64 @@ export const browserSyncStorage: SyncStorage = {
 export function syncAnalysisToWorkspace(input: { mode: 'basic' | 'deep'; report: Record<string, any>; text: string }, fetcher: Fetch): void {
   void syncCompletedAnalysis(input, { apiFetch: fetcher, storage: browserSyncStorage }).catch(() => undefined);
 }
+
+const ATTACHABLE_TYPES = new Set(['application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+export type AttachOutcome =
+  | { status: 'attached'; documentId: string | null; duplicate: boolean }
+  | { status: 'skipped'; reason: string }
+  | { status: 'failed'; reason: string };
+
+function utf8ToBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(binary);
+}
+
+/**
+ * Keeps the original upload with the case once its analysis completes. The parent never uploads it
+ * again: the analysis already holds the bytes. Identical content already in the case is recognised by
+ * the server and not stored twice. Never throws; a failure never affects the analysis result.
+ */
+export async function attachOriginalDocument(
+  input: { filename: string; mimeType: string; originalContent: string | null | undefined; extractedText: string },
+  deps: SyncDeps,
+): Promise<AttachOutcome> {
+  try {
+    if (!ATTACHABLE_TYPES.has(input.mimeType)) return { status: 'skipped', reason: 'unsupported-type' };
+    if (!input.originalContent) return { status: 'skipped', reason: 'no-original' };
+    let contentBase64: string;
+    if (input.mimeType === 'text/plain') {
+      contentBase64 = utf8ToBase64(input.originalContent);
+    } else {
+      if (!BASE64.test(input.originalContent.slice(0, 4096))) return { status: 'skipped', reason: 'original-not-base64' };
+      contentBase64 = input.originalContent;
+    }
+    const caseId = await resolveCase(deps);
+    const res = await deps.apiFetch(`/api/workspace/cases/${encodeURIComponent(caseId)}/documents`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        filename: input.filename,
+        mimeType: input.mimeType,
+        contentBase64,
+        extractedText: input.extractedText || undefined,
+      }),
+    });
+    const body = await jsonOf(res);
+    if (!res.ok) return { status: 'failed', reason: `http-${res.status}` };
+    return { status: 'attached', documentId: body?.document?.id ?? null, duplicate: body?.duplicate === true };
+  } catch {
+    return { status: 'failed', reason: 'unexpected' };
+  }
+}
+
+/** Fire-and-forget entry point for the analyzer. Never awaits, never throws, changes no analysis state. */
+export function attachOriginalToWorkspace(
+  input: { filename: string; mimeType: string; originalContent: string | null | undefined; extractedText: string },
+  fetcher: Fetch,
+): void {
+  void attachOriginalDocument(input, { apiFetch: fetcher, storage: browserSyncStorage }).catch(() => undefined);
+}

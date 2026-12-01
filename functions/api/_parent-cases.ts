@@ -76,7 +76,7 @@ export function createRest(env: CaseEnv, fetcher: typeof fetch) {
   const base = env.STAGING_SUPABASE_URL;
   const key = normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '';
   if (!base || !key) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
-  return async function rest(method: 'GET' | 'POST' | 'PATCH', pathWithQuery: string, body?: unknown, prefer?: string): Promise<any> {
+  return async function rest(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', pathWithQuery: string, body?: unknown, prefer?: string): Promise<any> {
     const headers: Record<string, string> = { apikey: key, Authorization: 'Bearer ' + key, Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (prefer) headers.Prefer = prefer;

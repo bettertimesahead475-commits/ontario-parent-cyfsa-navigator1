@@ -33,6 +33,8 @@ function fakeDb(seed: { accountId?: string } = {}) {
     accounts: [{ id: accountId, firebase_uid: 'parentA', status: 'active', primary_role: 'parent' }],
     navigator_matter_members: [{ matter_id: MATTER, account_id: accountId, role: 'OWNER' }],
     navigator_case_documents: [],
+    navigator_case_items: [],
+    navigator_case_analysis_syncs: [],
   };
   let seq = 0;
   const id = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
@@ -71,6 +73,14 @@ function fakeDb(seed: { accountId?: string } = {}) {
         return Response.json(rows);
       }
       return Response.json(tables.navigator_case_documents.filter(match));
+    }
+    if (table === 'navigator_case_items' || table === 'navigator_case_analysis_syncs') {
+      const list = tables[table];
+      if (method === 'DELETE') {
+        for (const row of list.filter(match)) list.splice(list.indexOf(row), 1);
+        return new Response(null, { status: 204 });
+      }
+      return Response.json(list.filter(match));
     }
     return Response.json([]);
   }) as unknown as typeof fetch;
@@ -182,6 +192,29 @@ describe('case document storage (offline)', () => {
     const again = await upload(db, s, { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF) });
     expect(again.status).toBe(201);
     expect((await again.json()).duplicate).toBe(false);
+  });
+
+  it('deleting a document also removes the points derived from it and their sync records, but not other documents\' points', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    await upload(db, s, { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF) });
+    const docId = db.tables.navigator_case_documents[0].id;
+    const other = 'other-document-id';
+    db.tables.navigator_case_items.push(
+      { id: 'i1', matter_id: MATTER, account_id: 'acc-1', document_id: docId, analysis_id: 'basic-1', title: 'derived' },
+      { id: 'i2', matter_id: MATTER, account_id: 'acc-1', document_id: docId, analysis_id: 'deep-1', title: 'derived' },
+      { id: 'i3', matter_id: MATTER, account_id: 'acc-1', document_id: other, analysis_id: 'basic-9', title: 'kept' },
+    );
+    db.tables.navigator_case_analysis_syncs.push(
+      { matter_id: MATTER, account_id: 'acc-1', analysis_id: 'basic-1' },
+      { matter_id: MATTER, account_id: 'acc-1', analysis_id: 'deep-1' },
+      { matter_id: MATTER, account_id: 'acc-1', analysis_id: 'basic-9' },
+    );
+    const res = await handleDeleteDocument(json('DELETE'), env, MATTER, docId, { fetcher: db.fetcher, authenticate: verified(), store: s.store });
+    expect(res.status).toBe(200);
+    expect((await res.json()).removedPoints).toBe(2);
+    expect(db.tables.navigator_case_items.map((r: any) => r.id)).toEqual(['i3']);
+    expect(db.tables.navigator_case_analysis_syncs.map((r: any) => r.analysis_id)).toEqual(['basic-9']);
+    expect(db.tables.navigator_case_documents[0].deleted_at).toBeTruthy();
   });
 
   it('a stranger cannot delete another account\'s document', async () => {
