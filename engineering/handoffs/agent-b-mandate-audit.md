@@ -37,13 +37,14 @@ tested), **partial**, **missing**, **blocked** (needs an owner decision or input
 | Page-level citations | partial | Every source is stored as `page: 1` (l. 153); the UI says "Text documents are shown as one source page". Not wrong, but multi-page documents cannot be cited by page. |
 | Quotations checked | missing | Output has `{text, sources}` only; no quote, so nothing to verify and nothing to highlight. |
 | Supporting **and** conflicting evidence per conclusion | missing | One `sources` list per point; no split. |
+| Comparable-only contradiction check | partial | `shared/contradictionCandidates.ts` (deterministic: same wording, same day, reports candidates for review only, with alternative explanations) exists and is tested, but `final-case-assessment.ts` does not use it. |
 | Fact / judicial finding / allegation / hearsay / opinion / AI inference labels | missing | Not in the schema. |
 | Contradiction matrix, allegation register, chronology, placement timeline, compliance, 20-section brief | partial | Sections are `overview, chronology, conflicts, gaps, questions` only. |
 | Parent (Grade 10) and counsel formats | missing | One format. |
 | No lawyer-approved / affidavit / court-finding framing; no win probability or fitness score | done | Export disclaimer: "not legal advice, not a court filing, and not certified" (`finalAssessmentExport.ts:16`); prompt forbids asserting violations; no scores in schema. |
 
 ## Proposed increments (each its own PR, mocked model, synthetic fixtures)
-1. **Synthetic multi-document fixture set** (affidavit, order, case note, police report, letter; deliberate contradictions and corroboration) and golden checks. No model calls.
+1. **Synthetic multi-document fixture set** - done in this PR: `tests/fixtures/fca-matter/` (affidavit, case note, police report, temporary order, parent letter) and `expected.json` (5 points with type, supporting and conflicting quotes by page; 2 statement pairs). `tests/devin/fca-matter-fixture.test.ts` (8 tests) proves every quote is located `EXACT` on its page and that only the same-day pair becomes a contradiction candidate.
 2. **FCA accepts extracted documents:** reuse `_document-extraction.ts` so a PDF/scan/DOCX becomes per-page sources (`page` = real page, `null` for DOCX). API-contract change, needs Claude.
 3. **FCA schema v2:** per point `supporting[]` and `conflicting[]` `{sourceId, page, quote}`, an evidence-type label, and server-side `locateQuote` on every quote (unverified quotes shown as unverified, never as evidence). Sections extended toward the 20-part brief.
 4. **Two presentations** of the same saved v2 report: parent summary and counsel brief (PDF/TXT), with the existing disclaimers.
