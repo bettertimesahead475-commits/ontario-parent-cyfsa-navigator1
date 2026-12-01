@@ -10,7 +10,7 @@ import { CYFSA_TOPICS } from "../data";
 let printed: string[] = [];
 beforeEach(() => {
   printed = [];
-  vi.spyOn(window, "open").mockImplementation(() => ({ document: { write: (h: string) => printed.push(h), close: () => {} }, focus: () => {}, print: () => {} }) as unknown as Window);
+  vi.spyOn(window, "open").mockImplementation(() => ({ document: { write: (h: string) => printed.push(h), close: () => {}, querySelector: () => null }, focus: () => {}, print: () => {} }) as unknown as Window);
   vi.spyOn(console, "error").mockImplementation(() => {});
   Element.prototype.scrollIntoView = vi.fn();
 });
