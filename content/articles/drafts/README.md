@@ -1,6 +1,6 @@
-# Educational article drafts (NOT FOR PUBLICATION)
+# Educational article drafts (superseded)
 
-Status of every file here: **DRAFT — legal review by an Ontario lawyer required before publication.** Nothing in this
+Status: **superseded.** The published versions are in `src/data/learnArticles.ts` (served at `/learn/...`). The owner authorized publication after source verification instead of individual lawyer review; every quotation is checked against the statute by `src/data/learnArticles.test.ts` and every section reference links to Ontario e-Laws. These drafts are kept for history only. Nothing in this
 folder is built, routed, served or listed in the sitemap. Publishing one means adding a public route (and its
 `PUBLIC_ROUTE_META`, `ROUTE_SOURCES` and sitemap entries) in a separate, owner-approved change.
 
