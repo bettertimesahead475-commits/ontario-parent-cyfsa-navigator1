@@ -8,9 +8,9 @@
  * accessibility, and error handling.
  */
 
-import { describe, expect, it, beforeEach, vi } from "vitest";
+import { afterEach, describe, expect, it, beforeEach, vi } from "vitest";
 import React from "react";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import CaseActionWorkspace, { AUTHORITY_LABELS } from "./CaseActionWorkspace";
 import * as apiModule from "../utils/api";
 
@@ -198,5 +198,55 @@ describe("Parent Case-Action Workspace UI (Batch 2)", () => {
       expect(screen.getByText(/Server connection failed/i)).toBeDefined();
     });
     expect(screen.getByText("Retry")).toBeDefined();
+  });
+
+  describe("case creation without identifiers", () => {
+    afterEach(() => cleanup());
+    it("never asks the parent for a Matter UUID and offers a named case form when none exists", async () => {
+      (apiModule.apiFetch as any).mockImplementation(async () => createMockResponse({ items: [] }));
+      render(<CaseActionWorkspace />);
+      await waitFor(() => {
+        expect(screen.getByPlaceholderText("Name your case, e.g. CAS file 2026")).toBeDefined();
+      });
+      expect(screen.queryByPlaceholderText(/UUID/i)).toBeNull();
+      expect(screen.queryByText(/Matter ID/i)).toBeNull();
+    });
+
+    it("creates a named case through the server and opens it without showing its identifier", async () => {
+      const created = { matter: { id: MOCK_MATTER_ID, title: "CAS file 2026" } };
+      (apiModule.apiFetch as any).mockImplementation(async (url: string, init?: RequestInit) => {
+        if (url === "/api/review-matters") return createMockResponse({ items: [] });
+        if (url === "/api/workspace/cases" && init?.method === "POST") {
+          expect(JSON.parse(String(init.body))).toEqual({ title: "CAS file 2026" });
+          return createMockResponse(created, 201);
+        }
+        if (url.includes("/case-actions/requirements")) return createMockResponse(MOCK_REQUIREMENTS);
+        return createMockResponse({});
+      });
+      render(<CaseActionWorkspace />);
+      const input = await screen.findByPlaceholderText("Name your case, e.g. CAS file 2026");
+      fireEvent.change(input, { target: { value: "CAS file 2026" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create case" }));
+      await waitFor(() => {
+        expect(screen.getByText("Attend Parenting Class")).toBeDefined();
+      });
+      expect(document.body.textContent).not.toContain(MOCK_MATTER_ID);
+    });
+
+    it("shows a plain error and keeps the name when creation fails", async () => {
+      (apiModule.apiFetch as any).mockImplementation(async (url: string) => {
+        if (url === "/api/review-matters") return createMockResponse({ items: [] });
+        if (url === "/api/workspace/cases") return createMockResponse({ code: "X" }, 500);
+        return createMockResponse({});
+      });
+      render(<CaseActionWorkspace />);
+      const input = await screen.findByPlaceholderText("Name your case, e.g. CAS file 2026");
+      fireEvent.change(input, { target: { value: "My file" } });
+      fireEvent.click(screen.getByRole("button", { name: "Create case" }));
+      await waitFor(() => {
+        expect(screen.getByRole("alert").textContent).toContain("could not be created");
+      });
+      expect((input as HTMLInputElement).value).toBe("My file");
+    });
   });
 });
