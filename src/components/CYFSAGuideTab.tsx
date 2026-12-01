@@ -498,7 +498,7 @@ export default function CYFSAGuideTab() {
           </div>
 
           {/* Topics Cards */}
-          <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2" id="topic-cards-list">
+          <div className="space-y-2 max-h-[500px] overflow-y-auto pr-2" id="topic-cards-list" tabIndex={0} role="region" aria-label="CYFSA topics">
             {filteredTopics.length === 0 ? (
               <div className="text-center py-8 bg-gray-50 rounded-lg border border-dashed border-gray-200">
                 <Search className="mx-auto text-slate-400 w-8 h-8 mb-2" />
