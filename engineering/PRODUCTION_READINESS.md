@@ -22,9 +22,31 @@ migration, bucket, secret, deployment or paid AI testing has been performed.
 | 5 | No automatic 365-day deletion | Done | Enforcement disabled: `runRetentionSweep` does nothing without `enforce: true`; uploads write no `retain_until`; cron Worker and wrangler config removed; disclosures revised. Draft policy: `engineering/RETENTION_POLICY.md` (owner decision). |
 | 6 | Withheld legal articles | Done (decision already made) | No change in this item. |
 | 7 | Production DB documentation | Done, with one open check | Runtime database `nxfhvebzzobegubefcda` confirmed by the deployed analyzer Worker. Stale production statement corrected. **Pages binding not verified**: see Open items. |
-| 8 | Inspect PDFs, no ASCII conversion | Done, with a limitation | Embedded Unicode font (Liberation Sans, `public/fonts`, via `@pdf-lib/fontkit` 1.1.1). Characters are kept as written; anything the font cannot draw appears as a visible `[U+XXXX]` code, never silently substituted. Verified by extracting the PDF text layer (quotations, dashes, ellipsis, names and legal references intact). Visual raster inspection was **not** possible here (no PDF rasteriser; the viewer tool has no allowed folder). |
+| 8 | Inspect PDFs, no ASCII conversion | Done, with a limitation | Embedded Unicode font (Noto Sans Latin, SIL OFL 1.1, `public/fonts`, via `@pdf-lib/fontkit` 1.1.1; replaced Liberation Sans on 2026-12-01, see Font licensing below). Characters are kept as written; anything the font cannot draw appears as a visible `[U+XXXX]` code, never silently substituted. Verified by extracting the PDF text layer (quotations, dashes, ellipsis, names and legal references intact). Visual raster inspection was **not** possible here (no PDF rasteriser; the viewer tool has no allowed folder). |
 | 9 | Review of 25 skipped test files | Done (analysis) | See the table below. One real gap: eight real-artifact form suites depend on a sandbox path that is not in the repository or in CI. |
 | 10 | PROGRESS and this report | Done | `engineering/PROGRESS.md` updated; this report. |
+
+## Directive f9e3 progress (after commit 10026a0)
+- **Historical reports (item 3):** the legacy report read no longer requires an active Pro session; only the verified
+  matter owner is checked. Generation still requires Pro. The Case Workspace read already had no plan check. Revoked
+  paid sessions also no longer block reads of one's own saved report, which is a policy choice the owner should confirm
+  against purchase terms (see open items).
+- **Settlement exceptions (item 2):** a saved report that cannot be settled legitimately (ledger unavailable, reservation
+  released, or missing) is still delivered at once, marked pending where relevant, and its cost is recorded once in
+  `navigator_settlement_exceptions` (unique per report). An account with 2 exceptions in 30 days cannot start a new
+  assessment; this check runs before any reservation. Tests: `api/case-assessment.test.ts`,
+  `api/migration-case-assessments.test.ts` (constraint checks). Migration still pending owner approval.
+- **Font licensing (item 4):** see the section below.
+- **Not done in this pass:** authenticated browser E2E (item 5), rasterised PDF inspection (item 6), skipped real-artifact
+  fixtures (item 7), queue security review (item 8), Pages binding verification (item 9).
+
+## Font licensing
+- Liberation Sans 1.07.4 (bundled in pdfjs-dist 5.4.296 `standard_fonts`) carried a version string from the 1.x line,
+  while its bundled licence text was OFL 1.1 for the 2.x line. These could not be reconciled from the files, so the
+  fonts were replaced.
+- Replacement: Noto Sans Latin 400 and 700 (WOFF), from `@fontsource/noto-sans` 5.3.0, Noto Project Authors 2022,
+  SIL OFL 1.1, no Reserved Font Name. Licence text: `public/fonts/LICENSE-NotoSans.txt`. Hashes and provenance:
+  `public/fonts/NOTICE.txt`. Latin coverage only; characters outside it show as `[U+XXXX]`.
 
 ## Skipped test files (25), classified
 - **Real PostgreSQL suites (`*.pg.test.ts`, about 21 files, including `tests/devin/*.pg.test.ts`):** conditional on a
@@ -52,8 +74,7 @@ migration, bucket, secret, deployment or paid AI testing has been performed.
    charge. That is the chosen customer-protective default. Confirm it, or specify a different rule.
 6. **Legacy write API:** `handleAssessment` remains in the codebase (its tests call it directly). The public route
    refuses writes. Decide whether to delete the write code once the legacy tests are retired.
-7. **Fonts:** Liberation Sans is distributed under the Liberation Fonts licence (SIL OFL for these versions). Confirm the
-   licence text in `public/fonts/NOTICE.txt` before release.
+7. **Fonts:** resolved in engineering (Noto Sans, SIL OFL 1.1, see "Font licensing"). No owner decision needed.
 8. **Real-artifact fixtures** (item 9): provide pinned copies of the official forms.
 9. **Authenticated E2E** (item 3): approve a mocked sign-in and mock-AI harness to be built next.
 10. **Deployment:** none performed. Any deployment, migration or paid test needs the consolidated authorization.

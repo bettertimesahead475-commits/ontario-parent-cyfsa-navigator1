@@ -72,8 +72,10 @@ describe('parent Final Case Assessment Cloudflare route', () => {
   it('denies another matter owner before loading sources or invoking the provider', async () => {
     const f = fixture(); f.foreign(); expect((await f.call()).status).toBe(404); expect(f.generate).not.toHaveBeenCalled(); expect(f.rpc).not.toHaveBeenCalled();
   });
-  it.each(['expire', 'revoke'] as const)('denies %s access including saved reports', async action => {
-    const f = fixture(); await f.call(); f[action](); expect((await f.call()).status).toBe(403); expect((await f.call('GET')).status).toBe(403); expect(f.charged).toBe(1);
+  it.each(['expire', 'revoke'] as const)('after %s, stops new generation but keeps the owner\'s saved report readable', async action => {
+    const f = fixture(); const first = await f.call(); const saved = (await first.json()).report;
+    f[action](); expect((await f.call()).status).toBe(403); expect(f.charged).toBe(1); expect(f.generate).toHaveBeenCalledTimes(1);
+    const read = await f.call('GET'); expect(read.status).toBe(200); expect((await read.json()).report).toEqual(saved);
   });
   it('denies foreign paid sessions even if an adapter returns a mismatched UID', async () => {
     const f = fixture(); f.authenticate.mockResolvedValue({ status: 'verified', uid: 'intruder', email: null, emailVerified: true }); expect((await f.call()).status).toBe(403); expect(f.rpc).not.toHaveBeenCalled();

@@ -125,16 +125,48 @@ async function moveRow(rest: Rest, accountId: string, rowId: string, from: strin
 }
 
 /**
- * Settles the credit of a saved report (status generated). The report is never regenerated. The ledger's
- * finalize takes the credit at most once; the row then moves generated -> completed by compare-and-set, so
- * concurrent readers record it once. A reservation that was released or is missing means no credit was taken,
- * so the saved report is still delivered. Returns 'pending' only while the ledger cannot answer.
+ * Operational exceptions. A report that is saved but cannot be legitimately settled is still delivered to its
+ * owner, and the processing cost is recorded here, once per report (unique on assessment_id). An account that
+ * reaches SETTLEMENT_EXCEPTION_LIMIT exceptions in the window cannot start a new assessment until reviewed, so
+ * exceptions cannot be used to obtain repeated free reports. Saved reports stay readable.
+ */
+export const SETTLEMENT_EXCEPTION_LIMIT = 2;
+export const SETTLEMENT_EXCEPTION_WINDOW_MS = 30 * 24 * 60 * 60_000;
+
+async function recordException(rest: Rest, accountId: string, matterId: string, assessmentId: string, reason: string) {
+  await rest('POST', 'navigator_settlement_exceptions?on_conflict=assessment_id&select=id',
+    { account_id: accountId, matter_id: matterId, assessment_id: assessmentId, reason, recorded_at: new Date().toISOString() },
+    'resolution=ignore-duplicates,return=representation');
+}
+
+async function recentExceptionCount(rest: Rest, accountId: string): Promise<number> {
+  const since = new Date(Date.now() - SETTLEMENT_EXCEPTION_WINDOW_MS).toISOString();
+  const rows = await rest('GET',
+    `navigator_settlement_exceptions?select=id&account_id=eq.${accountId}&recorded_at=gte.${since}&limit=${SETTLEMENT_EXCEPTION_LIMIT}`);
+  if (!Array.isArray(rows)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+  return rows.length;
+}
+
+/**
+ * Settles the credit of a saved report (status generated). The report is never regenerated, and the ledger's
+ * finalize takes the credit at most once. The row then moves generated -> completed by compare-and-set.
+ *  - consumed: charged once, as intended.
+ *  - released or missing: no credit was taken. The report is delivered, and the cost is recorded as an exception.
+ *  - unavailable: the ledger cannot answer now. The report is delivered marked pending, the cost is recorded as an
+ *    exception, and the next read or retry settles it. Nothing is charged twice.
  */
 async function settleGenerated(
-  rest: Rest, accountId: string, row: { id: string; session_id?: string | null; request_id?: string | null }, rpc: CreditRpc,
+  rest: Rest, accountId: string, matterId: string,
+  row: { id: string; session_id?: string | null; request_id?: string | null }, rpc: CreditRpc,
 ): Promise<'completed' | 'pending'> {
   const settled = await finalizePaidReservation(row.session_id ?? '', row.request_id ?? '', rpc);
-  if (settled.status === 'unavailable') return 'pending';
+  if (settled.status === 'unavailable') {
+    await recordException(rest, accountId, matterId, row.id, 'settlement-unavailable');
+    return 'pending';
+  }
+  if (settled.status !== 'consumed') {
+    await recordException(rest, accountId, matterId, row.id, `reservation-${settled.status}`);
+  }
   await moveRow(rest, accountId, row.id, 'generated', { status: 'completed' });
   return 'completed';
 }
@@ -244,11 +276,8 @@ export async function handleRequestCaseAssessment(
     // Saved but not yet settled: settle it. Never regenerate.
     if (latest?.status === 'generated' && latest.report) {
       rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
-      const state = await settleGenerated(rest, accountId, latest as { id: string; session_id?: string; request_id?: string }, rpc);
-      if (state !== 'completed') {
-        throw new CaseError(503, 'ACCOUNTING_PENDING', 'Your report is ready. Confirming it. Please try again shortly.');
-      }
-      return reply({ reused: true, ...views(latest.report) });
+      const state = await settleGenerated(rest, accountId, matterId, latest as { id: string; session_id?: string; request_id?: string }, rpc);
+      return reply({ reused: true, pendingSettlement: state === 'pending', ...views(latest.report) });
     }
     // Another request is working on this now, and its claim has not gone stale.
     if (latest?.status === 'running' && Date.now() - Date.parse(latest.updated_at) < STALE_CLAIM_MS) throw inProgress();
@@ -261,6 +290,12 @@ export async function handleRequestCaseAssessment(
       if (released.status === 'unavailable') {
         throw new CaseError(503, 'ALLOWANCE_UNAVAILABLE', 'An earlier attempt could not be closed yet. Nothing was charged. Try again shortly.');
       }
+    }
+
+    // Accounts with too many unresolved settlement exceptions cannot start new work. Nothing is reserved.
+    if ((await recentExceptionCount(rest, accountId)) >= SETTLEMENT_EXCEPTION_LIMIT) {
+      throw new CaseError(403, 'SETTLEMENT_REVIEW_REQUIRED',
+        'New assessments are paused for this account while a billing check is completed. Saved reports are still available. Nothing was charged.');
     }
 
     // 1. Claim the attempt (no credit yet).
@@ -303,11 +338,8 @@ export async function handleRequestCaseAssessment(
     const report: StoredReport = { matterId, createdAt: new Date().toISOString(), sections, packet, documentsWithoutText: withoutText };
     await setRow(rest, accountId, rowId, { status: 'generated', report });
     generated = true;
-    const state = await settleGenerated(rest, accountId, { id: rowId, session_id: sessionId, request_id: requestId }, rpc);
-    if (state !== 'completed') {
-      throw new CaseError(503, 'ACCOUNTING_PENDING', 'Your report is ready. Confirming it. Please try again shortly.');
-    }
-    return reply({ reused: false, ...views(report) });
+    const state = await settleGenerated(rest, accountId, matterId, { id: rowId, session_id: sessionId, request_id: requestId }, rpc);
+    return reply({ reused: false, pendingSettlement: state === 'pending', ...views(report) });
   } catch (error) {
     if (claim && rest && !generated) {
       if (reservationId && rpc) {
@@ -342,7 +374,7 @@ export async function handleGetCaseAssessment(
     if (!row?.report) return reply({ report: null });
     if (row.status === 'generated') {
       const rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
-      const state = await settleGenerated(rest, account.id, row as { id: string; session_id?: string; request_id?: string }, rpc);
+      const state = await settleGenerated(rest, account.id, matterId, row as { id: string; session_id?: string; request_id?: string }, rpc);
       return reply({ reused: true, pendingSettlement: state !== 'completed', ...views(row.report) });
     }
     return reply({ reused: true, ...views(row.report) });

@@ -43,6 +43,7 @@ function fakeRest(initial: { members?: Row[] } = {}) {
       text_storage_path: "text/doc-1.txt", deleted_at: null, created_at: "2026-11-01T00:00:00Z",
     }],
     navigator_case_assessments: [],
+    navigator_settlement_exceptions: [],
   };
   let seq = 0;
   const fetcher = vi.fn(async (input: unknown, init?: RequestInit) => {
@@ -64,6 +65,7 @@ function fakeRest(initial: { members?: Row[] } = {}) {
         if (v.startsWith("eq.")) { if (String(row[k]) !== v.slice(3)) return false; continue; }
         if (v === "is.null") { if (row[k] != null) return false; continue; }
         if (v.startsWith("lt.")) { if (!(row[k] < v.slice(3))) return false; continue; }
+        if (v.startsWith("gte.")) { if (!(row[k] >= v.slice(4))) return false; continue; }
         throw new Error("fake: unsupported filter " + k + "=" + v);
       }
       return true;
@@ -75,6 +77,13 @@ function fakeRest(initial: { members?: Row[] } = {}) {
       const clash = list.some(b => table === "navigator_case_assessments" &&
         rows.some(r => r.matter_id === b.matter_id && r.packet_fingerprint === b.packet_fingerprint));
       if (clash) return json({ code: "23505" }, 409);
+      if (table === "navigator_settlement_exceptions") {
+        // on_conflict=assessment_id with resolution=ignore-duplicates: a repeat is silently skipped.
+        const fresh = list.filter(b => !rows.some(r => r.assessment_id === b.assessment_id));
+        if (fresh.length === 0) return json([], 201);
+        rows.push(...fresh.map(b => ({ id: `exc-${++seq}`, ...b })));
+        return json(fresh, 201);
+      }
       const created = list.map(b => ({ id: `assess-${++seq}`, created_at: new Date().toISOString(), ...b }));
       rows.push(...created);
       return json(created, 201);
@@ -328,18 +337,24 @@ async function seedGenerated(s: ReturnType<typeof setup>, rowOver: Record<string
 }
 
 describe("settlement reconciliation for saved reports", () => {
-  it("a report whose settlement failed is delivered on the next read, settled once, and never regenerated", async () => {
+  it("a report whose settlement failed is delivered at once, settled once on the next read, and never regenerated", async () => {
     const s = setup({ finalize: [{ status: "unavailable" }] });
     const first = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
-    expect(first.status).toBe(503);
-    expect((await first.json()).code).toBe("ACCOUNTING_PENDING");
+    expect(first.status).toBe(200);
+    const firstBody = await first.json();
+    expect(firstBody.pendingSettlement).toBe(true);
+    expect(firstBody.parent.pointCount).toBe(2);
     expect(s.rest.tables.navigator_case_assessments[0].status).toBe("generated");
+    expect(s.rest.tables.navigator_settlement_exceptions).toEqual([
+      expect.objectContaining({ reason: "settlement-unavailable", assessment_id: s.rest.tables.navigator_case_assessments[0].id }),
+    ]);
 
     const read = await handleGetCaseAssessment(getReq(), ENV, MATTER, s.deps);
     const body = await read.json();
     expect(body.pendingSettlement).toBe(false);
     expect(body.parent.pointCount).toBe(2);
     expect(s.rest.tables.navigator_case_assessments[0].status).toBe("completed");
+    expect(s.rest.tables.navigator_settlement_exceptions).toHaveLength(1);
 
     const again = await handleRequestCaseAssessment(req({ requestId: "req-00000009" }), ENV, MATTER, s.deps);
     expect((await again.json()).reused).toBe(true);
@@ -360,13 +375,69 @@ describe("settlement reconciliation for saved reports", () => {
     expect(s.generate).toHaveBeenCalledTimes(1);
   });
 
-  it("a released or missing reservation still delivers the saved report, and the customer is not charged", async () => {
+  it("a released reservation still delivers the saved report, records one exception, and charges nothing", async () => {
     const s = setup({ finalize: [{ status: "released" }] });
     const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
     expect(res.status).toBe(200);
     expect((await res.json()).reused).toBe(false);
     expect(s.rest.tables.navigator_case_assessments[0].status).toBe("completed");
+    expect(s.rest.tables.navigator_settlement_exceptions).toEqual([expect.objectContaining({ reason: "reservation-released" })]);
     expect(s.calls).toEqual(["paid_reserve_credit", "paid_finalize_credit"]);
+  });
+
+  it("a missing reservation is delivered and recorded as an exception, once", async () => {
+    const s = setup({ finalize: [{ status: "missing" }] });
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(200);
+    expect((await res.json()).pendingSettlement).toBe(false);
+    await handleGetCaseAssessment(getReq(), ENV, MATTER, s.deps);
+    expect(s.rest.tables.navigator_settlement_exceptions).toEqual([expect.objectContaining({ reason: "reservation-missing" })]);
+  });
+
+  it("a settlement exception cannot be used to obtain repeated reports: the account is paused after the limit, before any reservation", async () => {
+    const s = setup();
+    const now = new Date().toISOString();
+    for (let i = 0; i < 2; i++) {
+      s.rest.tables.navigator_settlement_exceptions.push({ id: `old-${i}`, account_id: ACCOUNT, matter_id: MATTER, assessment_id: `old-a-${i}`, reason: "reservation-released", recorded_at: now });
+    }
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("SETTLEMENT_REVIEW_REQUIRED");
+    expect(s.rpc).not.toHaveBeenCalled();
+    expect(s.generate).not.toHaveBeenCalled();
+    expect(s.rest.tables.navigator_case_assessments).toHaveLength(0);
+  });
+
+  it("exceptions older than the window do not count against the account", async () => {
+    const s = setup();
+    const old = new Date(Date.now() - 31 * 24 * 60 * 60_000).toISOString();
+    for (let i = 0; i < 2; i++) {
+      s.rest.tables.navigator_settlement_exceptions.push({ id: `stale-${i}`, account_id: ACCOUNT, matter_id: MATTER, assessment_id: `stale-a-${i}`, reason: "reservation-released", recorded_at: old });
+    }
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(200);
+  });
+
+  it("another account's exceptions do not pause this account", async () => {
+    const s = setup();
+    const now = new Date().toISOString();
+    for (let i = 0; i < 2; i++) {
+      s.rest.tables.navigator_settlement_exceptions.push({ id: `other-${i}`, account_id: OTHER_ACCOUNT, matter_id: MATTER, assessment_id: `other-a-${i}`, reason: "reservation-released", recorded_at: now });
+    }
+    expect((await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps)).status).toBe(200);
+  });
+
+  it("simultaneous reads while the ledger cannot answer record one exception and settle nothing twice", async () => {
+    const s = setup({ finalize: [{ status: "unavailable" }, { status: "unavailable" }, { status: "unavailable" }] });
+    await seedGenerated(s);
+    const [a, b] = await Promise.all([
+      handleGetCaseAssessment(getReq(), ENV, MATTER, s.deps),
+      handleGetCaseAssessment(getReq(), ENV, MATTER, s.deps),
+    ]);
+    expect((await a.json()).pendingSettlement).toBe(true);
+    expect((await b.json()).pendingSettlement).toBe(true);
+    expect(s.rest.tables.navigator_settlement_exceptions).toHaveLength(1);
+    expect(s.rest.tables.navigator_case_assessments[0].status).toBe("generated");
   });
 
   it("simultaneous reads of one saved report settle it once and both return it", async () => {

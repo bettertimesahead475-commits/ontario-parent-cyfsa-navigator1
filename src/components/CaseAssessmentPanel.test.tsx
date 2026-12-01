@@ -100,8 +100,8 @@ describe("CaseAssessmentPanel", () => {
   it("downloads the chosen view as a PDF, using the bundled Unicode fonts", async () => {
     vi.mocked(apiModule.apiFetch).mockResolvedValueOnce(json(VIEW));
     const fontFiles = new Map([
-      ["/fonts/LiberationSans-Regular.ttf", "LiberationSans-Regular.ttf"],
-      ["/fonts/LiberationSans-Bold.ttf", "LiberationSans-Bold.ttf"],
+      ["/fonts/NotoSans-Regular.woff", "NotoSans-Regular.woff"],
+      ["/fonts/NotoSans-Bold.woff", "NotoSans-Bold.woff"],
     ]);
     const fetched: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
@@ -122,7 +122,7 @@ describe("CaseAssessmentPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: /download pdf \(parent view\)/i }));
 
     await waitFor(() => expect(created).toHaveLength(1));
-    expect(fetched).toEqual(["/fonts/LiberationSans-Regular.ttf", "/fonts/LiberationSans-Bold.ttf"]);
+    expect(fetched).toEqual(["/fonts/NotoSans-Regular.woff", "/fonts/NotoSans-Bold.woff"]);
     expect(click).toHaveBeenCalled();
     expect(created[0].type).toBe("application/pdf");
     expect(created[0].size).toBeGreaterThan(500);

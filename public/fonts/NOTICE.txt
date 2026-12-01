@@ -1,10 +1,19 @@
 Third-party fonts in this directory
 
-LiberationSans-Regular.ttf and LiberationSans-Bold.ttf
-  Font family: Liberation Sans (Regular and Bold).
-  Copied from the pdfjs-dist standard_fonts directory (npm package pdfjs-dist, version in package-lock.json).
-  Used to embed Unicode text in generated PDF reports (pdf-lib with @pdf-lib/fontkit, subset embedding).
+NotoSans-Regular.woff and NotoSans-Bold.woff
+  Font family: Noto Sans (Regular 400 and Bold 700), Latin subset (WOFF).
+  Source: npm package @fontsource/noto-sans version 5.3.0, files
+    files/noto-sans-latin-400-normal.woff and files/noto-sans-latin-700-normal.woff.
+    Underlying font: Noto Sans, Copyright 2022 The Noto Project Authors
+    (https://github.com/notofonts/latin-greek-cyrillic).
+  SHA-256 (as shipped here):
+    NotoSans-Regular.woff  18e2e5b23a9bc5e8e636d6c7984b8ac6635aefc1c497ed1c5012f3c637761b91
+    NotoSans-Bold.woff     cac2e44ebc446d5c71a9a16fd5592bf80abf6f56dd564a7b90eb01c5f9d29793
+  Licence: SIL Open Font License, Version 1.1. Full licence text: LICENSE-NotoSans.txt in this directory.
+  Use: embedded (subset) in generated PDF reports. The font is not modified; PDF subsetting is performed on the
+  copy embedded in each PDF.
 
-Licence: Liberation Fonts licence (see the licence text supplied with the font files).
-STATUS: The full licence text must be copied into this directory as LICENSE-Liberation.txt and checked by the owner
-before release. This notice does not reproduce the licence and has not been independently verified.
+Replaced: the earlier Liberation Sans files were removed. Their bundled version string (1.07.4) appears to belong to the
+Liberation 1.x line, which we understand was licensed under the GPL with a font exception, while the licence text bundled
+with them was OFL 1.1 for the 2.x line. The two could not be reconciled from the files, so the fonts were replaced
+with a font whose licence is unambiguous.

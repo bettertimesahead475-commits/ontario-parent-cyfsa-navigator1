@@ -8,8 +8,8 @@ import { loadPdfFonts, prepareText, renderCaseAssessmentPdf, wrapText, type PdfF
 
 const FONT_DIR = fileURLToPath(new URL("../../../public/fonts/", import.meta.url));
 const FONTS: PdfFontBytes = {
-  regular: new Uint8Array(readFileSync(`${FONT_DIR}LiberationSans-Regular.ttf`)),
-  bold: new Uint8Array(readFileSync(`${FONT_DIR}LiberationSans-Bold.ttf`)),
+  regular: new Uint8Array(readFileSync(`${FONT_DIR}NotoSans-Regular.woff`)),
+  bold: new Uint8Array(readFileSync(`${FONT_DIR}NotoSans-Bold.woff`)),
 };
 const REGULAR_GLYPHS = fontkit.create(FONTS.regular) as unknown as { hasGlyphForCodePoint: (cp: number) => boolean };
 const hasGlyph = (cp: number) => REGULAR_GLYPHS.hasGlyphForCodePoint(cp);

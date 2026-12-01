@@ -89,11 +89,18 @@ export async function handleAssessment(request: Request, env: AnalyzerEnv, deps:
     const auth = await (deps.authenticate || verifyFirebaseRequest)(request, env);
     if (auth.status !== 'verified') throw new AssessmentError(auth.status === 'denied' ? 401 : 503, 'AUTH_REQUIRED');
     const uid = auth.uid;
+    // Reading a report already bought needs only the verified owner (checked below), not an active plan, so a
+    // customer whose plan has lapsed keeps their earlier reports. Anything that changes data or spends credit
+    // still requires an active Pro session.
     const sessionId = extractSessionId(request.headers.get('X-PS-Session'));
-    if (!sessionId) throw new AssessmentError(403, 'INDIVIDUAL_CASE_ACCESS_REQUIRED');
-    const paid = await readVerifiedPaidSession(env, auth.uid, sessionId, fetcher);
-    if (paid.status === 'unavailable') throw new AssessmentError(503, 'ENTITLEMENT_UNAVAILABLE');
-    if (paid.status !== 'verified' || paid.session.tier !== 'Pro') throw new AssessmentError(403, 'INDIVIDUAL_CASE_ACCESS_REQUIRED');
+    let paid: Extract<Awaited<ReturnType<typeof readVerifiedPaidSession>>, { status: 'verified' }> | null = null;
+    if (request.method !== 'GET') {
+      if (!sessionId) throw new AssessmentError(403, 'INDIVIDUAL_CASE_ACCESS_REQUIRED');
+      const checked = await readVerifiedPaidSession(env, auth.uid, sessionId, fetcher);
+      if (checked.status === 'unavailable') throw new AssessmentError(503, 'ENTITLEMENT_UNAVAILABLE');
+      if (checked.status !== 'verified' || checked.session.tier !== 'Pro') throw new AssessmentError(403, 'INDIVIDUAL_CASE_ACCESS_REQUIRED');
+      paid = checked;
+    }
     if (!env.STAGING_SUPABASE_URL || !env.STAGING_SUPABASE_SERVICE_ROLE_KEY) throw new AssessmentError(503, 'STORAGE_UNAVAILABLE');
     const key = (normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '');
     const headers = { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' };
@@ -172,7 +179,7 @@ export async function handleAssessment(request: Request, env: AnalyzerEnv, deps:
       const latest = await read(latestId);
       return reply({ report: latest?.status === 'completed' ? latest.report : null, allowance });
     }
-    if (request.method !== 'POST') throw new AssessmentError(405, 'METHOD_NOT_ALLOWED');
+    if (request.method !== 'POST' || !paid) throw new AssessmentError(405, 'METHOD_NOT_ALLOWED');
     const listed = await fetcher(new URL('/storage/v1/object/list/analysis_jobs', env.STAGING_SUPABASE_URL).toString(), { method: 'POST', headers, body: JSON.stringify({ prefix: sourcePrefix, limit: 21, sortBy: { column: 'name', order: 'asc' } }), redirect: 'error', signal: AbortSignal.timeout(8000) });
     if (!listed.ok) throw new AssessmentError(503, 'SOURCE_UNAVAILABLE');
     const docs = await listed.json() as { name: string }[];

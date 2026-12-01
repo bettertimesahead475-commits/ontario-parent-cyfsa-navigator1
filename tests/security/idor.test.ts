@@ -105,12 +105,13 @@ describe('IDOR: paid sessions (credits)', () => {
     noWrites();
   });
 
-  it("a Pro session belonging to another user does not unlock Final Case Assessment", async () => {
+  it("a Pro session belonging to another user does not expose Final Case Assessment reports", async () => {
+    // Reading a saved report no longer consults the paid session, so the foreign session cannot unlock anything.
+    // The caller is still checked as the matter owner: a matter that is not theirs is not found and nothing leaks.
     const res = await handleAssessment(call(`/api/final-case-assessment?matterId=${MATTER_B}`, 'GET', undefined, { 'X-PS-Session': SESSION_B }), env, { fetcher: sharedFetcher(), rpc: vi.fn(), generate: vi.fn() } as any);
-    expect(res.status).toBe(403);
-    expect(await res.clone().json()).toMatchObject({ code: 'INDIVIDUAL_CASE_ACCESS_REQUIRED' });
+    expect(res.status).toBe(404);
+    expect(await res.clone().json()).toMatchObject({ code: 'MATTER_NOT_FOUND' });
     await noLeak(res);
-    expect(db.reads.filter((r) => r !== 'navigator_paid_sessions')).toEqual([]);
     noWrites();
   });
 

@@ -126,3 +126,15 @@ Full status, evidence and owner decisions: `engineering/PRODUCTION_READINESS.md`
 
 Open authorizations (not requested or performed): migrations `create_navigator_case_items` and
 `create_navigator_case_assessments`, storage bucket, retention enforcement, deployment, paid AI testing.
+
+## Directive f9e3, second pass (after 10026a0), 2026-12-01
+- Font licensing resolved: Liberation Sans replaced by Noto Sans Latin (SIL OFL 1.1, @fontsource/noto-sans 5.3.0).
+  Licence text and hashes in `public/fonts/LICENSE-NotoSans.txt` and `public/fonts/NOTICE.txt`. PDF tests pass.
+- Historical report reads no longer require an active Pro session (owner-only check). Generation still requires Pro.
+  Revoked sessions no longer block reads of one's own saved report; to be confirmed against purchase terms.
+- Settlement exceptions: report delivered on ledger unavailable, released or missing reservation; cost recorded once in
+  `navigator_settlement_exceptions`; 2 exceptions in 30 days pause new assessments before any reservation.
+  Pending migration updated (not applied). Tests: `api/case-assessment.test.ts`, PGlite constraints in
+  `api/migration-case-assessments.test.ts`.
+- Not done in this pass: authenticated browser E2E, rasterised PDF inspection, skipped real-artifact fixtures, queue
+  security review, Pages binding verification (see `engineering/PRODUCTION_READINESS.md`).

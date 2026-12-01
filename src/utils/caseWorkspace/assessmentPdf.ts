@@ -1,6 +1,6 @@
 /**
  * Native PDF for a case assessment (parent view or professional brief), built with pdf-lib and an embedded
- * Unicode font (Liberation Sans, public/fonts, licensed under the Liberation Fonts licence). Text is never
+ * Unicode font (Noto Sans, public/fonts, SIL Open Font License 1.1; see public/fonts/NOTICE.txt). Text is never
  * converted to look-alike ASCII: quotations, names, punctuation and legal references are drawn as written.
  *
  * A character the font has no glyph for is written as a visible code such as [U+4E2D] so the reader can see
@@ -16,7 +16,7 @@ const MARGIN = 50;
 const BOTTOM = 60;
 const WIDTH = PAGE_W - MARGIN * 2;
 
-export const PDF_FONT_URLS = { regular: "/fonts/LiberationSans-Regular.ttf", bold: "/fonts/LiberationSans-Bold.ttf" } as const;
+export const PDF_FONT_URLS = { regular: "/fonts/NotoSans-Regular.woff", bold: "/fonts/NotoSans-Bold.woff" } as const;
 
 export interface PdfFontBytes { regular: Uint8Array; bold: Uint8Array }
 

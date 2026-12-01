@@ -27,3 +27,21 @@ create table if not exists public.navigator_case_assessments (
 create index if not exists navigator_case_assessments_account_idx on public.navigator_case_assessments (account_id);
 
 alter table public.navigator_case_assessments enable row level security;
+
+-- Operational settlement exceptions. One row per report whose processing cost could not be settled
+-- legitimately (ledger unavailable, reservation released, or reservation missing). The report is still
+-- delivered; the row records the cost for review. Unique per report, so retries never add a second row.
+create table if not exists public.navigator_settlement_exceptions (
+  id uuid primary key default gen_random_uuid(),
+  account_id uuid not null references public.accounts(id) on delete cascade,
+  matter_id uuid not null references public.navigator_matters(id) on delete cascade,
+  assessment_id uuid not null references public.navigator_case_assessments(id) on delete cascade,
+  reason text not null check (reason in ('settlement-unavailable', 'reservation-released', 'reservation-missing')),
+  recorded_at timestamptz not null default now(),
+  constraint navigator_settlement_exceptions_assessment_unique unique (assessment_id)
+);
+
+create index if not exists navigator_settlement_exceptions_account_idx
+  on public.navigator_settlement_exceptions (account_id, recorded_at);
+
+alter table public.navigator_settlement_exceptions enable row level security;

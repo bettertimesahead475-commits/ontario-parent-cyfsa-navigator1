@@ -52,6 +52,19 @@ describe("create_navigator_case_assessments migration", () => {
   let db: PGlite;
   beforeEach(async () => { db = await freshDb(); });
 
+  it("records at most one settlement exception per report, and only for a known reason", async () => {
+    const { account, matter } = await seed(db);
+    const a = await db.query<{ id: string }>(assessmentSql(matter, account, { status: "completed", report: "{}" }).text, assessmentSql(matter, account, { status: "completed", report: "{}" }).values);
+    const exc = (reason: string) => db.query(
+      `insert into public.navigator_settlement_exceptions (account_id, matter_id, assessment_id, reason) values ($1, $2, $3, $4)`,
+      [account, matter, a.rows[0].id, reason]);
+    await exc("reservation-released");
+    await expect(exc("reservation-released")).rejects.toThrow();
+    await expect(db.query(
+      `insert into public.navigator_settlement_exceptions (account_id, matter_id, assessment_id, reason) values ($1, $2, $3, made-up)`,
+      [account, matter, a.rows[0].id])).rejects.toThrow();
+  });
+
   it("enables row level security", async () => {
     const r = await db.query<{ relrowsecurity: boolean }>(`select relrowsecurity from pg_class where relname = 'navigator_case_assessments'`);
     expect(r.rows[0].relrowsecurity).toBe(true);
