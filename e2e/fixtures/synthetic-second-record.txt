@@ -1,4 +1,5 @@
 SYNTHETIC FIXTURE. All names, dates, file numbers and events are invented for offline testing. This is not a real record.
+All dates in this synthetic record are in 2026.
 
 ONTARIO COURT OF JUSTICE (synthetic)
 File No. FC-26-0001 (synthetic)
@@ -9,3 +10,5 @@ Second record: case note (synthetic)
 1. A warrant was produced to the Respondent on March 4. The note records the date and the worker's name (synthetic).
 
 2. The parent attended the scheduled visits in March.
+
+3. Outstanding requirement: the visit log for March showing who attended and when.

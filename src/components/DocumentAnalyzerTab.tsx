@@ -1447,6 +1447,15 @@ export default function DocumentAnalyzerTab() {
     }
   };
 
+  // Rebuild the timeline from the current document list whenever a report arrives. Building it inside the
+  // analysis handler used the list captured when that analysis started, so a document that finished while
+  // another was running was dropped from the timeline. Reading the state here always sees every report.
+  useEffect(() => {
+    if (!organizedFiles.some(f => f.analysisReport)) return;
+    autoBuildCaseTimeline(organizedFiles);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only the reports drive the timeline
+  }, [organizedFiles]);
+
   // Auto-Upload to Templates and Build Lawyers Draft Highlights
   const autoUploadToTemplates = (report: AnalysisReport, documentName: string, sourceId: string) => {
     try {
@@ -2037,17 +2046,6 @@ export default function DocumentAnalyzerTab() {
         processNext();
       });
 
-      // Fire the cross-document timeline pass exactly once, after the whole batch has settled,
-      // using every file's freshly-extracted text (not the base64 the organizedFiles closure
-      // still holds for files this batch touched).
-      autoBuildCaseTimeline(
-        organizedFiles.map(f => ({
-          ...f,
-          ...(extractedContentById[f.id] ? { content: extractedContentById[f.id] } : {}),
-          analysisReport: reportsById[f.id] ?? f.analysisReport,
-        }))
-      );
-
     } catch (error) {
       console.error("Bulk analysis failed:", error);
     } finally {
@@ -2297,9 +2295,6 @@ export default function DocumentAnalyzerTab() {
       // Case workspace: same extracted text and report, no model call; failures are queued and never affect this report.
       syncAnalysisToWorkspace({ mode: "basic", report, text: payload.textContent || file.content || "" }, apiFetch);
       attachOriginalToWorkspace({ filename: file.name, mimeType: file.mimeType, originalContent: file.originalContent ?? file.content, extractedText: payload.textContent || "" }, apiFetch);
-      autoBuildCaseTimeline(
-        organizedFiles.map(f => f.id === file.id ? { ...f, content: payload.textContent || f.content, analysisReport: report } : f)
-      );
 
     } catch (err: any) {
       if (err?.code === "CANCELLED") {

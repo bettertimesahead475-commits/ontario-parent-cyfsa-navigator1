@@ -38,6 +38,7 @@ const SEEDED_TEXT = "[Page 1]\nThe applicant states the parent missed visits in 
 const GOOD_ASSESSMENT = JSON.stringify({
   rights_concerns: [{ text: "No warrant is shown in the record.", basis: "legal_concern", sources: ["S2"] }],
   verified_facts: [{ text: "The affidavit says no warrant was produced.", basis: "verified", sources: ["S2"], quote: "No warrant was produced" }],
+  outstanding_requirements: [{ text: "Produce the signed warrant and the date it was served on the Respondent", basis: "analysis", sources: ["S2"] }],
 });
 
 export type ModelMode = "good" | "invalid" | "down";
@@ -51,12 +52,38 @@ const MOCK_FINDINGS: Array<{ phrase: string; category: string; explanation: stri
   { phrase: "The parent attended the scheduled visits in March.", category: "Procedural concern", explanation: "The parent attended the scheduled visits in March." },
 ];
 
+/**
+ * Dated events the mocked analyzers report, keyed by the sentence in the synthetic document that states them.
+ * Each date is stated in the document (the fixtures say all dates are in 2026), so the timeline must reproduce it.
+ */
+export const MOCK_CHRONOLOGY: Array<{ phrase: string; date: string; event: string; location: string }> = [
+  { phrase: "The worker attended on 2026-03-02 and did not show a warrant.", date: "2026-03-02", event: "Worker attended the visit and did not show a warrant", location: "Page 1, paragraph 2" },
+  { phrase: "A warrant was produced to the Respondent on March 4.", date: "2026-03-04", event: "Warrant produced to the Respondent (case note)", location: "Page 1, paragraph 1" },
+  { phrase: "The parent missed the scheduled visits on 2026-03-09.", date: "2026-03-09", event: "Parent recorded as missing the scheduled visits (applicant's account)", location: "Page 1, paragraph 4" },
+  { phrase: "The parent attended the scheduled visits in March.", date: "2026-03-12", event: "Parent recorded as attending the scheduled visits (visit note)", location: "Page 1" },
+];
+
+/** Outstanding requirements the record states, each with the wording the mocked analyzer reports. */
+export const MOCK_REQUIREMENTS: Array<{ phrase: string; requirement: string }> = [
+  { phrase: "Outstanding requirement: the signed warrant", requirement: "Produce the signed warrant and the date it was served on the Respondent" },
+  { phrase: "Outstanding requirement: the visit log for March", requirement: "Produce the March visit log showing who attended and when" },
+];
+
+/** Wording only a Forensic Deep Scan adds, so the test can prove the deep analyzer ran and its result was kept. */
+export const DEEP_ONLY_CHECK = "Deep scan: confirm each dated event against the original court file";
+
 /** Synthetic analysis report for a document, chosen by the text the browser sent. Quotations are copied verbatim. */
 export function mockedAnalysisFor(text: string, mode: string): Record<string, unknown> {
+  const deep = mode === "full";
   const redFlags = MOCK_FINDINGS.filter(f => text.includes(f.phrase)).map(f => ({
     category: f.category, explanation: f.explanation, phraseDetected: f.phrase, locationInDocument: "Page 1, paragraph 1", severity: "high",
   }));
-  return { mode, redFlags, metadata: { modelUsed: "e2e-scripted" } };
+  const chronology = MOCK_CHRONOLOGY.filter(c => text.includes(c.phrase)).map(c => ({
+    date: c.date, event: c.event, locationInDocument: c.location,
+  }));
+  const missingEvidence = MOCK_REQUIREMENTS.filter(r => text.includes(r.phrase)).map(r => r.requirement);
+  const whatToVerify = deep && redFlags.length > 0 ? [DEEP_ONLY_CHECK] : [];
+  return { mode, redFlags, chronology, missingEvidence, whatToVerify, metadata: { modelUsed: "e2e-scripted" } };
 }
 
 export class E2EBackend {
@@ -67,6 +94,8 @@ export class E2EBackend {
   modelMode: ModelMode = "good";
   modelCalls = 0;
   analyzeCalls = 0;
+  /** Forensic Deep Scan requests served (the Basic Review path counts in analyzeCalls). */
+  deepCalls = 0;
   /** Scripted faults: the next N sync writes or analyses fail with a transient error. */
   faults = { sync: 0, analyze: 0 };
   ledger: { reserved: string[]; finalized: string[]; released: string[] } = { reserved: [], finalized: [], released: [] };
@@ -94,6 +123,7 @@ export class E2EBackend {
     this.modelMode = "good";
     this.modelCalls = 0;
     this.analyzeCalls = 0;
+    this.deepCalls = 0;
     this.faults = { sync: 0, analyze: 0 };
     this.ledger = { reserved: [], finalized: [], released: [] };
   }
@@ -320,6 +350,13 @@ export class E2EBackend {
       }
       const payload = (await request.json().catch(() => ({}))) as Record<string, any>;
       return Response.json(mockedAnalysisFor(String(payload.textContent ?? ""), String(payload.mode ?? "basic")));
+    }
+
+    if (p === "/api/deep-scan" && request.method === "POST") {
+      // The Forensic Deep Scan path: same synthetic text, deep-mode report. Deep-scan credit accounting is not modelled here.
+      this.deepCalls++;
+      const payload = (await request.json().catch(() => ({}))) as Record<string, any>;
+      return Response.json(mockedAnalysisFor(String(payload.documentText ?? ""), "full"));
     }
 
     return Response.json({ code: "E2E_NOT_MODELLED", error: "Not part of this harness" }, { status: 404 });
