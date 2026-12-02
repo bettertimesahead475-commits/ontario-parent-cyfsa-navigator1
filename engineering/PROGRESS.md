@@ -15,6 +15,17 @@ Integration: `engineering/integration` fast-forwarded to `fcaf776`. Draft PR #22
   `functions/api/_case-assessment.ts:302`, a critical `S2871` in `src/utils/caseWorkspace/caseReview.ts`).
   Not fixed in this pass. Quality gate must be addressed or accepted by the owner before promotion.
 - Vercel checks: obsolete per `engineering/RELEASE_CHECKLIST.md`; ignored.
+- Follow-up in this pass: Sonar fixes committed as `9066cae` and `03319c4` (unawaited promises, locale sort,
+  regex rewrites, PowerShell helper names, a11y roles on card headers, `App.tsx` nav links). A default-parameter
+  rewrite briefly broke `trimCharacters` partial-sides semantics; restored and covered by the full regression.
+- Playwright harness: the webServer was started in `e2e/`, which has no `index.html`, so readiness never passed.
+  Fixed (`c1b7a9e`): server starts from the repo root on `127.0.0.1`; Edge is used only when present. 4/4 pass
+  with no manual server.
+- Full regression on `03319c4`: 426 files passed, 25 skipped; 6,106 tests passed, 655 skipped; `tsc` clean.
+- Still open: Sonar items deliberately left for owner review (see the PR for the rescan): two focusable scroll
+  regions (`LearnArticlePage.tsx`, `CYFSAGuideTab.tsx`, S6845), `sonar-register.mjs` PATH (S4036, developer script),
+  and three regex heuristics. The full customer-workflow browser journey is NOT yet built (upload, analyze,
+  sync queue, multi-document, timelines, downloads, account isolation).
 
 ### 2026-12-02 checkpoint
 - `b6e727a`: bounded model-call failures (per-source-set limit, per-account cooldown, system breaker), exception cap
