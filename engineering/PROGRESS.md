@@ -219,3 +219,20 @@ Open authorizations (not requested or performed): migrations `create_navigator_c
 - Run 46940670644 (0297eec): browser job failed at the Chromium install step. ubuntu-latest is Ubuntu 26.04, which Playwright 1.59.1 does not support for Chromium dependencies. Fixed by pinning the runner to ubuntu-24.04 (commit 7960de7). Not yet confirmed green on GitHub.
 - The test job (including PostgreSQL service) passed on 0297eec.
 - Sonar quality gate on PR 222 still ERROR (duplicated lines), as recorded above.
+
+## CI and Sonar state after browser pin (2026-12-02, continuation)
+
+- GitHub Actions run 46942113799 on `dc165f7`: `test` success, `browser` success (Ubuntu 24.04 Chromium job confirmed green).
+- Run 46941282654 on `879d374`: `CI` failure (superseded by `dc165f7`; not investigated further).
+- SonarCloud PR #222 on `dc165f7` (analysis 2026-12-02 18:38 UTC): gate ERROR. Conditions: security rating 3 (one open
+  vulnerability, S8707 in `scripts/check-staging-results.mjs`), duplicated lines 3.86% (3,001 of 77,826 new lines; limit 3%).
+- Fix for S8707 committed as `3ed95cf`: the staging checker reads only the fixed name `staging-results.json` from a closed list.
+  Local check: the valid report passes, `../secret.json` and `/etc/passwd` are rejected. Sonar and CI for `3ed95cf` not yet observed.
+- Duplicated lines by file (new code): shared/legalVerificationPipeline.ts 1110, src/utils/statuteReference.ts 475,
+  shared/casAccountabilityLibrary.ts 289, shared/complianceMatrixEngine.ts 180, src/components/CASRightsLimitsTab.tsx 134,
+  pending migrations 131+130+59, supabase/migrations/20261110004740_preserve_monthly_renewal.sql 102 (checksum P),
+  shared/parentAssistanceLibrary.ts 99, scripts/sql regression files 118, others under 80.
+- Narrow exclusion analysis: excluding the applied immutable migration P removes 102 lines (3.72%). Excluding every
+  migration and scripts/sql removes about 540 lines (about 3.2%). Neither clears the 3% gate, so the gate needs
+  consolidation of the repeated legal authority data in shared/legalVerificationPipeline.ts and related files (about 700
+  duplicated lines to remove). Not yet done.
