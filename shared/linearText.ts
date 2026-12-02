@@ -90,7 +90,9 @@ export function stripJsonCodeFence(text: string): string {
 
 /** Removes leading and trailing characters found in `chars` (each a single UTF-16 code unit). */
 export function trimCharacters(text: string, chars: string, sides?: { start?: boolean; end?: boolean }): string {
-  const { start: trimStart = true, end: trimEnd = true } = sides ?? {};
+  // Omitted `sides` trims both ends; a given object trims only the sides it marks true (as before).
+  const trimStart = sides ? Boolean(sides.start) : true;
+  const trimEnd = sides ? Boolean(sides.end) : true;
   let start = 0;
   let end = text.length;
   if (trimStart) while (start < end && chars.includes(text[start])) start++;
