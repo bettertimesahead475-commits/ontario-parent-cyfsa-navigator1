@@ -197,11 +197,11 @@ Open authorizations (not requested or performed): migrations `create_navigator_c
 
 ## Final release verification (directive f9e3, 2026-12-02)
 - Harness: 17 of 17 pass locally (4 case-assessment, 13 customer-journey, of which 4 are new: Basic + Deep, dated timeline,
-  outstanding requirements with source documents, parent and professional views). Two consecutive runs passed before the
-  last fixture edit; one full run after it. Commit `9e8fd24`.
+  outstanding requirements with source documents, parent and professional views). Two consecutive runs on the final code
+  passed (after the last Sonar fix). Commit `9e8fd24` added the tests; `cd492bc` added the Sonar fixes.
 - Engineering fix found by the timeline test: the cross-document timeline was rebuilt from a stale document list, so a
   document that finished while another was analysed was dropped. Now rebuilt from current state (`DocumentAnalyzerTab.tsx`).
-- Full vitest on the working tree at `9e8fd24`: 426 files passed, 25 skipped; 6,106 passed, 655 skipped. `tsc --noEmit` clean.
+- Full vitest on the final code (after `cd492bc`): 426 files passed, 25 skipped; 6,106 passed, 655 skipped. `tsc --noEmit` clean.
 - SonarCloud PR #222 (scan on `8b087ec`): quality gate ERROR on reliability (S4822, fixed in `cd492bc`), security
   (S6505/S8543 in ci.yml, S8707 in check-staging-results, S4036 in sonar-register; fixed in `cd492bc`), and duplicated lines
   3.9% (threshold 3%). The duplication gate is NOT fixed. Largest new-code contributors: `shared/legalVerificationPipeline.ts`
