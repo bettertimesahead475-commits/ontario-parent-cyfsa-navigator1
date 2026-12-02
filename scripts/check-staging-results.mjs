@@ -15,14 +15,13 @@ function safe(value) {
   return oneLine.split("::").join(": :").slice(0, 300);
 }
 
-// The report must be a JSON file inside the working directory.
+// The report must be a bare .json file name in the working directory (no separators, no parent references).
+const REPORT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/;
 function reportPath(candidate) {
-  const root = path.resolve(".");
-  const resolved = path.resolve(root, candidate);
-  const rel = path.relative(root, resolved);
-  const inside = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
-  if (!inside || path.extname(resolved) !== ".json") fail("the report must be a .json file inside the working directory");
-  return resolved;
+  if (typeof candidate !== "string" || !REPORT_NAME.test(candidate) || candidate.includes("..")) {
+    fail("the report must be a bare .json file name in the working directory");
+  }
+  return path.join(process.cwd(), candidate);
 }
 const expected = Number(process.env.EXPECTED_SCENARIO_COUNT ?? "6");
 

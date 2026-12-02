@@ -31,19 +31,17 @@ export class ErrorBoundary extends ComponentClass {
   }
 
   private handleReset = () => {
-    try {
-      if ("caches" in window) {
-        void caches.keys().then((names) => {
-          names.forEach((name) => void caches.delete(name));
-        }).catch(() => {});
-      }
-      if ("serviceWorker" in navigator) {
-        void navigator.serviceWorker.getRegistrations().then((regs) => {
-          regs.forEach((reg) => void reg.unregister());
-        }).catch(() => {});
-      }
-    } catch {}
-    window.location.reload();
+    // Every step is a promise, so a missing API or a refused step ends in a rejection that allSettled absorbs.
+    // The reload still runs, and a step that never settles cannot hold it back for more than a moment.
+    const clearCaches = Promise.resolve()
+      .then(() => caches.keys())
+      .then((names) => Promise.all(names.map((name) => caches.delete(name))));
+    const unregisterWorkers = Promise.resolve()
+      .then(() => navigator.serviceWorker.getRegistrations())
+      .then((regs) => Promise.all(regs.map((reg) => reg.unregister())));
+    const settled = Promise.allSettled([clearCaches, unregisterWorkers]);
+    const limit = new Promise<void>((resolve) => setTimeout(resolve, 1500));
+    void Promise.race([settled, limit]).then(() => window.location.reload());
   };
 
   public render(): ReactNode {

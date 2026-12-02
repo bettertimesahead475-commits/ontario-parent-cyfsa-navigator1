@@ -8,12 +8,15 @@ import { execFileSync } from 'node:child_process';
 
 const [dir, mainSha, activeSha] = process.argv.slice(2);
 if (!dir || !mainSha || !activeSha) throw new Error('usage: sonar-register.mjs <dir> <main-sha> <active-sha>');
+// git is run from an explicit absolute path (GIT_BIN), never looked up on PATH.
+const gitBinary = process.env.GIT_BIN;
+if (!gitBinary || !path.isAbsolute(gitBinary)) throw new Error('set GIT_BIN to the absolute path of the git executable');
 const read = (f) => { try { return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).issues || []; } catch { return []; } };
 const cache = new Map();
 const lines = (sha, file) => {
   const key = `${sha}:${file}`;
   if (!cache.has(key)) {
-    try { cache.set(key, execFileSync('git', ['show', key], { encoding: 'utf8', maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/)); }
+    try { cache.set(key, execFileSync(gitBinary, ['show', key],{ encoding: 'utf8', maxBuffer: 1e8, stdio: ['ignore', 'pipe', 'ignore'] }).split(/\r?\n/)); }
     catch { cache.set(key, null); }
   }
   return cache.get(key);

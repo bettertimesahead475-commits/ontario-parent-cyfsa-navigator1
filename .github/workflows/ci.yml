@@ -105,7 +105,8 @@ jobs:
       - run: npm ci --ignore-scripts
 
       - name: Install the Chromium build Playwright drives (free, from the Playwright package)
-        run: npx playwright install --with-deps chromium
+        # The project's own Playwright binary (from npm ci), not npx: npx can fetch and run packages on demand.
+        run: ./node_modules/.bin/playwright install --with-deps chromium
 
       - name: Customer-journey browser harness (synthetic data, mocked AI)
         run: npm run test:e2e
