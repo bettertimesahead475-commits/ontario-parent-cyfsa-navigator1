@@ -17,9 +17,11 @@ function safe(value) {
 
 // The report must be a JSON file inside the working directory.
 function reportPath(candidate) {
-  const resolved = path.resolve(candidate);
-  const root = path.resolve(".") + path.sep;
-  if (!resolved.startsWith(root) || path.extname(resolved) !== ".json") fail("the report must be a .json file inside the working directory");
+  const root = path.resolve(".");
+  const resolved = path.resolve(root, candidate);
+  const rel = path.relative(root, resolved);
+  const inside = rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+  if (!inside || path.extname(resolved) !== ".json") fail("the report must be a .json file inside the working directory");
   return resolved;
 }
 const expected = Number(process.env.EXPECTED_SCENARIO_COUNT ?? "6");

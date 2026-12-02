@@ -30,15 +30,15 @@ if ("serviceWorker" in navigator) {
       for (const reg of registrations) {
         reg.unregister().then(() => {
           console.log("[OPA SW] Staging: Unregistered existing service worker scope:", reg.scope);
-        });
+        }).catch(() => {});
       }
-    });
+    }).catch(() => {});
     if ("caches" in window) {
       caches.keys().then((keys) => {
         for (const key of keys) {
-          caches.delete(key);
+          void caches.delete(key).catch(() => {});
         }
-      });
+      }).catch(() => {});
     }
   } else {
     window.addEventListener("load", () => {

@@ -22,7 +22,7 @@ export function prepareLegalTextForSpeech(rawText: string): string {
   text = text.replace(/https?:\/\/[^\s\)]+/gi, 'web reference');
 
   // 3. Judicial designations: "Campbell, J." -> "Justice Campbell", "A. Bignucolo, J." -> "Justice A. Bignucolo"
-  text = text.replace(/([A-Z]\.?\s+[A-Z][a-zA-Z]+|[A-Z][a-zA-Z]+),\s*J\./g, 'Justice $1');
+  text = text.replace(/((?:[A-Z]\.?\s+)?[A-Z][a-zA-Z]+),\s*J\./g, 'Justice $1');
 
   // 4. Case citations: "Society v. Doe" -> "Society versus Doe"
   text = text.replace(/\b([A-Z][a-zA-Z]+)\s+v\.\s+([A-Z][a-zA-Z]+)\b/g, '$1 versus $2');

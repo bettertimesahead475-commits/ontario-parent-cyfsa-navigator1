@@ -286,19 +286,15 @@ export default function App() {
             {navGroups.map(group => {
               const active = location === group.path || group.children.some(child => child.path === location);
               return group.children.length === 0 ? (
-                <Link key={group.name} href={group.path}>
-                  <div onClick={() => setMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold ${active ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50 border border-slate-100"}`}>
-                    {group.icon}<span>{group.name}</span>
-                  </div>
+                <Link key={group.name} href={group.path} onClick={() => setMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold ${active ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50 border border-slate-100"}`}>
+                  {group.icon}<span>{group.name}</span>
                 </Link>
               ) : (
                 <details key={group.name} className="rounded-xl border border-slate-200 bg-white" open={active}>
                   <summary className="cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800">{group.name}</summary>
                   <div className="px-2 pb-2 space-y-1">
                     {group.children.map(child => (
-                      <Link key={child.path} href={child.path}>
-                        <div onClick={() => setMobileMenuOpen(false)} className={`rounded-lg px-3 py-2 text-xs ${location === child.path ? "bg-brand-100 text-brand-900 font-bold" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</div>
-                      </Link>
+                      <Link key={child.path} href={child.path} onClick={() => setMobileMenuOpen(false)} className={`block rounded-lg px-3 py-2 text-xs ${location === child.path ? "bg-brand-100 text-brand-900 font-bold" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</Link>
                     ))}
                   </div>
                 </details>

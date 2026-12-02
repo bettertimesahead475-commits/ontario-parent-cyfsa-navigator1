@@ -299,7 +299,10 @@ function views(report: StoredReport) {
 }
 
 function stripFence(text: string): string {
-  return text.replace(/^\s*```(?:json)?\s*/i, '').replace(/\s*```\s*$/i, '');
+  // Trim first, then strip the fences by position. Avoids a backtracking-prone pattern on long whitespace runs.
+  const trimmed = text.trim();
+  const opened = trimmed.replace(/^```(?:json)?/i, '');
+  return (opened.endsWith('```') ? opened.slice(0, -3) : opened).trim();
 }
 
 export async function handleRequestCaseAssessment(

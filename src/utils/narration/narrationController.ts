@@ -145,7 +145,7 @@ export class NarrationController {
       }
     }
 
-    this.provider.speak(segment.text, {
+    void this.provider.speak(segment.text, {
       voiceName: this.state.selectedVoiceName,
       rate: this.state.playbackRate,
       onStart: () => {

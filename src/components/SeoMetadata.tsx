@@ -59,8 +59,14 @@ export const NOINDEX_ROUTE_META = parseRouteTable(`
 
 export type ResolvedMeta = PageMeta & { canonicalUrl: string; index: boolean };
 
+function stripTrailingSlashes(value: string): string {
+  let end = value.length;
+  while (end > 0 && value[end - 1] === "/") end--;
+  return value.slice(0, end);
+}
+
 export function resolveRouteMeta(location: string): ResolvedMeta {
-  const path = location === "/" ? "/" : (location || "/").replace(/\/+$/, "") || "/";
+  const path = location === "/" ? "/" : stripTrailingSlashes(location || "/") || "/";
   // Wouter matches routes case-insensitively, so /Rights renders /rights: canonicalize to the lower-case route.
   const routeKey = path.toLowerCase();
   const publicMeta = PUBLIC_ROUTE_META[routeKey];

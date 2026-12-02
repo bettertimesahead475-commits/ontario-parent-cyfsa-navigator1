@@ -3905,7 +3905,7 @@ export default function DocumentAnalyzerTab() {
                             setIsProcessingStalled(false);
                             setIsRecoveringJob(false);
                             setIsSingleAnalyzing(false);
-                            triggerSingleAnalysis(activeSelectedFile);
+                            void triggerSingleAnalysis(activeSelectedFile);
                           }}
                           className="px-3.5 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow-xs cursor-pointer transition-all"
                         >
@@ -5548,7 +5548,7 @@ export default function DocumentAnalyzerTab() {
                                 setIsProcessingStalled(false);
                                 setIsRecoveringJob(false);
                                 setIsSingleAnalyzing(false);
-                                triggerSingleAnalysis(activeSelectedFile);
+                                void triggerSingleAnalysis(activeSelectedFile);
                               }}
                               className="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-lg text-xs font-semibold inline-flex items-center gap-2 shadow-xs cursor-pointer transition-all"
                             >

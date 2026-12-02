@@ -141,7 +141,10 @@ export function containsQuoteOnWordBoundaries(source: string, quote: string): bo
 
 /** Strips quotation marks wrapped around the whole quote, then trims. */
 function unwrapQuote(quote: string): string {
-  return (quote || "").trim().replace(/^["'“‘]+|["'”’]+$/g, "").trim();
+  let text = (quote || "").trim().replace(/^["'“‘]+/, "");
+  let end = text.length;
+  while (end > 0 && `"'”’`.includes(text[end - 1])) end--;
+  return text.slice(0, end).trim();
 }
 
 /** The "[Page N]" marker that most recently precedes a code-point offset, or null when there is none. */

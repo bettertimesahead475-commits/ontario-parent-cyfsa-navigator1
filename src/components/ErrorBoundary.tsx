@@ -33,14 +33,14 @@ export class ErrorBoundary extends ComponentClass {
   private handleReset = () => {
     try {
       if ("caches" in window) {
-        caches.keys().then((names) => {
-          names.forEach((name) => caches.delete(name));
-        });
+        void caches.keys().then((names) => {
+          names.forEach((name) => void caches.delete(name));
+        }).catch(() => {});
       }
       if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.getRegistrations().then((regs) => {
-          regs.forEach((reg) => reg.unregister());
-        });
+        void navigator.serviceWorker.getRegistrations().then((regs) => {
+          regs.forEach((reg) => void reg.unregister());
+        }).catch(() => {});
       }
     } catch {}
     window.location.reload();

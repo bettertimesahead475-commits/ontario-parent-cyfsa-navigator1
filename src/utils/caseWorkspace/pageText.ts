@@ -18,7 +18,9 @@ export function splitPageText(extracted: string): PageText[] {
   for (const piece of pieces) {
     const m = /^\[Page (\d+)\]\n([\s\S]*)$/.exec(piece);
     if (!m) continue;
-    pages.push({ page: Number(m[1]), text: m[2].replace(/\n+$/, "") });
+    let end = m[2].length;
+    while (end > 0 && m[2][end - 1] === "\n") end--;
+    pages.push({ page: Number(m[1]), text: m[2].slice(0, end) });
   }
   return pages;
 }

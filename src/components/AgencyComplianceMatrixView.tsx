@@ -295,8 +295,17 @@ export const AgencyComplianceMatrixView: React.FC<AgencyComplianceMatrixViewProp
       {/* Parent Assistance, Family Preservation & Reunification 15-Question Analysis Card */}
       <div className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
         <div
+          role="button"
+          tabIndex={0}
+          aria-expanded={showParentAssistanceCard}
           className="p-4 bg-gradient-to-r from-slate-50 to-amber-50/40 border-b border-slate-200 flex items-center justify-between cursor-pointer select-none"
           onClick={() => setShowParentAssistanceCard(!showParentAssistanceCard)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              setShowParentAssistanceCard(!showParentAssistanceCard);
+            }
+          }}
         >
           <div className="flex items-center gap-2.5">
             <Sparkles className="w-4 h-4 text-amber-600 shrink-0" />
@@ -516,8 +525,16 @@ export const AgencyComplianceMatrixView: React.FC<AgencyComplianceMatrixViewProp
             >
               {/* Card Header */}
               <div
+                role="button"
+                tabIndex={0}
                 className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer select-none bg-slate-50/40 hover:bg-slate-50 transition-colors"
                 onClick={() => toggleExpand(item.itemId)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    toggleExpand(item.itemId);
+                  }
+                }}
               >
                 <div className="space-y-1.5 flex-1">
                   <div className="flex flex-wrap items-center gap-2">

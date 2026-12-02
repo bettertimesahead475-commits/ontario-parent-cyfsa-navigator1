@@ -221,7 +221,7 @@ export function detectPossibleInconsistencies(items: ReviewItem[], documentNames
         const aDate = clean(a.item.date) || isoDateIn(aText);
         const bDate = clean(b.item.date) || isoDateIn(bText);
         if (!aDate || !bDate || aDate === bDate) continue;
-        const key = keyOf([topic, first.itemId, second.itemId].sort());
+        const key = keyOf([topic, first.itemId, second.itemId].sort((p, q) => p.localeCompare(q)));
         if (seen.has(key)) continue;
         seen.add(key);
         found.push({ key, topic, label: DATE_LABEL, sides: [first, second] });
@@ -230,7 +230,7 @@ export function detectPossibleInconsistencies(items: ReviewItem[], documentNames
 
       const sameWording = clean(a.item.quote) !== "" && clean(a.item.quote) === clean(b.item.quote);
       if (sameWording) continue; // identical verbatim wording: the documents agree on this point
-      const key = keyOf([topic, first.itemId, second.itemId].sort());
+      const key = keyOf([topic, first.itemId, second.itemId].sort((p, q) => p.localeCompare(q)));
       if (seen.has(key)) continue;
       seen.add(key);
       found.push({ key, topic, label: INCONSISTENCY_LABEL, sides: [first, second] });
