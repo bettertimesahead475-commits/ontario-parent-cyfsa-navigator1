@@ -1,7 +1,51 @@
 # Production readiness report: consolidated
 
-Branch `fix/parent-report-20261201`. Offline work complete through commit (this change). **Not released.** No
+Branch `fix/parent-report-20261201`. Offline work complete through commit `fcaf776`. Integration branch
+`engineering/integration` fast-forwarded to `fcaf776`; draft PR #222 to `main` opened to run CI. **Not released.** No
 migration, bucket, secret, deployment or paid AI testing has been performed.
+
+## Update 2026-12-02 (release candidate)
+
+| Gate | Status | Evidence |
+|---|---|---|
+| Full regression (vitest) | Passed before the E2E commit: 426 files, 6,103 tests, 25 files skipped; `tsc` clean | Scratchpad log; re-run on the final candidate pending |
+| Authenticated browser harness | Built and passing: 4 journeys (generate and reopen with no second charge; invalid output and three-attempt limit; breaker pause; account cooldown) | `npm run test:e2e`, commit `fcaf776`. Real app in Edge, real route handlers, in-memory database, scripted model, synthetic owner |
+| Stub isolation | Production build checked: no stub markers in output | `vite build`, grep for stub identifiers returned nothing |
+| Model-call cost controls | Implemented: per-source-set limit 3, per-account cooldown 30 min after 3 model-output failures, system breaker 5 failures / 10 min (auto-closes), credit released on every failure | `api/case-assessment.test.ts` (cost controls block, 11 tests). Owner approved the thresholds as initial, configurable values |
+| Reservation-missing exception cap | Pauses new work after 2 in 30 days; other exception reasons never pause | Owner approval conditional on no unfair blocking of legitimate customers; this is the one to watch in review |
+| Page numbers on PDFs | Every page footed "Page n of N" | Helper is unit tested; drawn footer not visually checked yet |
+| Memory-only queue warning | Live warning with retry; shows only when items are waiting | `CaseSaveStatus.test.tsx` |
+| Legacy localStorage queue | Inspected and deleted only on the customer's click; never sent or assigned | `durableQueue.test.ts`, `CaseSaveStatus.test.tsx` |
+| Production DB read-only snapshot | Counts and digests taken. Identities referenced by existing rows, but no `accounts` rows | Scratchpad manifest |
+| Production DB full dump and restore rehearsal | **Not done. Owner action** | `engineering/runbooks/PRODUCTION_BACKUP_FOR_RELEASE.md` |
+| Storage backup (108 objects) | **Not verified. Owner download pending** | Runbook Part B |
+| Migrations (`create_navigator_case_items`, `create_navigator_case_assessments`) | **Not applied** | Pending approval; the assessment migration now includes `attempts`, `failure_class`, `failure_code` |
+| Private storage bucket | **Not provisioned** | — |
+| PostgreSQL suites in CI | **Running** on PR #222 (CI workflow in progress at time of writing) | `gh run list`; confirm the `*.pg.test.ts` suites report executed, not skipped |
+| Real-artifact fixtures (8 form suites) | **Not restored.** Need owner-supplied blank forms or synthetic fixtures | `engineering/SKIPPED_TESTS.md` |
+| Cloudflare deployment | **Not performed.** Gated on all rows above | `engineering/RELEASE_CHECKLIST.md` |
+
+Independent review of the cost controls (2026-12-02), findings and dispositions:
+- Fixed: rolling 30-minute cooldown alone allowed about 48 model-output failures a day; now a daily cap of 6 per account
+  in 24 hours, blocked until enough failures age out. A release that cannot be confirmed leaves the attempt running with
+  its reservation, so nothing is orphaned or double-charged; the stale-claim path releases it. A validator fault on the
+  model's answer is counted as a model-output failure, not upstream.
+- Residual, accepted for this release: upstream (model call) failures are capped only by the system breaker, so one
+  account can keep the breaker open during an outage. Owner decision: infrastructure failures must not penalise customers.
+- Residual: an attempt whose process stops mid-call is only recovered by the 15-minute stale-claim path and is not counted
+  as a failure. Bounded, and no charge results.
+- Residual: the breaker and cooldown reads are not atomic with the claim, so simultaneous requests can overshoot the
+  limit by the number of concurrent requests. Bounded.
+- Deployment order: the assessment migration must be applied before the new code. Until then the route fails closed with 503
+  and no charge.
+
+Known exposure: Vercel status checks on PR #222 fail with "Account is blocked". The checklist treats Vercel as obsolete
+and nothing is deployed through it, so these failures do not gate the release.
+
+Owner decisions taken on 2026-12-02: thresholds approved as initial values; reservation-missing cap approved with the
+safeguard that legitimate infrastructure failures and ledger inconsistencies must not unfairly block paying customers;
+migration additions approved; Firebase identity findings accepted; no evidence may be altered to overcome an analysis
+failure, and the product must never ask a customer to do so.
 
 ## Verification (this change)
 - `npx tsc --noEmit -p .`: clean.

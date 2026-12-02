@@ -4,7 +4,7 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
-  ACCOUNT_COOLDOWN_MS, BREAKER_FAILURE_LIMIT, BREAKER_WINDOW_MS, GENERATION_TIMEOUT_MS, handleGetCaseAssessment,
+  ACCOUNT_COOLDOWN_MS, ACCOUNT_DAILY_FAILURE_CAP, BREAKER_FAILURE_LIMIT, BREAKER_WINDOW_MS, GENERATION_TIMEOUT_MS, handleGetCaseAssessment,
   handleRequestCaseAssessment, PACKET_ATTEMPT_LIMIT, packetDigest, RESERVATION_TTL_MS, STALE_CLAIM_MS,
   type AssessmentEnv, type CaseAssessmentDeps, type StoredReport,
 } from "../functions/api/_case-assessment";
@@ -562,6 +562,29 @@ describe("cost controls for model calls", () => {
     const s = setup();
     seedFailed(s, 3, "model-output", { ageMs: ACCOUNT_COOLDOWN_MS + 60_000 });
     expect((await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps)).status).toBe(200);
+  });
+
+  it("a daily cap stops a failing account at a fixed number of model calls, however often it retries", async () => {
+    const s = setup();
+    // Aged past the breaker window, so the per-account cap (not the system breaker) is what answers.
+    seedFailed(s, ACCOUNT_DAILY_FAILURE_CAP, "model-output", { ageMs: 3 * 60 * 60_000 });
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(429);
+    expect((await res.json()).retryAfterSeconds).toBeGreaterThan(70_000);
+    expect(s.generate).not.toHaveBeenCalled();
+  });
+
+  it("a release that cannot be confirmed leaves the attempt running with its reservation, not failed", async () => {
+    const s = setup({ generate: async () => { throw new Error("timeout"); }, release: { status: "unavailable" } });
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(503);
+    expect(s.rest.tables.navigator_case_assessments[0]).toMatchObject({ status: "running", reservation_id: "res-1" });
+  });
+
+  it("a fault while checking the model's answer is counted as a model-output failure", async () => {
+    const s = setup({ generate: async () => ({ text: "null", model: "test", durationMs: 1 }) });
+    await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(s.rest.tables.navigator_case_assessments[0]).toMatchObject({ status: "failed", failure_class: "model-output" });
   });
 
   it("upstream failures never count against the customer's account", async () => {

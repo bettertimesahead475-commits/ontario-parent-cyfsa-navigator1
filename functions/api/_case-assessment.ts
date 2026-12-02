@@ -53,6 +53,8 @@ const MAX_DOCUMENTS = 60;
 export type FailureClass = 'model-output' | 'upstream';
 export const PACKET_ATTEMPT_LIMIT = 3;
 export const ACCOUNT_FAILURE_LIMIT = 3;
+/** Hard daily ceiling on model-output failures per account. A rolling cooldown alone would allow one more every 30 min. */
+export const ACCOUNT_DAILY_FAILURE_CAP = 6;
 export const ACCOUNT_FAILURE_WINDOW_MS = 24 * 60 * 60_000;
 export const ACCOUNT_COOLDOWN_MS = 30 * 60_000;
 export const BREAKER_FAILURE_LIMIT = 5;
@@ -135,7 +137,13 @@ async function accountCooldownSeconds(rest: Rest, accountId: string): Promise<nu
   const failures = (await recentModelFailures(rest, accountId, ACCOUNT_FAILURE_WINDOW_MS, ['model-output']))
     .map(Date.parse).filter(Number.isFinite).sort((a, b) => b - a);
   if (failures.length < ACCOUNT_FAILURE_LIMIT) return 0;
-  const remaining = failures[0] + ACCOUNT_COOLDOWN_MS - Date.now();
+  // Paused until the newest failure is COOLDOWN old, and, once the daily cap is reached, until enough failures have
+  // aged out of the window that fewer than the cap remain.
+  const untilCooldown = failures[0] + ACCOUNT_COOLDOWN_MS;
+  const untilCapClears = failures.length >= ACCOUNT_DAILY_FAILURE_CAP
+    ? failures[ACCOUNT_DAILY_FAILURE_CAP - 1] + ACCOUNT_FAILURE_WINDOW_MS
+    : 0;
+  const remaining = Math.max(untilCooldown, untilCapClears) - Date.now();
   return remaining > 0 ? Math.ceil(remaining / 1000) : 0;
 }
 
@@ -373,7 +381,7 @@ export async function handleRequestCaseAssessment(
     // Bounded retries. A source set that failed its own checks several times is not sent again unchanged.
     if (latest?.status === 'failed' && latest.failure_class === 'model-output' && (latest.attempts ?? 0) >= PACKET_ATTEMPT_LIMIT) {
       throw new CaseError(422, 'ASSESSMENT_RETRY_LIMIT',
-        'This case could not be assessed after several attempts. Add or correct a document, then try again. Nothing was charged.');
+        'This case could not be assessed after several attempts. Your documents have not been changed. Contact support if you need help with this case. Nothing was charged.');
     }
     // Operational pause: the upstream model is failing system-wide. Nothing is called and nothing is reserved.
     if (await breakerOpen(rest)) {
@@ -428,8 +436,10 @@ export async function handleRequestCaseAssessment(
     try {
       sections = validateCaseAssessment(JSON.parse(stripFence(result.text)), packet);
     } catch (error) {
+      // Anything that goes wrong with the model's answer is a model-output failure, including a validator fault on an
+      // odd answer, so it is limited per source set and per account rather than only by the system breaker.
+      failureClass = 'model-output';
       if (error instanceof AssessmentRejected || error instanceof SyntaxError) {
-        failureClass = 'model-output';
         throw new CaseError(502, 'INVALID_ASSESSMENT', 'The assessment failed its source checks. Nothing was charged.');
       }
       throw error;
@@ -444,7 +454,11 @@ export async function handleRequestCaseAssessment(
   } catch (error) {
     if (claim && rest && !generated) {
       if (reservationId && rpc) {
-        await releasePaidReservation(claim.sessionId, claim.requestId, reservationId, rpc).catch(() => undefined);
+        const released = await releasePaidReservation(claim.sessionId, claim.requestId, reservationId, rpc)
+          .catch(() => ({ status: 'unavailable' as const }));
+        // If the release cannot be confirmed, the row stays running and keeps its reservation id. The stale-claim path
+        // releases it before any new attempt, so the unit is never orphaned and nothing is charged twice.
+        if (released.status === 'unavailable') return fail(error);
       }
       // Failures after the model was called are classified for the cost controls. Anything earlier is
       // unclassified: no model cost, so it counts nowhere. In every case the credit was released above.

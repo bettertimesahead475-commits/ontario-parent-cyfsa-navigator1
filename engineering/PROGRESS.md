@@ -1,6 +1,18 @@
 # CYFSA Navigator — engineering progress (resume here)
 
-Branch: `fix/parent-report-20261201` (remote recovery branch). Last pushed checkpoint: `eb0ac88`.
+Branch: `fix/parent-report-20261201` (remote recovery branch). Last pushed checkpoint: `fcaf776`.
+Integration: `engineering/integration` fast-forwarded to `fcaf776`. Draft PR #222 to `main` runs CI.
+
+### 2026-12-02 checkpoint
+- `b6e727a`: bounded model-call failures (per-source-set limit, per-account cooldown, system breaker), exception cap
+  narrowed to reservation-missing, page-numbered PDFs, live memory-only warning, legacy localStorage inspect and delete.
+- `fcaf776`: authenticated browser harness (`npm run test:e2e`), four journeys passing, dev-serve-only Firebase stub.
+- Runbook: `engineering/runbooks/PRODUCTION_BACKUP_FOR_RELEASE.md` (owner-run dump, storage verification, restore rehearsal).
+- Open, owner action: full production dump and restore rehearsal; storage download and MD5 check; two migrations (not
+  applied); private bucket; Cloudflare deployment. Open, engineering: restore fixture coverage for the eight form suites;
+  confirm the `*.pg.test.ts` suites execute in CI on PR #222.
+- Read-only finding: identities in `payments`, `navigator_paid_sessions`, `analyzer_jobs` and `free_usage` have no
+  `accounts` row. Preserve them; do not create or delete account rows as part of this release.
 Production: NOT promoted. Cloudflare is the production host. The staging-named Supabase project is the
 actual production database. Nothing in this file authorises a production migration, bucket, deployment,
 paid AI call or purchase.
