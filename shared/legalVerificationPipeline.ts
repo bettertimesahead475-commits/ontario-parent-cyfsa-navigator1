@@ -24,6 +24,18 @@ import {
   resolveBundledCyfsaKey,
   type AuthorityCategory,
 } from "./citationVerification";
+import { BUNDLED_STATUTE_ENTRIES, collapseQuotation } from "./cyfsaBundledText";
+
+/** Section-level CYFSA entries and the bundled subsections they quote (checked against the bundled file by the baseline test). */
+const COMPOSITE_QUOTATIONS: Record<string, string[]> = {
+  "74": ["74(1)", "74(2)"],
+  "81": ["81(1)", "81(2)", "81(7)", "81(12)", "81(13)"],
+};
+
+/** CYFSA sections whose quotation was replaced by the bundled text on 2026-12-02 (section keys, e.g. "74(1)"). */
+const BUNDLED_QUOTATION_CORRECTIONS = new Set([
+  "114", "74(1)", "74(2)", "74(3)", "94(2)", "125(1)", "93(1)", "98(1)", "105(5)", "113(1)", "113(2)", "116(1)", "116(4)",
+]);
 
 export type AuthorityInstrument =
   | "CYFSA"
@@ -404,7 +416,7 @@ const CORE_AUTHORITIES: VerifiedAuthorityEntry[] = [
     instrument: "CYFSA",
     sectionKey: "81",
     heading: "Commencing child protection proceedings / Warrants",
-    exactWording: "81 (1) A society may apply to the court to determine whether a child is in need of protection. (2) A justice of the peace may issue a warrant authorizing a child protection worker to bring a child to a place of safety... (7) A child protection worker who believes on reasonable and probable grounds that (a) a child is in need of protection; (b) the child is younger than 16; and (c) there would be a substantial risk to the child's health or safety during the time necessary to bring the matter on for a hearing under subsection 90 (1) or obtain a warrant under subsection (2), may without a warrant bring the child to a place of safety.",
+    exactWording: "81 (1) A society may apply to the court to determine whether a child is in need of protection... (2) A justice of the peace may issue a warrant authorizing a child protection worker to bring a child to a place of safety... (7) A child protection worker who believes on reasonable and probable grounds that (a) a child is in need of protection; (b) the child is younger than 16; and (c) there would be a substantial risk to the child's health or safety during the time necessary to bring the matter on for a hearing under subsection 90 (1) or obtain a warrant under subsection (2), may without a warrant bring the child to a place of safety.",
     sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK103",
     legalTestSummary: "Governs commencement of child protection proceedings by application (s. 81(1)), warrants to bring a child to a place of safety (s. 81(2)), and emergency warrantless apprehension (s. 81(7)).",
     practiceNote: "Distinguish s. 81(1) (application authority) from s. 81(2) (warrant) and s. 81(7) (warrantless apprehension)."
@@ -1512,6 +1524,17 @@ const CORE_AUTHORITIES: VerifiedAuthorityEntry[] = [
 export const VERIFIED_AUTHORITIES_REGISTRY: Record<string, VerifiedAuthorityEntry> = {};
 
 for (const entry of CORE_AUTHORITIES) {
+  // These quotations did not appear in the bundled consolidation text (legal-reference/CYFSA_full_text_2026-06-24_consolidation.txt).
+  // Each is replaced with the bundled text for its section. Every other CYFSA quotation is a verbatim excerpt of that
+  // file, and the baseline test checks all of them against it.
+  if (entry.instrument === "CYFSA" && BUNDLED_QUOTATION_CORRECTIONS.has(entry.sectionKey)) {
+    entry.exactWording = collapseQuotation(BUNDLED_STATUTE_ENTRIES[entry.sectionKey].text);
+  }
+  // Section-level entries quote several subsections, elided with "...". Each part is the bundled text for that subsection.
+  const composite = COMPOSITE_QUOTATIONS[entry.sectionKey];
+  if (entry.instrument === "CYFSA" && composite) {
+    entry.exactWording = composite.map((key) => collapseQuotation(BUNDLED_STATUTE_ENTRIES[key].text)).join(" ... ");
+  }
   entry.id = entry.authorityId;
   entry.category = entry.instrument;
   VERIFIED_AUTHORITIES_REGISTRY[entry.authorityId] = entry;

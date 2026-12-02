@@ -236,3 +236,21 @@ Open authorizations (not requested or performed): migrations `create_navigator_c
   migration and scripts/sql removes about 540 lines (about 3.2%). Neither clears the 3% gate, so the gate needs
   consolidation of the repeated legal authority data in shared/legalVerificationPipeline.ts and related files (about 700
   duplicated lines to remove). Not yet done.
+
+## Legal reference consolidation and quotation audit (2026-12-02, directive f9e3, continuation)
+
+- Baseline regression: `api/legal-reference-baseline.test.ts` with snapshot `api/fixtures/legal-reference-baseline.json`
+  (209 verified authorities, 83 bundled statute entries, 20 CAS rules and 9 pathways, quotation fingerprints).
+- Single source: the bundled CYFSA text now lives in `shared/cyfsaBundledText.ts`. `src/utils/statuteReference.ts`
+  re-exports it, so its public API is unchanged.
+- Quotation audit against `legal-reference/CYFSA_full_text_2026-06-24_consolidation.txt`:
+  - 13 quotations did not match the bundled text and were replaced by it: sections 74(1), 74(2), 74(3), 93(1), 94(2), 98(1),
+    105(5), 113(1), 113(2), 114, 116(1), 116(4), 125(1). Examples: 113(1) and 116(1) used wording that is not in the bundled text.
+    Counsel has not reviewed these changes.
+  - Section-level entries 74 and 81 are now built from the bundled subsections they quote, joined with "...". Their earlier text
+    carried a misquoted phrase in 81(7) and an unmarked gap in 81.
+  - Every other CYFSA quotation is checked fragment by fragment against the bundled file by the baseline test.
+- Still open: the SonarCloud duplicated-lines gate. Duplication is repeated object-literal structure in the authority tables,
+  which SonarCloud counts even when the values differ. A legitimate fix needs an owner decision (see the readiness report).
+- Environment note: on Node 26, `npx vitest run` needs `NODE_OPTIONS=--no-experimental-webstorage`. The browser harness
+  fails identically on unchanged `dc165f7` on this machine (Windows Edge path), so it is not caused by this change.
