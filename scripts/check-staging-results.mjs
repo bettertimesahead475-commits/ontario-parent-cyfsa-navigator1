@@ -15,13 +15,15 @@ function safe(value) {
   return oneLine.split("::").join(": :").slice(0, 300);
 }
 
-// The report must be a bare .json file name in the working directory (no separators, no parent references).
-const REPORT_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.json$/;
+// The report must be the fixed name the staging workflow writes, in the working directory. The file path is taken
+// from a closed list (not from the argument itself), so no argument value can reach the file system.
+const ALLOWED_REPORTS = ["staging-results.json"];
 function reportPath(candidate) {
-  if (typeof candidate !== "string" || !REPORT_NAME.test(candidate) || candidate.includes("..")) {
-    fail("the report must be a bare .json file name in the working directory");
+  const allowed = ALLOWED_REPORTS.find((name) => name === candidate);
+  if (allowed === undefined) {
+    fail(`the report must be one of: ${ALLOWED_REPORTS.join(", ")}`);
   }
-  return path.join(process.cwd(), candidate);
+  return path.join(process.cwd(), allowed);
 }
 const expected = Number(process.env.EXPECTED_SCENARIO_COUNT ?? "6");
 
