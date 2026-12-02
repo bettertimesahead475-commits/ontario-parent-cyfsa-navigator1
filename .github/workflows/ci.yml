@@ -93,7 +93,8 @@ jobs:
   # The authenticated customer journey (e2e/): real UI and route handlers, with synthetic data, an in-memory
   # database and mocked AI. No credentials and no network model calls.
   browser:
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to a release that Playwright 1.59 does not support for Chromium dependencies.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
 
