@@ -4,7 +4,8 @@
  */
 import { describe, expect, it, vi } from "vitest";
 import {
-  handleGetCaseAssessment, handleRequestCaseAssessment, packetDigest, STALE_CLAIM_MS,
+  ACCOUNT_COOLDOWN_MS, BREAKER_FAILURE_LIMIT, BREAKER_WINDOW_MS, GENERATION_TIMEOUT_MS, handleGetCaseAssessment,
+  handleRequestCaseAssessment, PACKET_ATTEMPT_LIMIT, packetDigest, RESERVATION_TTL_MS, STALE_CLAIM_MS,
   type AssessmentEnv, type CaseAssessmentDeps, type StoredReport,
 } from "../functions/api/_case-assessment";
 import type { CreditRpc } from "../functions/api/_paid-credit-reservation";
@@ -394,11 +395,11 @@ describe("settlement reconciliation for saved reports", () => {
     expect(s.rest.tables.navigator_settlement_exceptions).toEqual([expect.objectContaining({ reason: "reservation-missing" })]);
   });
 
-  it("a settlement exception cannot be used to obtain repeated reports: the account is paused after the limit, before any reservation", async () => {
+  it("repeated missing reservations pause the account before any reservation, so exceptions cannot be used for repeated reports", async () => {
     const s = setup();
     const now = new Date().toISOString();
     for (let i = 0; i < 2; i++) {
-      s.rest.tables.navigator_settlement_exceptions.push({ id: `old-${i}`, account_id: ACCOUNT, matter_id: MATTER, assessment_id: `old-a-${i}`, reason: "reservation-released", recorded_at: now });
+      s.rest.tables.navigator_settlement_exceptions.push({ id: `old-${i}`, account_id: ACCOUNT, matter_id: MATTER, assessment_id: `old-a-${i}`, reason: "reservation-missing", recorded_at: now });
     }
     const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
     expect(res.status).toBe(403);
@@ -408,11 +409,24 @@ describe("settlement reconciliation for saved reports", () => {
     expect(s.rest.tables.navigator_case_assessments).toHaveLength(0);
   });
 
+  it("exceptions caused by Navigator's own ledger or latency never pause the customer", async () => {
+    const s = setup();
+    const now = new Date().toISOString();
+    s.rest.tables.navigator_settlement_exceptions.push(
+      { id: "u-1", account_id: ACCOUNT, matter_id: MATTER, assessment_id: "u-a-1", reason: "settlement-unavailable", recorded_at: now },
+      { id: "u-2", account_id: ACCOUNT, matter_id: MATTER, assessment_id: "u-a-2", reason: "reservation-released", recorded_at: now },
+      { id: "u-3", account_id: ACCOUNT, matter_id: MATTER, assessment_id: "u-a-3", reason: "reservation-released", recorded_at: now },
+    );
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(200);
+    expect(s.calls).toContain("paid_reserve_credit");
+  });
+
   it("exceptions older than the window do not count against the account", async () => {
     const s = setup();
     const old = new Date(Date.now() - 31 * 24 * 60 * 60_000).toISOString();
     for (let i = 0; i < 2; i++) {
-      s.rest.tables.navigator_settlement_exceptions.push({ id: `stale-${i}`, account_id: ACCOUNT, matter_id: MATTER, assessment_id: `stale-a-${i}`, reason: "reservation-released", recorded_at: old });
+      s.rest.tables.navigator_settlement_exceptions.push({ id: `stale-${i}`, account_id: ACCOUNT, matter_id: MATTER, assessment_id: `stale-a-${i}`, reason: "reservation-missing", recorded_at: old });
     }
     const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
     expect(res.status).toBe(200);
@@ -479,5 +493,122 @@ describe("settlement reconciliation for saved reports", () => {
     expect(s.calls).toEqual(["paid_release_credit"]);
     expect(s.generate).not.toHaveBeenCalled();
     expect(s.rest.tables.navigator_case_assessments[0]).toMatchObject({ status: "running", reservation_id: "res-old" });
+  });
+});
+
+const BAD_OUTPUT = { text: "not json", model: "test", durationMs: 1 };
+
+function seedFailed(s: ReturnType<typeof setup>, n: number, cls: "model-output" | "upstream", o: { account?: string; ageMs?: number; attempts?: number } = {}) {
+  for (let i = 0; i < n; i++) {
+    s.rest.tables.navigator_case_assessments.push({
+      id: `seed-${cls}-${i}-${o.account ?? ACCOUNT}`, matter_id: MATTER, account_id: o.account ?? ACCOUNT,
+      packet_fingerprint: `${String(i).padStart(2, "0")}`.repeat(32), status: "failed", report: null,
+      failure_class: cls, failure_code: "INVALID_ASSESSMENT", attempts: o.attempts ?? 1,
+      updated_at: new Date(Date.now() - (o.ageMs ?? 60_000)).toISOString(), request_id: `req-seed-${i}`, session_id: SESSION, reservation_id: null,
+    });
+  }
+}
+
+describe("cost controls for model calls", () => {
+  it("keeps the reservation lifetime far above the generation timeout", () => {
+    expect(GENERATION_TIMEOUT_MS * 2).toBeLessThanOrEqual(RESERVATION_TTL_MS);
+  });
+
+  it("records what kind of failure it was, so the controls can tell them apart", async () => {
+    const invalid = setup({ generate: async () => BAD_OUTPUT });
+    await handleRequestCaseAssessment(req(), ENV, MATTER, invalid.deps);
+    expect(invalid.rest.tables.navigator_case_assessments[0]).toMatchObject({ status: "failed", failure_class: "model-output", failure_code: "INVALID_ASSESSMENT" });
+
+    const down = setup({ generate: async () => { throw new Error("timeout"); } });
+    await handleRequestCaseAssessment(req(), ENV, MATTER, down.deps);
+    expect(down.rest.tables.navigator_case_assessments[0]).toMatchObject({ status: "failed", failure_class: "upstream" });
+  });
+
+  it("does not classify a failure that happened before any model call, and still releases the credit", async () => {
+    const s = setup({ reserve: { status: "limit" } });
+    await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(s.rest.tables.navigator_case_assessments[0].failure_class).toBeNull();
+    expect(s.calls).toEqual(["paid_reserve_credit"]);
+  });
+
+  it("stops retrying a source set that failed its checks the limit number of times, before any charge", async () => {
+    const s = setup({ generate: async () => BAD_OUTPUT });
+    for (let i = 0; i < PACKET_ATTEMPT_LIMIT; i++) {
+      const res = await handleRequestCaseAssessment(req({ requestId: `req-attempt-${i}00` }), ENV, MATTER, s.deps);
+      expect(res.status).toBe(502);
+    }
+    const calls = s.generate.mock.calls.length;
+    const blocked = await handleRequestCaseAssessment(req({ requestId: "req-attempt-final" }), ENV, MATTER, s.deps);
+    expect(blocked.status).toBe(422);
+    expect((await blocked.json()).code).toBe("ASSESSMENT_RETRY_LIMIT");
+    expect(s.generate.mock.calls.length).toBe(calls);
+    expect(s.rest.tables.navigator_case_assessments[0].attempts).toBe(PACKET_ATTEMPT_LIMIT);
+  });
+
+  it("pauses an account after repeated model-output failures on its cases, with a Retry-After", async () => {
+    const s = setup();
+    seedFailed(s, 3, "model-output", { ageMs: 60_000 });
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(429);
+    const body = await res.json();
+    expect(body.code).toBe("ASSESSMENT_COOLDOWN");
+    expect(body.retryAfterSeconds).toBeGreaterThan(0);
+    expect(Number(res.headers.get("Retry-After"))).toBeCloseTo((ACCOUNT_COOLDOWN_MS - 60_000) / 1000, -2);
+    expect(s.calls).toEqual([]);
+    expect(s.generate).not.toHaveBeenCalled();
+  });
+
+  it("the cooldown ends once the newest failure is old enough", async () => {
+    const s = setup();
+    seedFailed(s, 3, "model-output", { ageMs: ACCOUNT_COOLDOWN_MS + 60_000 });
+    expect((await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps)).status).toBe(200);
+  });
+
+  it("upstream failures never count against the customer's account", async () => {
+    const s = setup();
+    seedFailed(s, 3, "upstream", { ageMs: 60_000 });
+    expect((await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps)).status).toBe(200);
+  });
+
+  it("other accounts' failures do not pause this account", async () => {
+    const s = setup();
+    seedFailed(s, 3, "model-output", { account: OTHER_ACCOUNT, ageMs: 60_000 });
+    expect((await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps)).status).toBe(200);
+  });
+
+  it("a system-wide breaker stops new model calls for everyone during an upstream outage, and charges nothing", async () => {
+    const s = setup();
+    seedFailed(s, BREAKER_FAILURE_LIMIT, "upstream", { account: OTHER_ACCOUNT, ageMs: 60_000 });
+    const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe("ASSESSMENT_TEMPORARILY_UNAVAILABLE");
+    expect(res.headers.get("Retry-After")).toBe("300");
+    expect(s.calls).toEqual([]);
+    expect(s.generate).not.toHaveBeenCalled();
+  });
+
+  it("the breaker closes after its window, and failures outside the window do not count", async () => {
+    const s = setup();
+    seedFailed(s, BREAKER_FAILURE_LIMIT, "model-output", { account: OTHER_ACCOUNT, ageMs: BREAKER_WINDOW_MS + 60_000 });
+    expect((await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps)).status).toBe(200);
+  });
+
+  it("saved reports stay readable while the breaker is open", async () => {
+    const s = setup();
+    await seedGenerated(s);
+    seedFailed(s, BREAKER_FAILURE_LIMIT, "upstream", { account: OTHER_ACCOUNT, ageMs: 60_000 });
+    const got = await handleGetCaseAssessment(getReq(), ENV, MATTER, s.deps);
+    expect(got.status).toBe(200);
+    expect((await got.json()).parent.pointCount).toBe(2);
+  });
+
+  it("a failed attempt that is retried after an upstream outage succeeds, with one charge", async () => {
+    const s = setup({ generate: async () => { throw new Error("timeout"); } });
+    await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+    s.generate.mockImplementation(async () => ({ text: GOOD, model: "test", durationMs: 1 }));
+    const ok = await handleRequestCaseAssessment(req({ requestId: "req-recovered-1" }), ENV, MATTER, s.deps);
+    expect(ok.status).toBe(200);
+    expect(s.calls.filter(c => c === "paid_finalize_credit")).toHaveLength(1);
+    expect(s.calls.filter(c => c === "paid_reserve_credit")).toHaveLength(2);
   });
 });

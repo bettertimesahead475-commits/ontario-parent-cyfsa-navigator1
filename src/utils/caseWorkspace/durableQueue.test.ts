@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   analysisJobKeyFor, backoffMs, enqueueAnalysis, enqueueAttachment, flushQueue, jobKeyFor, MAX_ATTEMPTS, memoryJobStore,
-  migrateLegacySyncQueue, retryFailedJobs, setQueueOwnerProvider, syncAnalysisToWorkspace, withMemoryFallback, type AttachJob, type JobStore,
+  discardLegacySyncQueue, inspectLegacySyncQueue, migrateLegacySyncQueue, retryFailedJobs, setQueueOwnerProvider, syncAnalysisToWorkspace, withMemoryFallback, type AttachJob, type JobStore,
 } from "./durableQueue";
 import { LEGACY_SYNC_QUEUE_KEY, type SyncDeps, type SyncStorage } from "./syncClient";
 
@@ -322,5 +322,48 @@ describe("durable queue isolation and safeguards", () => {
     const api = fakeApi(ok);
     expect(await flushQueue(store, deps(api.apiFetch), T0)).toMatchObject({ saved: 1, persistence: "memory" });
     expect(api.uploads).toHaveLength(1);
+  });
+});
+
+describe("legacy unowned localStorage queue", () => {
+  function memoryStorage(initial: Record<string, string> = {}): SyncStorage & { data: Record<string, string> } {
+    const data = { ...initial };
+    return {
+      data,
+      get: (key: string) => (key in data ? data[key] : null),
+      set: (key: string, value: string) => { data[key] = value; },
+      remove: (key: string) => { delete data[key]; },
+    };
+  }
+
+  it("reports what is left without changing it", () => {
+    const storage = memoryStorage({ [LEGACY_SYNC_QUEUE_KEY]: JSON.stringify([{ a: 1 }, { b: 2 }]) });
+    expect(inspectLegacySyncQueue(storage)).toEqual({ present: true, entries: 2 });
+    expect(storage.data[LEGACY_SYNC_QUEUE_KEY]).toBe(JSON.stringify([{ a: 1 }, { b: 2 }]));
+  });
+
+  it("says nothing is there when the old key is absent", () => {
+    expect(inspectLegacySyncQueue(memoryStorage())).toEqual({ present: false, entries: null });
+  });
+
+  it("still reports an unreadable value, so the person can remove it", () => {
+    expect(inspectLegacySyncQueue(memoryStorage({ [LEGACY_SYNC_QUEUE_KEY]: "{not json" }))).toEqual({ present: true, entries: null });
+  });
+
+  it("is removed only on request, and removing it never sends anything", async () => {
+    const storage = memoryStorage({ [LEGACY_SYNC_QUEUE_KEY]: JSON.stringify([{ owner: "someone-else" }]) });
+    const api = fakeApi(() => json({ document: { id: "d" } }, 201));
+    expect(api.calls).not.toHaveBeenCalled();
+    expect(discardLegacySyncQueue(storage)).toBe(true);
+    expect(storage.data[LEGACY_SYNC_QUEUE_KEY]).toBeUndefined();
+    expect(api.calls).not.toHaveBeenCalled();
+  });
+
+  it("is never moved into the signed-in account, even when the key is present", async () => {
+    const storage = memoryStorage({ [LEGACY_SYNC_QUEUE_KEY]: JSON.stringify([{ analysisId: "old-1" }]) });
+    const store = memoryJobStore();
+    expect(await migrateLegacySyncQueue(store, storage, T0)).toBe(0);
+    expect(await store.list()).toHaveLength(0);
+    expect(storage.data[LEGACY_SYNC_QUEUE_KEY]).toBeDefined();
   });
 });

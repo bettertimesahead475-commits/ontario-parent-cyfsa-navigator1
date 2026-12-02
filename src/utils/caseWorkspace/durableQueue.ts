@@ -213,6 +213,34 @@ export async function migrateLegacySyncQueue(_store: JobStore, _storage: SyncSto
   return 0;
 }
 
+/** What is left in the old localStorage queue. Read-only: nothing is sent, moved or changed. */
+export interface LegacyQueueSummary { present: boolean; entries: number | null }
+
+export function inspectLegacySyncQueue(storage: SyncStorage = browserSyncStorage): LegacyQueueSummary {
+  try {
+    const raw = storage.get(LEGACY_SYNC_QUEUE_KEY);
+    if (raw === null || raw === undefined) return { present: false, entries: null };
+    const parsed: unknown = JSON.parse(raw);
+    return { present: true, entries: Array.isArray(parsed) ? parsed.length : null };
+  } catch {
+    // Present but unreadable (or storage blocked): still shown, so the person can remove it.
+    return { present: true, entries: null };
+  }
+}
+
+/**
+ * Deletes the old queue on the person's explicit request. It is never assigned to an account and never sent, because
+ * its entries carry no owner. Returns true when the key was removed.
+ */
+export function discardLegacySyncQueue(storage: SyncStorage = browserSyncStorage): boolean {
+  try {
+    storage.remove(LEGACY_SYNC_QUEUE_KEY);
+    return storage.get(LEGACY_SYNC_QUEUE_KEY) === null;
+  } catch {
+    return false;
+  }
+}
+
 let chain: Promise<unknown> = Promise.resolve();
 /** One flush at a time per page, so two triggers cannot send the same job twice. */
 function serial<T>(fn: () => Promise<T>): Promise<T> {

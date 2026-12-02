@@ -4,7 +4,7 @@ import { PDFDocument, StandardFonts } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import { describe, expect, it } from "vitest";
 import type { CaseAssessmentView } from "./assessmentExport";
-import { loadPdfFonts, prepareText, renderCaseAssessmentPdf, wrapText, type PdfFontBytes } from "./assessmentPdf";
+import { loadPdfFonts, pageFooterLabel, prepareText, renderCaseAssessmentPdf, wrapText, type PdfFontBytes } from "./assessmentPdf";
 
 const FONT_DIR = fileURLToPath(new URL("../../../public/fonts/", import.meta.url));
 const FONTS: PdfFontBytes = {
@@ -59,6 +59,14 @@ describe("case assessment PDF", () => {
   it("gives the professional brief its own title", async () => {
     const loaded = await PDFDocument.load(await renderCaseAssessmentPdf(VIEW, "professional", FONTS));
     expect(loaded.getTitle()).toBe("Case assessment: professional brief");
+  });
+
+  it("numbers every page as Page n of total, on the same footer", async () => {
+    const loaded = await PDFDocument.load(await renderCaseAssessmentPdf(manyEntries(150), "parent", FONTS));
+    const total = loaded.getPageCount();
+    expect(total).toBeGreaterThan(2);
+    expect(pageFooterLabel(0, total)).toBe("Page 1 of " + total);
+    expect(pageFooterLabel(total - 1, total)).toBe("Page " + total + " of " + total);
   });
 
   it("continues onto further pages rather than cutting entries off", async () => {

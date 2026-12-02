@@ -36,8 +36,34 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,128}$/;
 /** Matches the credit reservation TTL: a claim older than this is treated as abandoned. */
 export const STALE_CLAIM_MS = 15 * 60_000;
+/** Lifetime of a credit reservation in the ledger (paid_reserve_credit p_ttl). Generation must finish well inside it. */
+export const RESERVATION_TTL_MS = 15 * 60_000;
+export const GENERATION_TIMEOUT_MS = 90_000;
 const MAX_SOURCE_CHARS = 400_000;
 const MAX_DOCUMENTS = 60;
+
+/*
+ * Cost controls for model calls. Every failed generation releases the customer's credit, so these limits bound
+ * what Navigator itself spends on failing calls. Two failure classes are kept apart:
+ *  - model-output: the model answered but the answer failed Navigator's checks. Repeating the same source set
+ *    tends to repeat the failure, so it counts per source set (PACKET_ATTEMPT_LIMIT) and per account (cooldown).
+ *  - upstream: the model call itself failed or timed out. This is an outage, not a customer problem. It never
+ *    counts against the customer, and only the system-wide breaker limits it.
+ */
+export type FailureClass = 'model-output' | 'upstream';
+export const PACKET_ATTEMPT_LIMIT = 3;
+export const ACCOUNT_FAILURE_LIMIT = 3;
+export const ACCOUNT_FAILURE_WINDOW_MS = 24 * 60 * 60_000;
+export const ACCOUNT_COOLDOWN_MS = 30 * 60_000;
+export const BREAKER_FAILURE_LIMIT = 5;
+export const BREAKER_WINDOW_MS = 10 * 60_000;
+
+/** A refusal that tells the caller when to try again. */
+class PauseError extends CaseError {
+  constructor(status: number, code: string, message: string, readonly retryAfter: number) {
+    super(status, code, message);
+  }
+}
 
 export interface CaseAssessmentDeps {
   fetcher?: typeof fetch;
@@ -65,16 +91,52 @@ interface Row {
   reservation_id: string | null;
   report: StoredReport | null;
   updated_at: string;
+  attempts?: number | null;
+  failure_class?: FailureClass | null;
 }
 
-const reply = (body: unknown, status = 200) =>
-  Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
+const reply = (body: unknown, status = 200, headers: Record<string, string> = {}) =>
+  Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers } });
 
 function fail(error: unknown) {
+  if (error instanceof PauseError) {
+    return reply({ code: error.code, error: error.message, retryable: true, retryAfterSeconds: error.retryAfter },
+      error.status, { 'Retry-After': String(error.retryAfter) });
+  }
   if (error instanceof CaseError) {
     return reply({ code: error.code, error: error.message, retryable: error.status >= 500 }, error.status);
   }
   return reply({ code: 'ASSESSMENT_UNAVAILABLE', error: 'The assessment could not be completed. Retry safely.', retryable: true }, 503);
+}
+
+/** Model-call failures in the window, newest first. Only rows that reached the model are counted. */
+async function recentModelFailures(
+  rest: Rest, accountId: string | null, windowMs: number, classes: FailureClass[],
+): Promise<string[]> {
+  const since = new Date(Date.now() - windowMs).toISOString();
+  const scope = accountId ? `&account_id=eq.${accountId}` : '';
+  const rows = await rest('GET',
+    `navigator_case_assessments?select=updated_at&status=eq.failed&failure_class=in.(${classes.join(',')})&updated_at=gte.${since}${scope}`);
+  if (!Array.isArray(rows)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+  return rows.map((r: { updated_at: string }) => r.updated_at);
+}
+
+/** System-wide breaker: too many failed model calls lately means the upstream model is unwell. Nothing is called. */
+async function breakerOpen(rest: Rest): Promise<boolean> {
+  const failures = await recentModelFailures(rest, null, BREAKER_WINDOW_MS, ['model-output', 'upstream']);
+  return failures.length >= BREAKER_FAILURE_LIMIT;
+}
+
+/**
+ * Per-account cooldown for repeated model-output failures on this account's cases. Upstream failures never count
+ * against the customer. Returns the seconds to wait, or 0.
+ */
+async function accountCooldownSeconds(rest: Rest, accountId: string): Promise<number> {
+  const failures = (await recentModelFailures(rest, accountId, ACCOUNT_FAILURE_WINDOW_MS, ['model-output']))
+    .map(Date.parse).filter(Number.isFinite).sort((a, b) => b - a);
+  if (failures.length < ACCOUNT_FAILURE_LIMIT) return 0;
+  const remaining = failures[0] + ACCOUNT_COOLDOWN_MS - Date.now();
+  return remaining > 0 ? Math.ceil(remaining / 1000) : 0;
 }
 
 /** SHA-256 of the exact source set, so a changed document, page, paragraph or name is a new assessment. */
@@ -126,12 +188,16 @@ async function moveRow(rest: Rest, accountId: string, rowId: string, from: strin
 
 /**
  * Operational exceptions. A report that is saved but cannot be legitimately settled is still delivered to its
- * owner, and the processing cost is recorded here, once per report (unique on assessment_id). An account that
- * reaches SETTLEMENT_EXCEPTION_LIMIT exceptions in the window cannot start a new assessment until reviewed, so
- * exceptions cannot be used to obtain repeated free reports. Saved reports stay readable.
+ * owner, and the processing cost is recorded here, once per report (unique on assessment_id).
+ *
+ * Only reservation-missing pauses new work, and only after SETTLEMENT_EXCEPTION_LIMIT in the window. The other
+ * reasons (settlement-unavailable, reservation-released) come from Navigator's own ledger or from processing
+ * running past the reservation lifetime; they are recorded for review but never penalise the customer.
+ * Saved reports stay readable in every case.
  */
 export const SETTLEMENT_EXCEPTION_LIMIT = 2;
 export const SETTLEMENT_EXCEPTION_WINDOW_MS = 30 * 24 * 60 * 60_000;
+const PAUSING_EXCEPTION = 'reservation-missing';
 
 async function recordException(rest: Rest, accountId: string, matterId: string, assessmentId: string, reason: string) {
   await rest('POST', 'navigator_settlement_exceptions?on_conflict=assessment_id&select=id',
@@ -142,7 +208,7 @@ async function recordException(rest: Rest, accountId: string, matterId: string, 
 async function recentExceptionCount(rest: Rest, accountId: string): Promise<number> {
   const since = new Date(Date.now() - SETTLEMENT_EXCEPTION_WINDOW_MS).toISOString();
   const rows = await rest('GET',
-    `navigator_settlement_exceptions?select=id&account_id=eq.${accountId}&recorded_at=gte.${since}&limit=${SETTLEMENT_EXCEPTION_LIMIT}`);
+    `navigator_settlement_exceptions?select=id&account_id=eq.${accountId}&reason=eq.${PAUSING_EXCEPTION}&recorded_at=gte.${since}&limit=${SETTLEMENT_EXCEPTION_LIMIT}`);
   if (!Array.isArray(rows)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
   return rows.length;
 }
@@ -188,7 +254,7 @@ async function claimAttempt(
     try {
       inserted = await rest('POST', 'navigator_case_assessments?select=id', {
         matter_id: matterId, account_id: accountId, packet_fingerprint: digest, status: 'running',
-        request_id: claim.requestId, session_id: claim.sessionId, source_count: claim.sourceCount,
+        request_id: claim.requestId, session_id: claim.sessionId, source_count: claim.sourceCount, attempts: 1,
         updated_at: now.toISOString(),
       }, 'return=representation');
     } catch {
@@ -203,7 +269,11 @@ async function claimAttempt(
   const won = await rest('PATCH',
     `navigator_case_assessments?id=eq.${latest.id}&account_id=eq.${accountId}` +
     `&or=(status.eq.failed,and(status.eq.running,updated_at.lt.${cutoff}))&select=id`,
-    { status: 'running', request_id: claim.requestId, session_id: claim.sessionId, reservation_id: null, report: null, source_count: claim.sourceCount, updated_at: now.toISOString() },
+    {
+      status: 'running', request_id: claim.requestId, session_id: claim.sessionId, reservation_id: null, report: null,
+      source_count: claim.sourceCount, attempts: (latest.attempts ?? 0) + 1, failure_class: null, failure_code: null,
+      updated_at: now.toISOString(),
+    },
     'return=representation');
   if (!Array.isArray(won) || won.length !== 1) throw inProgress();
   return latest.id;
@@ -234,6 +304,8 @@ export async function handleRequestCaseAssessment(
   let reservationId: string | null = null;
   let rpc: CreditRpc | null = null;
   let generated = false;
+  let modelCalled = false;
+  let failureClass: FailureClass | null = null;
   try {
     if (env.ANALYZER_ENABLED !== 'true') throw new CaseError(503, 'ANALYZER_DISABLED', 'Assessments are not available right now.');
     if (!UUID.test(matterId)) throw new CaseError(404, 'CASE_NOT_FOUND', 'Case not found.');
@@ -298,6 +370,23 @@ export async function handleRequestCaseAssessment(
         'New assessments are paused for this account while a billing check is completed. Saved reports are still available. Nothing was charged.');
     }
 
+    // Bounded retries. A source set that failed its own checks several times is not sent again unchanged.
+    if (latest?.status === 'failed' && latest.failure_class === 'model-output' && (latest.attempts ?? 0) >= PACKET_ATTEMPT_LIMIT) {
+      throw new CaseError(422, 'ASSESSMENT_RETRY_LIMIT',
+        'This case could not be assessed after several attempts. Add or correct a document, then try again. Nothing was charged.');
+    }
+    // Operational pause: the upstream model is failing system-wide. Nothing is called and nothing is reserved.
+    if (await breakerOpen(rest)) {
+      throw new PauseError(503, 'ASSESSMENT_TEMPORARILY_UNAVAILABLE',
+        'Assessments are paused while the service recovers. Nothing was charged. Saved reports are still available.', 300);
+    }
+    // Per-account cooldown after repeated checks failures on this account's cases.
+    const cooldown = await accountCooldownSeconds(rest, accountId);
+    if (cooldown > 0) {
+      throw new PauseError(429, 'ASSESSMENT_COOLDOWN',
+        'Several recent assessments could not be checked, so new ones are paused for a short time. Nothing was charged.', cooldown);
+    }
+
     // 1. Claim the attempt (no credit yet).
     const rowId = await claimAttempt(rest, accountId, matterId, digest, latest, { requestId, sessionId, sourceCount: packet.sources.length });
     claim = { rowId, requestId, sessionId };
@@ -312,16 +401,27 @@ export async function handleRequestCaseAssessment(
     reservationId = credit.reservation_id;
     await setRow(rest, accountId, rowId, { reservation_id: reservationId });
 
-    // 3. Generate from the case's own sources only.
+    // 3. Generate from the case's own sources only. One call, no automatic retry: retries are the customer's
+    // explicit choice and are bounded by the breaker and the per-source-set limit.
     const generate = deps.generate || createCloudflareGenerateFn(env, fetcher);
     const prompt = buildCaseAssessmentRequest(packet);
-    const result = await generate({
-      system: prompt.system,
-      messages: [{ role: 'user', content: [{ type: 'text', text: prompt.user }] }],
-      max_tokens: 8000, timeoutMs: 90000, retries: 0, allowTruncated: true,
-      requestId, stage: 'case_assessment', mode: 'full',
-    }, DEFAULT_FORENSIC_MODEL);
-    if (result.stopReason === 'max_tokens') throw new CaseError(502, 'ASSESSMENT_OUTPUT_LIMIT', 'The assessment was too long to finish. Nothing was charged.');
+    let result;
+    modelCalled = true;
+    try {
+      result = await generate({
+        system: prompt.system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: prompt.user }] }],
+        max_tokens: 8000, timeoutMs: GENERATION_TIMEOUT_MS, retries: 0, allowTruncated: true,
+        requestId, stage: 'case_assessment', mode: 'full',
+      }, DEFAULT_FORENSIC_MODEL);
+    } catch (error) {
+      failureClass = 'upstream';
+      throw error;
+    }
+    if (result.stopReason === 'max_tokens') {
+      failureClass = 'model-output';
+      throw new CaseError(502, 'ASSESSMENT_OUTPUT_LIMIT', 'The assessment was too long to finish. Nothing was charged.');
+    }
 
     // 4. Validate every citation and quotation against the packet before anything is saved.
     let sections: CaseAssessmentSections;
@@ -329,6 +429,7 @@ export async function handleRequestCaseAssessment(
       sections = validateCaseAssessment(JSON.parse(stripFence(result.text)), packet);
     } catch (error) {
       if (error instanceof AssessmentRejected || error instanceof SyntaxError) {
+        failureClass = 'model-output';
         throw new CaseError(502, 'INVALID_ASSESSMENT', 'The assessment failed its source checks. Nothing was charged.');
       }
       throw error;
@@ -345,7 +446,12 @@ export async function handleRequestCaseAssessment(
       if (reservationId && rpc) {
         await releasePaidReservation(claim.sessionId, claim.requestId, reservationId, rpc).catch(() => undefined);
       }
-      await setRow(rest, accountId, claim.rowId, { status: 'failed', report: null }).catch(() => undefined);
+      // Failures after the model was called are classified for the cost controls. Anything earlier is
+      // unclassified: no model cost, so it counts nowhere. In every case the credit was released above.
+      const cls: FailureClass | null = modelCalled ? (failureClass ?? 'upstream') : null;
+      const code = error instanceof CaseError ? error.code : 'ASSESSMENT_UNAVAILABLE';
+      await setRow(rest, accountId, claim.rowId, { status: 'failed', report: null, failure_class: cls, failure_code: code })
+        .catch(() => undefined);
     }
     return fail(error);
   }

@@ -15,6 +15,11 @@ create table if not exists public.navigator_case_assessments (
   request_id text check (request_id is null or char_length(request_id) between 8 and 128),
   session_id text check (session_id is null or char_length(session_id) <= 64),
   reservation_id text check (reservation_id is null or char_length(reservation_id) <= 128),
+  -- How many claims this source set has had. Bounds repeated model-output failures per source set.
+  attempts integer not null default 1 check (attempts between 0 and 1000),
+  -- Set only on failed rows that reached the model: 'model-output' (answered, failed checks) or 'upstream' (call failed).
+  failure_class text check (failure_class is null or failure_class in ('model-output', 'upstream')),
+  failure_code text check (failure_code is null or char_length(failure_code) <= 64),
   report jsonb,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),

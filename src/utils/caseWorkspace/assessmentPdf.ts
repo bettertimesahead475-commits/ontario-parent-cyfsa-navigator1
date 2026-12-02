@@ -69,6 +69,11 @@ export function wrapText(text: string, font: PDFFont, size: number, maxWidth: nu
   return lines;
 }
 
+/** The footer text for one page, shared by the renderer and its tests. */
+export function pageFooterLabel(index: number, total: number): string {
+  return `Page ${index + 1} of ${total}`;
+}
+
 export async function renderCaseAssessmentPdf(
   view: CaseAssessmentView,
   kind: "parent" | "professional",
@@ -134,5 +139,14 @@ export async function renderCaseAssessmentPdf(
 
   y -= 8;
   write(ASSESSMENT_DISCLAIMER, 9);
+
+  // Every page carries the same footer: the report's own page numbers, so a printed copy can be checked page by page.
+  // These numbers refer to this PDF, not to the source documents' page numbers, which are cited in the body.
+  const pages = doc.getPages();
+  pages.forEach((p, index) => {
+    const label = pageFooterLabel(index, pages.length);
+    const width = font.widthOfTextAtSize(label, 8);
+    p.drawText(label, { x: (PAGE_W - width) / 2, y: 30, size: 8, font, color: rgb(0.35, 0.38, 0.45) });
+  });
   return doc.save();
 }
