@@ -21,14 +21,14 @@ const executablePath = process.env.E2E_BROWSER_PATH || (existsSync(EDGE) ? EDGE 
 export default defineConfig({
   testDir: ".",
   testMatch: "**/*.spec.ts",
-  fullyParallel: false,
+  fullyParallel: false, // serial within a file (the journey shares one backend)
   workers: 1,
   retries: process.env.CI ? 1 : 0,
   timeout: 90_000,
   reporter: [["list"]],
   use: {
     baseURL: `http://${HOST}:${PORT}`,
-    trace: "retain-on-failure",
+    trace: "off",
     viewport: { width: 1024, height: 900 },
     launchOptions: executablePath ? { executablePath } : {},
   },

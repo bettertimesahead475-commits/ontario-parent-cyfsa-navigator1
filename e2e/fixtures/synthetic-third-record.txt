@@ -1,0 +1,6 @@
+SYNTHETIC FIXTURE. All names, dates, file numbers and events are invented for offline testing. This is not a real record.
+
+Third record: visit note (synthetic)
+
+[Page 1]
+1. The parent attended the scheduled visits in March.
