@@ -4,7 +4,7 @@
  * the paid-session lookup (synthetic), and the AI (mocked reports). Synthetic documents only (e2e/fixtures).
  */
 import { expect, test, type Page } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { E2EBackend, E2E_OTHER_UID, E2E_OTHER_SESSION, E2E_SESSION, E2E_UID } from "./backend";
@@ -71,8 +71,6 @@ test.describe.serial("customer journey", () => {
     await expect.poll(() => backend.analyzeCalls, { timeout: 60_000 }).toBeGreaterThan(0);
     await expect.poll(() => backend.tables.navigator_case_documents.length, { timeout: 60_000 }).toBeGreaterThan(0);
     await expect.poll(() => backend.tables.navigator_case_items.length, { timeout: 60_000 }).toBeGreaterThan(0);
-    writeFileSync(process.env.E2E_SNAP_DIR + "/after-upload.yml", await page.locator("body").ariaSnapshot());
-    console.log("E2E_STATE", JSON.stringify({ analyze: backend.analyzeCalls, docs: backend.tables.navigator_case_documents.map(d => d.filename), items: backend.tables.navigator_case_items.map(i => [i.kind, i.title]) }));
     expect(backend.tables.navigator_case_documents.find(d => d.filename === "synthetic-affidavit.txt")?.matter_id).toBe(matterId(CASE_TITLE));
   });
 
@@ -81,7 +79,6 @@ test.describe.serial("customer journey", () => {
     await page.goto("/case-workspace");
     await caseSelect(page).selectOption({ label: CASE_TITLE });
     await expect(page.getByText("No warrant was produced to the Respondent.").first()).toBeVisible({ timeout: 60_000 });
-    writeFileSync(process.env.E2E_SNAP_DIR + "/workspace-populated.yml", await page.locator("body").ariaSnapshot());
   });
 
   test("a second document attaches to the same case and the cross-document review sees both", async ({ page }) => {
@@ -95,12 +92,10 @@ test.describe.serial("customer journey", () => {
     await expect.poll(() => backend.tables.navigator_case_documents.filter(d => d.filename === "synthetic-second-record.txt").length, { timeout: 60_000 }).toBe(1);
     const docs = backend.tables.navigator_case_documents.filter(d => d.matter_id === matterId(CASE_TITLE));
     expect(docs.map(d => d.filename).sort()).toEqual(["synthetic-affidavit.txt", "synthetic-second-record.txt"]);
-    console.log("E2E_STATE2", JSON.stringify({ items: backend.tables.navigator_case_items.map(i => [i.title, i.description, i.document_id]), syncs: backend.tables.navigator_case_analysis_syncs.length }));
     await page.goto("/case-workspace");
     await caseSelect(page).selectOption({ label: CASE_TITLE });
     await expect(page.getByText("A warrant was produced to the Respondent on March 4.").first()).toBeVisible({ timeout: 60_000 });
     await expect(page.getByText("Possible inconsistency. Needs review against the documents.").first()).toBeVisible({ timeout: 60_000 });
-    writeFileSync(process.env.E2E_SNAP_DIR + "/cross-document.yml", await page.locator("body").ariaSnapshot());
   });
 
   test("generates the Final Case Assessment once and downloads the parent and professional reports", async ({ page }) => {
