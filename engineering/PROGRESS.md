@@ -194,3 +194,23 @@ Open authorizations (not requested or performed): migrations `create_navigator_c
   status. Local port 4273 was held by a stale process (PID 63056) from an earlier manual Vite start; not killed.
 - Remaining owner actions are unchanged: database and storage backup, production migrations, private bucket
   `case_documents`, Cloudflare Pages binding check. See `engineering/RELEASE_CHECKLIST.md`.
+
+## Final release verification (directive f9e3, 2026-12-02)
+- Harness: 17 of 17 pass locally (4 case-assessment, 13 customer-journey, of which 4 are new: Basic + Deep, dated timeline,
+  outstanding requirements with source documents, parent and professional views). Two consecutive runs passed before the
+  last fixture edit; one full run after it. Commit `9e8fd24`.
+- Engineering fix found by the timeline test: the cross-document timeline was rebuilt from a stale document list, so a
+  document that finished while another was analysed was dropped. Now rebuilt from current state (`DocumentAnalyzerTab.tsx`).
+- Full vitest on the working tree at `9e8fd24`: 426 files passed, 25 skipped; 6,106 passed, 655 skipped. `tsc --noEmit` clean.
+- SonarCloud PR #222 (scan on `8b087ec`): quality gate ERROR on reliability (S4822, fixed in `cd492bc`), security
+  (S6505/S8543 in ci.yml, S8707 in check-staging-results, S4036 in sonar-register; fixed in `cd492bc`), and duplicated lines
+  3.9% (threshold 3%). The duplication gate is NOT fixed. Largest new-code contributors: `shared/legalVerificationPipeline.ts`
+  (1,110 duplicated lines), `src/utils/statuteReference.ts` (505), `shared/casAccountabilityLibrary.ts` (289),
+  `src/data/formRegistry.ts` (219), `DocumentAnalyzerTab.tsx` (218). Migration P (`supabase/migrations/20261110004740_preserve_monthly_renewal.sql`)
+  is checksum-pinned in the register and must not be edited to satisfy analysis.
+- GitHub Actions: status page reported a major outage for Actions while this was run. No workflow run exists for any
+  commit after `c29be24`. The browser job, the PostgreSQL job and the Sonar rescan for `cd492bc` are therefore unverified.
+- Runbooks written: `engineering/runbooks/OWNER_RELEASE_CHECKLIST.md` (backups, migrations, bucket, deployment) and
+  `engineering/runbooks/PRODUCTION_RELEASE_SEQUENCE.md` (gates, order, rollback).
+- Known limitation: the Windows Edge crash (`0xC0000005`) is not root-caused. The harness is stable on Edge locally; the
+  Chromium job is unverified.
