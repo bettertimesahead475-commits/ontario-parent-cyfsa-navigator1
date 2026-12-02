@@ -214,3 +214,8 @@ Open authorizations (not requested or performed): migrations `create_navigator_c
   `engineering/runbooks/PRODUCTION_RELEASE_SEQUENCE.md` (gates, order, rollback).
 - Known limitation: the Windows Edge crash (`0xC0000005`) is not root-caused. The harness is stable on Edge locally; the
   Chromium job is unverified.
+
+## CI browser job (2026-12-02)
+- Run 46940670644 (0297eec): browser job failed at the Chromium install step. ubuntu-latest is Ubuntu 26.04, which Playwright 1.59.1 does not support for Chromium dependencies. Fixed by pinning the runner to ubuntu-24.04 (commit 7960de7). Not yet confirmed green on GitHub.
+- The test job (including PostgreSQL service) passed on 0297eec.
+- Sonar quality gate on PR 222 still ERROR (duplicated lines), as recorded above.
