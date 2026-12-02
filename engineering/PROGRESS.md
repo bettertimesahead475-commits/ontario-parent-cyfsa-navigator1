@@ -3,6 +3,19 @@
 Branch: `fix/parent-report-20261201` (remote recovery branch). Last pushed checkpoint: `fcaf776`.
 Integration: `engineering/integration` fast-forwarded to `fcaf776`. Draft PR #222 to `main` runs CI.
 
+### 2026-12-02 release-gate status (commit 9243fce, PR #222)
+- Browser harness: 4/4 passing locally on `9243fce` (`npm run test:e2e`, Edge). The earlier Playwright
+  `webServer` timeout was a slow first Vite start; with a warmed server on port 4273 the run completes in ~9 s.
+  The four journeys cover the assessment panel only. They do NOT yet cover the full customer workflow
+  (sign-in gate, case selection, document presence, sync queue state, PDF/HTML download). That is open.
+- CI on PR #222: `test` job passed (449 files passed, 2 skipped). All `*.pg.test.ts` suites execute there
+  (PostgreSQL 16 service, `CREDIT_PG_URL` set). `verify` job passed. Its skip of the PG suites is expected
+  (no PG URL in that job).
+- CI: SonarCloud Code Analysis FAILED with 33 open issues on the PR (e.g. a super-linear regex at
+  `functions/api/_case-assessment.ts:302`, a critical `S2871` in `src/utils/caseWorkspace/caseReview.ts`).
+  Not fixed in this pass. Quality gate must be addressed or accepted by the owner before promotion.
+- Vercel checks: obsolete per `engineering/RELEASE_CHECKLIST.md`; ignored.
+
 ### 2026-12-02 checkpoint
 - `b6e727a`: bounded model-call failures (per-source-set limit, per-account cooldown, system breaker), exception cap
   narrowed to reservation-missing, page-numbered PDFs, live memory-only warning, legacy localStorage inspect and delete.
