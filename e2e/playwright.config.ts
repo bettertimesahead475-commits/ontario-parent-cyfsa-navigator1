@@ -23,7 +23,7 @@ export default defineConfig({
   testMatch: "**/*.spec.ts",
   fullyParallel: false, // serial within a file (the journey shares one backend)
   workers: 1,
-  retries: process.env.CI ? 1 : 0,
+  retries: 0,
   timeout: 90_000,
   reporter: [["list"]],
   use: {
