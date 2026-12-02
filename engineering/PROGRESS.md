@@ -174,3 +174,23 @@ Open authorizations (not requested or performed): migrations `create_navigator_c
   `api/migration-case-assessments.test.ts`.
 - Not done in this pass: authenticated browser E2E, rasterised PDF inspection, skipped real-artifact fixtures, queue
   security review, Pages binding verification (see `engineering/PRODUCTION_READINESS.md`).
+
+## Customer-journey checkpoint (2026-12-02)
+- Browser journey harness: `e2e/customer-journey.spec.ts` (9 serial tests) plus the existing `e2e/case-assessment.spec.ts`
+  (4). Synthetic documents, in-memory PostgREST fake (`e2e/backend.ts`), mocked AI. Result: 13 passed on two consecutive
+  local runs (`CI=1`, port 4290). Covers sign-in, case creation, upload, automatic analysis, workspace population, second
+  document with cross-document inconsistency, Final Case Assessment with parent and professional downloads, sign-out and
+  sign-back-in recovery without a second charge, duplicate upload, cross-account isolation (403/404, anonymous 401),
+  interrupted sync recovery, transient analysis retry.
+- Not covered: the timeline and outstanding-requirements views are not asserted (mock data carries no dates; the
+  cross-document timeline lives on the analyzer page). Documented gap, not a passing check.
+- Edge crash (`0xC0000005`) after the download test is handled by awaiting `html.path()` and closing the page. Root cause
+  not fully understood. Bundled Chromium (CI `browser` job) has not been run.
+- CI: `browser` job appended to `.github/workflows/ci.yml` (commit 9e67aea). YAML parser not available locally; structure
+  checked by inspection only. It is verified when GitHub runs it.
+- Full vitest on the pre-journey commit 03319c4: 426 files passed, 25 skipped; 6,106 tests passed, 655 skipped. Not
+  re-run after the journey commits; treat as the last full run.
+- Not verified in this checkpoint: SonarCloud rescan on the latest commit, PostgreSQL CI on the latest commit, PR #222
+  status. Local port 4273 was held by a stale process (PID 63056) from an earlier manual Vite start; not killed.
+- Remaining owner actions are unchanged: database and storage backup, production migrations, private bucket
+  `case_documents`, Cloudflare Pages binding check. See `engineering/RELEASE_CHECKLIST.md`.
