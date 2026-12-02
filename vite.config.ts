@@ -31,9 +31,30 @@ function cloudflarePagesFunctionsBundle(): Plugin {
   };
 }
 
+/**
+ * E2E only. With E2E_MOCK_AUTH=1 under the dev server (`vite serve`), Firebase is replaced by the synthetic-owner stub
+ * in e2e/stubs. The plugin never applies to `vite build`, so production bundles cannot contain the stub.
+ */
+function e2eAuthStub(): Plugin {
+  const stubDir = path.resolve(__dirname, 'e2e/stubs');
+  return {
+    name: 'e2e-auth-stub',
+    apply: 'serve',
+    enforce: 'pre',
+    resolveId(source, importer) {
+      if (process.env.E2E_MOCK_AUTH !== '1') return null;
+      if (source === 'firebase/auth') return path.join(stubDir, 'firebase-auth.ts');
+      const isAppFirebase = /(^|\/)utils\/firebase$/.test(source)
+        || (source === './firebase' && importer !== undefined && /[\\/]utils$/.test(path.dirname(importer)));
+      if (isAppFirebase) return path.join(stubDir, 'firebase-app.ts');
+      return null;
+    },
+  };
+}
+
 export default defineConfig(() => {
   return {
-    plugins: [react(), tailwindcss(), cloudflarePagesFunctionsBundle()],
+    plugins: [e2eAuthStub(), react(), tailwindcss(), cloudflarePagesFunctionsBundle()],
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),
