@@ -4,8 +4,9 @@
  * the Firebase UID and verified the paid session's database ownership.
  */
 import { normalizeSupabaseKey } from './_supabase-key';
+import { resolveSupabaseTarget, type SupabaseTargetEnv } from './_supabase-target';
 
-export type StagingRpcEnv ={ STAGING_SUPABASE_URL?: string; STAGING_SUPABASE_SERVICE_ROLE_KEY?: string };
+export type StagingRpcEnv = SupabaseTargetEnv;
 
 export class StagingRpcError extends Error {
   readonly rpcName: string;
@@ -44,9 +45,10 @@ export function createStagingCreditRpc(env: StagingRpcEnv, fetcher: typeof fetch
     if (!['paid_reserve_credit', 'paid_finalize_credit', 'paid_release_credit', 'free_reserve_scan', 'free_finalize_scan', 'free_release_scan'].includes(name)) {
       throw new Error('Unsupported credit RPC');
     }
-    const serviceKey = normalizeSupabaseKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY);
-    if (!env.STAGING_SUPABASE_URL || !serviceKey) throw new Error('Staging RPC not configured');
-    const url = new URL('/rest/v1/rpc/' + name, env.STAGING_SUPABASE_URL);
+    const target = resolveSupabaseTarget(env);
+    const serviceKey = normalizeSupabaseKey(target.serviceRoleKey);
+    if (!target.url || !serviceKey) throw new Error('Staging RPC not configured');
+    const url = new URL('/rest/v1/rpc/' + name, target.url);
     if (url.protocol !== 'https:') throw new Error('HTTPS required');
 
     let response: Response;
