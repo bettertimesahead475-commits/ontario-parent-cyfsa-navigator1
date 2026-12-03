@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from src.deadlines.calculator import DeadlineCalculator
@@ -43,10 +43,12 @@ class LearningSubmission(BaseModel):
 
 
 @app.get("/", response_class=HTMLResponse)
-def index() -> HTMLResponse:
-    if not WEB_INDEX.exists():
+def index() -> FileResponse:
+    # Serve the bundled static prototype page as a file. It is never built from request
+    # data, and it is not part of the Navigator app.
+    if not WEB_INDEX.is_file():
         raise HTTPException(status_code=404, detail="UI not found.")
-    return HTMLResponse(WEB_INDEX.read_text(encoding="utf-8"))
+    return FileResponse(WEB_INDEX, media_type="text/html; charset=utf-8")
 
 
 @app.get("/api/health")
