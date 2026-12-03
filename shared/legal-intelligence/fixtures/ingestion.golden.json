@@ -27,11 +27,11 @@
    "url": "https://www.canlii.org/en/on/onca/doc/2020/2020onca5/2020onca5.html"
   },
   {
-   "authoritative": true,
+   "authoritative": false,
    "url": "https://evil-ontario.ca.example.com/fake"
   },
   {
-   "authoritative": true,
+   "authoritative": false,
    "url": "https://example.com/ontario.ca"
   },
   {
@@ -51,8 +51,32 @@
    "url": "https://scc-csc.ca/x"
   },
   {
-   "authoritative": true,
+   "authoritative": false,
    "url": "https://lso.ca.phish.net/"
+  },
+  {
+   "authoritative": false,
+   "url": "https://ontario.ca.evil.example/"
+  },
+  {
+   "authoritative": false,
+   "url": "https://notontario.ca/"
+  },
+  {
+   "authoritative": false,
+   "url": "ftp://www.ontario.ca/file"
+  },
+  {
+   "authoritative": false,
+   "url": "https://user@ontario.ca.attacker.net/x"
+  },
+  {
+   "authoritative": true,
+   "url": "https://WWW.OntarioCourts.ca/"
+  },
+  {
+   "authoritative": true,
+   "url": "https://ontario.ca./laws"
   }
  ]
 }

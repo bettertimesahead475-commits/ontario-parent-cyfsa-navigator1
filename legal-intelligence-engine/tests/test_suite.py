@@ -171,6 +171,19 @@ class CYFSANavigatorTestSuite(unittest.TestCase):
         )
         self.assertEqual(promo2["status"], "rejected_duplicate")
 
+    def test_source_check_rejects_lookalike_domains(self) -> None:
+        # Regression test: the earlier substring check accepted these look-alikes.
+        for bad in (
+            "https://example.com/ontario.ca",
+            "https://lso.ca.phish.net/",
+            "https://ontario.ca.evil.example/",
+            "https://notontario.ca/",
+            "https://user@ontario.ca.attacker.net/x",
+            "ftp://www.ontario.ca/file",
+        ):
+            self.assertFalse(LegalIngestionPipeline.is_authoritative_url(bad), bad)
+        self.assertTrue(LegalIngestionPipeline.is_authoritative_url("https://www.ontario.ca/laws/statute/17c14"))
+
     def test_case_isolation_and_audit_redaction(self) -> None:
         self.assertTrue(CaseContextGuard.validate_case_access("user_1", "user_1", "case_A"))
         self.assertFalse(CaseContextGuard.validate_case_access("user_2", "user_1", "case_A"))

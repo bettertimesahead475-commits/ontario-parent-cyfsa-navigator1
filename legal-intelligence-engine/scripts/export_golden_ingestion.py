@@ -21,6 +21,12 @@ urls = [
     "",
     "https://scc-csc.ca/x",
     "https://lso.ca.phish.net/",
+    "https://ontario.ca.evil.example/",
+    "https://notontario.ca/",
+    "ftp://www.ontario.ca/file",
+    "https://user@ontario.ca.attacker.net/x",
+    "https://WWW.OntarioCourts.ca/",
+    "https://ontario.ca./laws",
 ]
 out = {
     "domains": list(ALLOWED_OFFICIAL_DOMAINS),

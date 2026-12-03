@@ -20,12 +20,21 @@ export const ALLOWED_OFFICIAL_DOMAINS: readonly string[] = [
 ];
 
 /**
- * Substring test against the allow-list, matching the Python engine exactly.
- * Note: this is a substring check, so it is weaker than a hostname check (for example,
- * "https://example.com/ontario.ca" passes). Changing it is a behaviour change and needs a
- * fixture update, so it is not done in this port.
+ * True only for an http(s) URL whose hostname is an allow-listed domain or a subdomain of one.
+ * Matches the Python engine's hostname check (legal-intelligence-engine/src/kb/ingestion.py).
+ * The earlier substring check accepted look-alikes such as https://example.com/ontario.ca and
+ * https://lso.ca.phish.net/, so it was replaced. That is a deliberate deviation from the
+ * original Python behaviour, and the golden fixture was regenerated from the fixed Python code.
  */
 export function isAuthoritativeUrl(url: string): boolean {
-  const lower = url.toLowerCase();
-  return ALLOWED_OFFICIAL_DOMAINS.some((d) => lower.includes(d));
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  if (!host) return false;
+  return ALLOWED_OFFICIAL_DOMAINS.some((d) => host === d || host.endsWith("." + d));
 }

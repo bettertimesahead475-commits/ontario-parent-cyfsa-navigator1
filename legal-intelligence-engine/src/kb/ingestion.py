@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 from datetime import datetime, timezone
+from urllib.parse import urlparse
 from typing import Any, Dict, Optional
 
 from src.kb.store import LegalKnowledgeStore
@@ -33,8 +34,18 @@ class LegalIngestionPipeline:
 
     @staticmethod
     def is_authoritative_url(url: str) -> bool:
-        lower = url.lower()
-        return any(domain in lower for domain in ALLOWED_OFFICIAL_DOMAINS)
+        """True only for an https/http URL whose hostname is an allow-listed domain or a subdomain of one.
+        A substring check would accept look-alikes such as example.com/ontario.ca or lso.ca.phish.net."""
+        try:
+            parsed = urlparse(url.strip())
+        except ValueError:
+            return False
+        if parsed.scheme not in ("http", "https"):
+            return False
+        host = (parsed.hostname or "").lower().rstrip(".")
+        if not host:
+            return False
+        return any(host == domain or host.endswith("." + domain) for domain in ALLOWED_OFFICIAL_DOMAINS)
 
     def submit_to_learning_queue(
         self,
