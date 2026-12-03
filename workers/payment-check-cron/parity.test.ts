@@ -46,7 +46,7 @@ function ports(): ScanPorts {
     },
     listLabels: async () => [{ id: "label-1", name: "CYFSA-Navigator-Processed" }],
     createLabel: async () => "label-new",
-    addLabel: h.addLabel,
+    addLabel: async (m: string, l: string) => { await h.addLabel(m, l); },
   };
   const db: PaymentDbPort = {
     isMessageProcessed: async (id) => h.processed.has(id),
