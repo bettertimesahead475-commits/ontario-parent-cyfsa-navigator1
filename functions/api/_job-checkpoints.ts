@@ -66,12 +66,24 @@ export async function loadCheckpoints(
   store: CheckpointStore,
   jobId: string,
   stages: readonly string[],
-  version: string
+  version: string,
+  batchSize: 1 | 3 = 1
 ): Promise<Record<string, Record<string, unknown>>> {
   const out: Record<string, Record<string, unknown>> = {};
-  for (const stage of stages) {
-    const record = await store.load(jobId, stage);
-    if (record && record.version === version) out[stage] = record.value;
+  for (let i = 0; i < stages.length; i += batchSize) {
+    if (batchSize === 1) {
+      const stage = stages[i];
+      const record = await store.load(jobId, stage);
+      if (record && record.version === version) out[stage] = record.value;
+      continue;
+    }
+    const batch = stages.slice(i, i + batchSize);
+    const results = await Promise.allSettled(batch.map(stage => store.load(jobId, stage)));
+    for (const [index, result] of results.entries()) {
+      if (result.status === 'rejected') throw result.reason;
+      const record = result.value;
+      if (record && record.version === version) out[batch[index]] = record.value;
+    }
   }
   return out;
 }
