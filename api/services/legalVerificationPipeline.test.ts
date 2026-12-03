@@ -17,7 +17,8 @@ describe("Authoritative Legal Citation Verification Pipeline", () => {
       expect(res.entry?.heading).toBe("Child in need of protection — Specific grounds");
       expect(res.entry?.sourceUrl).toContain("ontario.ca/laws/statute/17c14");
       expect(res.entry?.exactWording).toContain("A child is in need of protection");
-      expect(res.entry?.verificationSourceType).toBe("BUNDLED_CONSOLIDATION_VERBATIM");
+      // 74(2) was one of the 13 quotations corrected to the bundled text; it is flagged until e-Laws confirms it.
+      expect(res.entry?.verificationSourceType).toBe("BUNDLED_CONSOLIDATION_UNCONFIRMED");
 
       const clauseRes = resolveLegalAuthority("CYFSA s. 74(2)(d.1)");
       expect(clauseRes.status).toBe("VERIFIED");

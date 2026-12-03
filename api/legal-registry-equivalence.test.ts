@@ -9,8 +9,8 @@ const REQUIRED = ['authorityId', 'citation', 'instrument', 'statuteTitle', 'sect
 
 describe('verified authorities registry', () => {
   const entries = [...new Set(Object.values(VERIFIED_AUTHORITIES_REGISTRY))];
-  it('has 112 distinct entries, each complete', () => {
-    expect(entries).toHaveLength(112);
+  it('has 116 distinct entries, each complete', () => {
+    expect(entries).toHaveLength(116);
     for (const e of entries as any[]) {
       for (const k of REQUIRED) expect(e, `${e.authorityId} lacks ${k}`).toHaveProperty(k);
       for (const k of REQUIRED.filter((k) => k !== 'effectiveTo')) expect(typeof e[k] === 'string' && e[k].length > 0, `${e.authorityId}.${k}`).toBe(true);

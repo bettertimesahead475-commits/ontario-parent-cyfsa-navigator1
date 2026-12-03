@@ -92,9 +92,13 @@ describe("legal reference baseline", () => {
       expect(bundled, `no bundled text for corrected quotation ${key}`).toBeTruthy();
       expect(wordingFingerprint(bundled.text)).toBe(now.wording[key]);
     }
+    // Each approved correction must now be the bundled consolidation text (the snapshot is refreshed after review,
+    // so the check is against the bundled text itself rather than against the previous snapshot value).
     for (const section of APPROVED_QUOTE_CORRECTIONS) {
-      expect(now.wording[`CYFSA:${section}`], `approved correction ${section} not applied`).not.toBe(
-        saved.wording[`CYFSA:${section}`],
+      const bundled = BUNDLED_STATUTE_ENTRIES[section];
+      expect(bundled, `no bundled text for approved correction ${section}`).toBeTruthy();
+      expect(now.wording[`CYFSA:${section}`], `approved correction ${section} not applied`).toBe(
+        wordingFingerprint(bundled.text),
       );
     }
     // Every CYFSA quotation in the pipeline must be verbatim text from the bundled consolidation file.

@@ -58,6 +58,8 @@ export type CitationVerificationStatus =
 
 export type VerificationSourceType =
   | "BUNDLED_CONSOLIDATION_VERBATIM"
+  /** Wording taken from the bundled consolidation after a discrepancy was found; not yet confirmed against e-Laws. */
+  | "BUNDLED_CONSOLIDATION_UNCONFIRMED"
   | "CONSTITUTIONAL_TEXT"
   | "REGULATION_REFERENCE_SUMMARY"
   | "MINISTRY_STANDARD_SUMMARY"
@@ -220,73 +222,46 @@ function authority(
   return ordered as unknown as VerifiedAuthorityEntry;
 }
 
+const CYFSA_SOURCE = "https://www.ontario.ca/laws/statute/17c14";
+
+/**
+ * One CYFSA entry. The identifier, citation, instrument and source URL follow from the section key and the anchor in
+ * the bundled consolidation, so each entry carries only its own content. Equivalence is checked by
+ * api/legal-registry-equivalence.test.ts and api/legal-reference-baseline.test.ts.
+ */
+function cyfsa(
+  sectionKey: string,
+  anchor: string,
+  heading: string,
+  exactWording: string,
+  legalTestSummary: string,
+  practiceNote: string,
+): VerifiedAuthorityEntry {
+  return authority(CYFSA_DEFAULTS, {
+    authorityId: `CYFSA:${sectionKey}`,
+    citation: `CYFSA, s. ${sectionKey}`,
+    instrument: "CYFSA",
+    sectionKey,
+    heading,
+    exactWording,
+    sourceUrl: anchor ? `${CYFSA_SOURCE}#${anchor}` : CYFSA_SOURCE,
+    legalTestSummary,
+    practiceNote,
+  });
+}
+
 const CORE_AUTHORITIES: VerifiedAuthorityEntry[] = [
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:1(1)",
-    citation: "CYFSA, s. 1(1)",
-    instrument: "CYFSA",
-    sectionKey: "1(1)",
-    heading: "Paramount purpose",
-    exactWording: "(1) The paramount purpose of this Act is to promote the best interests, protection and well-being of children.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK2",
-    legalTestSummary: "Establishes that promoting the best interests, protection, and well-being of children is the paramount purpose of the CYFSA.",
-    practiceNote: "All other statutory purposes under s. 1(2) operate subject to consistency with s. 1(1)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:1(2)",
-    citation: "CYFSA, s. 1(2)",
-    instrument: "CYFSA",
-    sectionKey: "1(2)",
-    heading: "Other purposes",
-    exactWording: "(2) The additional purposes of this Act, so long as they are consistent with the best interests, protection and well-being of children, are to recognize the following: 1. While parents may need help in caring for their children, that help should give support to the autonomy and integrity of the family unit and, wherever possible, be provided on the basis of mutual consent. 2. The least disruptive course of action that is available and is appropriate in a particular case to help a child, including the provision of prevention services, early intervention services and community support services, should be considered.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK2",
-    legalTestSummary: "Sets out seven additional statutory purposes, including family autonomy, mutual consent, least disruptive course of action, continuity of care, and Indigenous service principles.",
-    practiceNote: "Note that s. 1(2) uses numbered paragraphs (e.g. s. 1(2), para. 1 and para. 2), not lettered clauses."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:1(2), para. 1",
-    citation: "CYFSA, s. 1(2), para. 1",
-    instrument: "CYFSA",
-    sectionKey: "1(2), para. 1",
-    heading: "Other purposes — Support to family autonomy and mutual consent",
-    exactWording: "1. While parents may need help in caring for their children, that help should give support to the autonomy and integrity of the family unit and, wherever possible, be provided on the basis of mutual consent.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK2",
-    legalTestSummary: "Recognizes that assistance to parents should support the autonomy and integrity of the family unit and, wherever possible, be provided on the basis of mutual consent.",
-    practiceNote: "Relevant when examining whether the Society offered collaborative support before seeking coercive orders."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:1(2), para. 2",
-    citation: "CYFSA, s. 1(2), para. 2",
-    instrument: "CYFSA",
-    sectionKey: "1(2), para. 2",
-    heading: "Other purposes — Least disruptive course of action",
-    exactWording: "2. The least disruptive course of action that is available and is appropriate in a particular case to help a child, including the provision of prevention services, early intervention services and community support services, should be considered.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK2",
-    legalTestSummary: "Recognizes that the least disruptive course of action available and appropriate, including prevention, early intervention, and community support services, should be considered.",
-    practiceNote: "Read together with s. 101(2) and s. 101(3) on disposition, while noting the financial order limits in s. 94(6)(c) and s. 101(7)(c)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:2(1)",
-    citation: "CYFSA, s. 2(1)",
-    instrument: "CYFSA",
-    sectionKey: "2(1)",
-    heading: "Interpretation — Definitions",
-    exactWording: "(1) In this Act, “agency” means a corporation; (“agence”) “band” has the same meaning as in the Indian Act (Canada); (“bande”) “Board” means the Child and Family Services Review Board continued under section 333; (“Commission”) “child” means a person younger than 18; (“enfant”)",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK3",
-    legalTestSummary: "Defines core statutory terms including child, child in care, customary care, extended family, relative, residential care, service, service provider, and society.",
-    practiceNote: "Also see s. 2(3) for members of a child's community and s. 2(4) for a child's bands and First Nations, Inuit or Métis communities."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:3",
-    citation: "CYFSA, s. 3",
-    instrument: "CYFSA",
-    sectionKey: "3",
-    heading: "Rights of children, young persons receiving services",
-    exactWording: "Every child and young person receiving services under this Act has the following rights: 1. To express their own views freely and safely about matters that affect them. 2. To be engaged through an honest and respectful dialogue about how and why decisions affecting them are made and to have their views given due weight, in accordance with their age and maturity. 3. To be consulted on the nature of the services provided or to be provided to them, to participate in decisions about the services provided or to be provided to them and to be advised of the decisions made in respect of those services. 4. To raise concerns or recommend changes with respect to the services provided or to be provided to them without interference or fear of coercion, discrimination or reprisal and to receive a response to their concerns or recommended changes. 5. To be informed, in language suitable to their understanding, of their rights under this Part.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK5",
-    legalTestSummary: "Guarantees every child and young person receiving services under the Act the right to express views freely and safely, be consulted, raise concerns without fear of reprisal, and be informed of their Part II rights.",
-    practiceNote: "Paragraph 6 of s. 3 was repealed on May 1, 2019 (2018, c. 17, Sched. 34, s. 6(1)); Ombudsman notice rights for children in care were enacted in s. 9.1 effective July 1, 2024."
-  }),
+  // Sections with no earlier registry entry. Their quotation is the bundled text (filled in below).
+  cyfsa("12", "", "Personal liberties", "", "Sets out a child in care's rights to privacy and possession of personal property, and to instruction and activities related to creed, community and cultural identity, each subject to the cross-referenced section.", "Read with ss. 14 and 155, which the quotation cross-references. Confirm the section heading against e-Laws."),
+  cyfsa("17(1)", "", "Resolution of issues by prescribed method of alternative dispute resolution", "", "Requires a society to consider a prescribed alternative dispute resolution method for a child who is or may be in need of protection.", "Subsections (2) to (4) add consultation and notice duties for First Nations, Inuk and Métis children and are not yet registry entries."),
+  cyfsa("25", "", "Provision of services directly or by others", "", "Sets out the Minister's power to provide and fund services. This is a ministerial power, not a duty of a society in an individual case.", "Only the opening and first clauses are quoted; confirm the full text on e-Laws before relying on it."),
+  cyfsa("95", "", "Use of prescribed methods of alternative dispute resolution", "", "Allows the court, with the parties' consent and in the child's best interests, to adjourn a Part V proceeding for a prescribed alternative dispute resolution method.", "Available only with the consent of the parties during a proceeding under Part V."),
+  cyfsa("1(1)", "BK2","Paramount purpose", "(1) The paramount purpose of this Act is to promote the best interests, protection and well-being of children.", "Establishes that promoting the best interests, protection, and well-being of children is the paramount purpose of the CYFSA.", "All other statutory purposes under s. 1(2) operate subject to consistency with s. 1(1)."),
+  cyfsa("1(2)", "BK2", "Other purposes", "(2) The additional purposes of this Act, so long as they are consistent with the best interests, protection and well-being of children, are to recognize the following: 1. While parents may need help in caring for their children, that help should give support to the autonomy and integrity of the family unit and, wherever possible, be provided on the basis of mutual consent. 2. The least disruptive course of action that is available and is appropriate in a particular case to help a child, including the provision of prevention services, early intervention services and community support services, should be considered.", "Sets out seven additional statutory purposes, including family autonomy, mutual consent, least disruptive course of action, continuity of care, and Indigenous service principles.", "Note that s. 1(2) uses numbered paragraphs (e.g. s. 1(2), para. 1 and para. 2), not lettered clauses."),
+  cyfsa("1(2), para. 1", "BK2", "Other purposes — Support to family autonomy and mutual consent", "1. While parents may need help in caring for their children, that help should give support to the autonomy and integrity of the family unit and, wherever possible, be provided on the basis of mutual consent.", "Recognizes that assistance to parents should support the autonomy and integrity of the family unit and, wherever possible, be provided on the basis of mutual consent.", "Relevant when examining whether the Society offered collaborative support before seeking coercive orders."),
+  cyfsa("1(2), para. 2", "BK2", "Other purposes — Least disruptive course of action", "2. The least disruptive course of action that is available and is appropriate in a particular case to help a child, including the provision of prevention services, early intervention services and community support services, should be considered.", "Recognizes that the least disruptive course of action available and appropriate, including prevention, early intervention, and community support services, should be considered.", "Read together with s. 101(2) and s. 101(3) on disposition, while noting the financial order limits in s. 94(6)(c) and s. 101(7)(c)."),
+  cyfsa("2(1)", "BK3", "Interpretation — Definitions", "(1) In this Act, “agency” means a corporation; (“agence”) “band” has the same meaning as in the Indian Act (Canada); (“bande”) “Board” means the Child and Family Services Review Board continued under section 333; (“Commission”) “child” means a person younger than 18; (“enfant”)", "Defines core statutory terms including child, child in care, customary care, extended family, relative, residential care, service, service provider, and society.", "Also see s. 2(3) for members of a child's community and s. 2(4) for a child's bands and First Nations, Inuit or Métis communities."),
+  cyfsa("3", "BK5", "Rights of children, young persons receiving services", "Every child and young person receiving services under this Act has the following rights: 1. To express their own views freely and safely about matters that affect them. 2. To be engaged through an honest and respectful dialogue about how and why decisions affecting them are made and to have their views given due weight, in accordance with their age and maturity. 3. To be consulted on the nature of the services provided or to be provided to them, to participate in decisions about the services provided or to be provided to them and to be advised of the decisions made in respect of those services. 4. To raise concerns or recommend changes with respect to the services provided or to be provided to them without interference or fear of coercion, discrimination or reprisal and to receive a response to their concerns or recommended changes. 5. To be informed, in language suitable to their understanding, of their rights under this Part.", "Guarantees every child and young person receiving services under the Act the right to express views freely and safely, be consulted, raise concerns without fear of reprisal, and be informed of their Part II rights.", "Paragraph 6 of s. 3 was repealed on May 1, 2019 (2018, c. 17, Sched. 34, s. 6(1)); Ombudsman notice rights for children in care were enacted in s. 9.1 effective July 1, 2024."),
   authority(CYFSA_DEFAULTS, {
     authorityId: "CYFSA:9.1",
     citation: "CYFSA, s. 9.1",
@@ -300,402 +275,42 @@ const CORE_AUTHORITIES: VerifiedAuthorityEntry[] = [
     legalTestSummary: "Requires that a child in care be informed in language suitable to their understanding of information regarding the Ontario Ombudsman under s. 14.0.1(1) of the Ombudsman Act.",
     practiceNote: "Enacted by Bill 188, Supporting Children's Futures Act, 2024 (S.O. 2024, c. 17, s. 2), effective July 1, 2024. Do not apply retroactively to events prior to July 1, 2024."
   }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:13(1)",
-    citation: "CYFSA, s. 13(1)",
-    instrument: "CYFSA",
-    sectionKey: "13(1)",
-    heading: "Right to plan of care",
-    exactWording: "(1) A child in care has a right to a plan of care designed to meet their particular needs, which shall be prepared within 30 days of the child’s or young person’s admission to the residential placement.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK16",
-    legalTestSummary: "Gives a child in care a statutory right to an individualized plan of care prepared within 30 days of admission to a residential placement.",
-    practiceNote: "Distinct from the Society's court-filed Plan of Care under s. 100."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:35(1)",
-    citation: "CYFSA, s. 35(1)",
-    instrument: "CYFSA",
-    sectionKey: "35(1)",
-    heading: "Functions of society",
-    exactWording: "(1) The functions of a children’s aid society are to, (a) investigate allegations or evidence that children may be in need of protection; (b) protect children where necessary; (c) provide guidance, counselling and other services to families for protecting children or for the prevention of circumstances requiring the protection of children; (d) provide care for children assigned or committed to its care under this Act; (e) supervise children assigned to its supervision under this Act; (f) place children for adoption under Part VIII (Adoption and Adoption Licensing); and (g) perform any other duties given to it by this Act or the regulations or any other Act.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK44",
-    legalTestSummary: "Enumerates the statutory functions of a children's aid society, including investigation, child protection, and providing guidance, counselling, and other services to families for child protection and prevention.",
-    practiceNote: "While s. 35(1)(c) makes family guidance, counselling, and prevention services a core statutory function of a Society, note that under s. 94(6)(c) and s. 101(7)(c) a court supervision order cannot require the society to provide financial assistance or purchase goods or services."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:72",
-    citation: "CYFSA, s. 72",
-    instrument: "CYFSA",
-    sectionKey: "72",
-    heading: "Duty to consult bands and First Nations, Inuit or Métis communities",
-    exactWording: "A society, person or entity that provides services or exercises powers under this Act with respect to First Nations, Inuit or Métis children or young persons shall regularly consult with their bands and First Nations, Inuit or Métis communities about the provision of the services or the exercise of the powers and about matters affecting the children or young persons, including, (a) bringing children to a place of safety and the placement of children in residential care; (b) the provision of family support services; (c) the preparation of plans for the care of children; (d) status reviews under Part V (Child Protection); (e) temporary care agreements under Part V (Child Protection); (f) society agreements with 16 and 17 year olds under Part V (Child Protection); (g) adoption placements; (h) the establishment of emergency houses; and (i) any other matter that is prescribed.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK90",
-    legalTestSummary: "Mandates regular consultation with bands and First Nations, Inuit, or Métis communities regarding apprehensions, residential placements, family support services, plans of care, and status reviews.",
-    practiceNote: "Applies alongside s. 73 and federal notice requirements under Bill C-92, s. 12(1)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:74",
-    citation: "CYFSA, s. 74",
-    instrument: "CYFSA",
-    sectionKey: "74",
-    heading: "Child in need of protection — Definitions, grounds, and best interests",
-    exactWording: "74 (1) In this Part, “child protection worker” means a Director, a local director or a person who meets the prescribed requirements and who is authorized by a Director or local director for the purposes of section 81... (2) A child is in need of protection where, (a) the child has suffered physical harm... (b) there is a risk that the child is likely to suffer physical harm... (f) the child has suffered emotional harm... (h) there is a risk that the child is likely to suffer emotional harm...",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK94",
-    legalTestSummary: "Sets out Part V definitions (s. 74(1)), the exhaustive statutory grounds for finding a child in need of protection (s. 74(2)(a)-(o)), and the best-interests test (s. 74(3)).",
-    practiceNote: "Prefer citing the specific subsection (s. 74(1), s. 74(2), or s. 74(3)) rather than bare s. 74."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:74(1)",
-    citation: "CYFSA, s. 74(1)",
-    instrument: "CYFSA",
-    sectionKey: "74(1)",
-    heading: "Interpretation — Definitions for Child Protection",
-    exactWording: "74 (1) In this Part, “child protection worker” means a Director, a local director or a person who meets the prescribed requirements and who is authorized by a Director or local director for the purposes of section 81 (commencing child protection proceedings) and for other prescribed purposes...",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK94",
-    legalTestSummary: "Defines child protection worker, parent (paragraphs 1 to 8), and place of safety for Part V.",
-    practiceNote: "Check whether the worker named in court records is an authorized child protection worker and whether all statutory parents under s. 74(1) received notice."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:74(2)",
-    citation: "CYFSA, s. 74(2)",
-    instrument: "CYFSA",
-    sectionKey: "74(2)",
-    heading: "Child in need of protection — Specific grounds",
-    exactWording: "74 (2) A child is in need of protection where, (a) the child has suffered physical harm, inflicted by the person having charge of the child or caused by or resulting from that person’s, (i) failure to adequately care for, provide for, supervise or protect the child, or (ii) pattern of neglect in caring for, providing for, supervising or protecting the child; (b) there is a risk that the child is likely to suffer physical harm... (c) the child has been sexually abused or sexually exploited... (d) risk of sexual abuse or exploitation... (d.1) child sex trafficking... (d.2) risk of child sex trafficking... (e) medical treatment required... (f) emotional harm demonstrated by serious anxiety, depression, withdrawal, self-destructive or aggressive behaviour, or delayed development... (g)-(i) emotional harm treatment/risk... (j) mental, emotional or developmental condition... (k) parent died or unavailable... (l)-(m) child younger than 12... (n) parent unable to care with consent... (o) child 16 or 17 prescribed circumstance.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK94",
-    legalTestSummary: "Exhaustive statutory list of protection grounds in clauses (a) to (o). Each ground requires credible, objective evidence meeting the statutory wording on a balance of probabilities.",
-    practiceNote: "Note that clauses (d.1) and (d.2) (child sex trafficking) came into force on October 1, 2021 (S.O. 2021, c. 21, Sched. 3, s. 1(2))."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:74(3)",
-    citation: "CYFSA, s. 74(3)",
-    instrument: "CYFSA",
-    sectionKey: "74(3)",
-    heading: "Best interests of child",
-    exactWording: "(3) Where a person is directed in this Part to make an order or determination in the best interests of a child, the person shall, (a) consider the child’s views and wishes, given due weight in accordance with the child’s age and maturity, unless they cannot be ascertained; (b) in the case of a First Nations, Inuk or Métis child, consider the importance, in recognition of the uniqueness of First Nations, Inuit and Métis cultures, heritages and traditions, of preserving the child’s cultural identity and connection to community, in addition to the considerations under clauses (a) and (c); and (c) consider any other circumstance of the case that the person considers relevant, including subclauses (i) to (xi).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK94",
-    legalTestSummary: "Mandates consideration of the child's views and wishes, Indigenous cultural identity and community connection, and eleven enumerated best-interests factors including continuity of care and the merits of competing care plans.",
-    practiceNote: "Under subclause (c)(x), the court must weigh the risk of harm from removing or keeping the child away from a parent against the risk of remaining with or returning to the parent."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:78",
-    citation: "CYFSA, s. 78",
-    instrument: "CYFSA",
-    sectionKey: "78",
-    heading: "Legal representation of child",
-    exactWording: "78 (1) A child may have legal representation at any stage in a proceeding under this Part.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK99",
-    legalTestSummary: "Governs legal representation of a child at any stage of a Part V child protection proceeding.",
-    practiceNote: "Section 78 (not s. 41) governs legal representation of a child in Part V proceedings."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:78(1)",
-    citation: "CYFSA, s. 78(1)",
-    instrument: "CYFSA",
-    sectionKey: "78(1)",
-    heading: "Legal representation of child",
-    exactWording: "(1) A child may have legal representation at any stage in a proceeding under this Part.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK99",
-    legalTestSummary: "Provides that a child may have legal representation at any stage in a Part V proceeding.",
-    practiceNote: "The court must consider as soon as practicable after commencement whether legal representation is desirable to protect the child's interests (s. 78(2))."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:78(4)",
-    citation: "CYFSA, s. 78(4)",
-    instrument: "CYFSA",
-    sectionKey: "78(4)",
-    heading: "Legal representation of child — Criteria",
-    exactWording: "(4) Where, (a) the court is of the opinion that there is a difference of views between the child and a parent or a society, and the society proposes that the child be removed from a person’s care or be placed in interim or extended society care under paragraph 2 or 3 of subsection 101 (1); (b) the child is in the society’s care and, (i) no parent appears before the court, or (ii) it is alleged that the child is in need of protection within the meaning of clause 74 (2) (a), (c), (f), (g) or (j); or (c) the child is not permitted to be present at the hearing, legal representation is deemed to be desirable to protect the child’s interests, unless the court is satisfied, taking into account the child’s views and wishes, given due weight in accordance with the child’s age and maturity, that the child’s interests are otherwise adequately protected.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK99",
-    legalTestSummary: "Creates a statutory presumption that legal representation is desirable for the child in specified circumstances, subject to the court's satisfaction that the child's interests are otherwise adequately protected.",
-    practiceNote: "Always include the statutory qualifier regarding the child's views and wishes and whether the child's interests are otherwise adequately protected."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:81",
-    citation: "CYFSA, s. 81",
-    instrument: "CYFSA",
-    sectionKey: "81",
-    heading: "Commencing child protection proceedings / Warrants",
-    exactWording: "81 (1) A society may apply to the court to determine whether a child is in need of protection... (2) A justice of the peace may issue a warrant authorizing a child protection worker to bring a child to a place of safety... (7) A child protection worker who believes on reasonable and probable grounds that (a) a child is in need of protection; (b) the child is younger than 16; and (c) there would be a substantial risk to the child's health or safety during the time necessary to bring the matter on for a hearing under subsection 90 (1) or obtain a warrant under subsection (2), may without a warrant bring the child to a place of safety.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK103",
-    legalTestSummary: "Governs commencement of child protection proceedings by application (s. 81(1)), warrants to bring a child to a place of safety (s. 81(2)), and emergency warrantless apprehension (s. 81(7)).",
-    practiceNote: "Distinguish s. 81(1) (application authority) from s. 81(2) (warrant) and s. 81(7) (warrantless apprehension)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:81(1)",
-    citation: "CYFSA, s. 81(1)",
-    instrument: "CYFSA",
-    sectionKey: "81(1)",
-    heading: "Application to court for child protection determination",
-    exactWording: "81 (1) A society may apply to the court to determine whether a child is in need of protection.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK103",
-    legalTestSummary: "Authorizes a society to initiate a protection proceeding by application to the court.",
-    practiceNote: "Section 81(1) is procedural application authority, NOT an imminent-danger or warrantless removal provision (which is s. 81(7))."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:81(2)",
-    citation: "CYFSA, s. 81(2)",
-    instrument: "CYFSA",
-    sectionKey: "81(2)",
-    heading: "Warrant to bring child to place of safety",
-    exactWording: "(2) A justice of the peace may issue a warrant authorizing a child protection worker to bring a child to a place of safety if the justice of the peace is satisfied on the basis of a child protection worker’s sworn information that there are reasonable and probable grounds to believe that, (a) the child is younger than 16; (b) the child is in need of protection; and (c) a less restrictive course of action is not available or will not protect the child adequately.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK103",
-    legalTestSummary: "Requires sworn information establishing reasonable and probable grounds that the child is under 16, in need of protection, and that a less restrictive course of action will not protect the child adequately.",
-    practiceNote: "Request disclosure of the sworn Information to Obtain (ITO) whenever a child is removed under a s. 81(2) warrant."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:81(7)",
-    citation: "CYFSA, s. 81(7)",
-    instrument: "CYFSA",
-    sectionKey: "81(7)",
-    heading: "Warrantless apprehension to place of safety",
-    exactWording: "(7) A child protection worker who believes on reasonable and probable grounds that, (a) a child is in need of protection; (b) the child is younger than 16; and (c) there would be a substantial risk to the child’s health or safety during the time necessary to bring the matter on for a hearing under subsection 90 (1) or obtain a warrant under subsection (2), may without a warrant bring the child to a place of safety.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK103",
-    legalTestSummary: "Stringent three-part test for emergency removal without a warrant: (1) reasonable and probable grounds of protection need, (2) child younger than 16, and (3) substantial risk during the time necessary for a s. 90(1) hearing or s. 81(2) warrant.",
-    practiceNote: "A child protection worker cannot bypass the warrant requirement without objective grounds showing substantial risk during the time needed to seek a warrant or hearing."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:81(12)",
-    citation: "CYFSA, s. 81(12)",
-    instrument: "CYFSA",
-    sectionKey: "81(12)",
-    heading: "Peace officer has powers of child protection worker",
-    exactWording: "(12) Subsections (2), (6), (7), (10) and (11) apply to a peace officer as if the peace officer were a child protection worker.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK103",
-    legalTestSummary: "Applies subsections 81(2), (6), (7), (10), and (11) to a peace officer as if the peace officer were a child protection worker.",
-    practiceNote: "Do not confuse s. 81(12) with s. 81(13) (protection from personal liability) or s. 136(5) (unaccompanied child under 16 in a public place between midnight and 6 a.m.)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:81(13)",
-    citation: "CYFSA, s. 81(13)",
-    instrument: "CYFSA",
-    sectionKey: "81(13)",
-    heading: "Protection from personal liability",
-    exactWording: "(13) No action shall be instituted against a peace officer or child protection worker for any act done in good faith in the execution or intended execution of that person’s duty under this section or for an alleged neglect or default in the execution in good faith of that duty.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK103",
-    legalTestSummary: "Protects peace officers and child protection workers from personal liability for acts or alleged neglect or default in the execution in good faith of duties under s. 81.",
-    practiceNote: "Applies only to acts or alleged neglect/default in good faith."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:88",
-    citation: "CYFSA, s. 88",
-    instrument: "CYFSA",
-    sectionKey: "88",
-    heading: "Time in place of safety limited — 5-Day Hearing Requirement",
-    exactWording: "88 As soon as practicable, but in any event within five days after a child is brought to a place of safety under section 81, subclause 83 (1) (a) (ii) or subsection 136 (5), (a) the matter shall be brought before a court for a hearing under subsection 90 (1) (child protection hearing); (b) the child shall be returned to the person who last had charge of the child or, where there is an order for the child’s custody that is enforceable in Ontario, to the person entitled to custody under the order; (c) if the child is the subject of an extra-provincial child protection order, the child shall be returned to the child welfare authority or other person named in the order; (d) a temporary care agreement shall be made under subsection 75 (1); or (e) an agreement shall be made under section 77 (agreements with 16 and 17 year olds).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK111",
-    legalTestSummary: "The mandatory 5-day post-apprehension rule. Within five days after a child is brought to a place of safety, the matter must be brought before a court for a s. 90(1) hearing, the child returned, or a valid agreement made.",
-    practiceNote: "Section 88 has no numbered subsections (only clauses (a) to (e)). It is the sole statutory source of the 5-day post-apprehension hearing rule; s. 94 governs adjournments."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:90(1)",
-    citation: "CYFSA, s. 90(1)",
-    instrument: "CYFSA",
-    sectionKey: "90(1)",
-    heading: "Child protection hearing",
-    exactWording: "90 (1) Where an application is made under subsection 81 (1) or a matter is brought before the court to determine whether the child is in need of protection, the court shall hold a hearing to determine the issue and make an order under section 101.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK113",
-    legalTestSummary: "Requires the court to hold a hearing to determine whether the child is in need of protection and make an order under s. 101.",
-    practiceNote: "Before determining whether the child is in need of protection, the court must also make the mandatory determinations in s. 90(2), including whether the child is a First Nations, Inuk, or Métis child."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:94(1)",
-    citation: "CYFSA, s. 94(1)",
-    instrument: "CYFSA",
-    sectionKey: "94(1)",
-    heading: "Adjournment limit — 30-day maximum",
-    exactWording: "94 (1) The court shall not adjourn a hearing for more than 30 days, (a) unless all the parties present and the person who will be caring for the child during the adjournment consent; or (b) if the court is aware that a party who is not present at the hearing objects to the longer adjournment.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK117",
-    legalTestSummary: "Prohibits court adjournments exceeding 30 days unless all parties present and the caregiver during the adjournment consent, and no absent party is known to object.",
-    practiceNote: "Distinct from s. 88 (the 5-day post-apprehension hearing rule)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:94(2)",
-    citation: "CYFSA, s. 94(2)",
-    instrument: "CYFSA",
-    sectionKey: "94(2)",
-    heading: "Temporary care and custody order during adjournment",
-    exactWording: "94 (2) Where a hearing is adjourned, the court shall make a temporary order for care and custody providing that the child, (a) remain in or be returned to the care and custody of the person who had charge of the child immediately before intervention under this Part; (b) remain in or be returned to the care and custody of the person referred to in clause (a), subject to the society’s supervision and on such reasonable terms and conditions as the court considers appropriate; (c) be placed in the care and custody of a person other than the person referred to in clause (a), with the consent of that other person, subject to the society’s supervision and on such reasonable terms and conditions as the court considers appropriate; or (d) remain or be placed in the care and custody of the society, but not be placed in a place of temporary detention, of open or of secure custody.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK117",
-    legalTestSummary: "Mandates that upon adjournment the court make one of four progressive temporary care and custody orders, subject to the strict threshold in s. 94(4).",
-    practiceNote: "Under s. 94(4), the court cannot make a temporary removal order under clause (c) or (d) unless satisfied that the child cannot be protected adequately under clause (a) or (b)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:94(4)",
-    citation: "CYFSA, s. 94(4)",
-    instrument: "CYFSA",
-    sectionKey: "94(4)",
-    heading: "Criteria for temporary removal during adjournment",
-    exactWording: "(4) The court shall not make an order under clause (2) (c) or (d) unless the court is satisfied that there are reasonable grounds to believe that there is a risk that the child is likely to suffer harm and that the child cannot be protected adequately by an order under clause (2) (a) or (b).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK117",
-    legalTestSummary: "Establishes the two-part statutory test for temporary removal at a temporary care and custody hearing: (1) reasonable grounds to believe there is a risk the child is likely to suffer harm, AND (2) the child cannot be protected adequately with the parent under clause (2)(a) or (b).",
-    practiceNote: "The burden rests on the Society to prove both branches on credible and trustworthy evidence (s. 94(10))."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:94(6)",
-    citation: "CYFSA, s. 94(6)",
-    instrument: "CYFSA",
-    sectionKey: "94(6)",
-    heading: "Terms and conditions in temporary supervision order",
-    exactWording: "(6) A temporary order for care and custody of a child under clause (2) (b) or (c) may impose, (a) reasonable terms and conditions relating to the child’s care and supervision; (b) reasonable terms and conditions on the child’s parent, the person who will have care and custody of the child under the order, the child and any other person, other than a foster parent, who is putting forward a plan or who would participate in a plan for care and custody of or access to the child; and (c) reasonable terms and conditions on the society that will supervise the placement, but shall not require the society to provide financial assistance or to purchase any goods or services.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK117",
-    legalTestSummary: "Permits reasonable terms and conditions on temporary supervision orders, while expressly prohibiting terms that require the society to provide financial assistance or purchase goods or services (s. 94(6)(c)).",
-    practiceNote: "Do not assert that a court can compel CAS under s. 94(6) to fund or purchase goods or services."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:100",
-    citation: "CYFSA, s. 100",
-    instrument: "CYFSA",
-    sectionKey: "100",
-    heading: "Society's plan for child",
-    exactWording: "100 The court shall, before making an order under section 101, 102, 114 or 116, obtain and consider a plan for the child’s care prepared in writing by the society and including, (a) a description of the services to be provided to remedy the condition or situation on the basis of which the child was found to be in need of protection; (b) a statement of the criteria by which the society will determine when its care or supervision is no longer required; (c) an estimate of the time required to achieve the purpose of the society’s intervention; (d) where the society proposes to remove or has removed the child from a person’s care, (i) an explanation of why the child cannot be adequately protected while in the person’s care, and a description of any past efforts to do so, and (ii) a statement of what efforts, if any, are planned to maintain the child’s contact with the person; (e) where the society proposes to remove or has removed the child from a person’s care permanently, a description of the arrangements made or being made for the child’s long-term stable placement; and (f) a description of the arrangements made or being made to recognize the importance of the child’s culture and to preserve the child’s heritage, traditions and cultural identity.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK123",
-    legalTestSummary: "Mandates that before making a disposition or status review order, the court must obtain and consider a written Society Plan of Care addressing all elements in clauses (a) to (f), including remedial services, exit criteria, and past efforts to protect the child in the parent's care.",
-    practiceNote: "Section 100 (not s. 51) governs the Society's Plan of Care in child protection proceedings."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:101(1)",
-    citation: "CYFSA, s. 101(1)",
-    instrument: "CYFSA",
-    sectionKey: "101(1)",
-    heading: "Order where child in need of protection",
-    exactWording: "(1) Where the court finds that a child is in need of protection and is satisfied that intervention through a court order is necessary to protect the child in the future, the court shall make one of the following orders or an order under section 102, in the child’s best interests:",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK124",
-    legalTestSummary: "Requires both a finding that the child is in need of protection AND satisfaction that a court order is necessary to protect the child in the future before making a disposition order under paragraphs 1 to 4.",
-    practiceNote: "If the court finds protection need but is not satisfied a court order is necessary to protect the child in the future, s. 101(8) requires returning the child."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:101(1), para. 1",
-    citation: "CYFSA, s. 101(1), para. 1",
-    instrument: "CYFSA",
-    sectionKey: "101(1), para. 1",
-    heading: "Supervision order",
-    exactWording: "1. That the child be placed in the care and custody of a parent or another person, subject to the supervision of the society, for a specified period of at least three months and not more than 12 months.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK124",
-    legalTestSummary: "Provides for a supervision order placing the child in the care and custody of a parent or another person subject to society supervision for 3 to 12 months.",
-    practiceNote: "Supervision orders are made under s. 101(1), para. 1 (not s. 102, which governs custody orders)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:101(2)",
-    citation: "CYFSA, s. 101(2)",
-    instrument: "CYFSA",
-    sectionKey: "101(2)",
-    heading: "Court to inquire into pre-intervention assistance efforts",
-    exactWording: "(2) In determining which order to make under subsection (1) or section 102, the court shall ask the parties what efforts the society or another person or entity has made to assist the child before intervention under this Part.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK124",
-    legalTestSummary: "Imposes a mandatory judicial duty to ask the parties what efforts the society or another person or entity made to assist the child before Part V intervention.",
-    practiceNote: "Directly supports questioning whether the Society made pre-intervention assistance referrals or offered community services before seeking removal."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:101(3)",
-    citation: "CYFSA, s. 101(3)",
-    instrument: "CYFSA",
-    sectionKey: "101(3)",
-    heading: "Less disruptive alternatives preferred",
-    exactWording: "(3) The court shall not make an order removing the child from the care of the person who had charge of the child immediately before intervention under this Part unless the court is satisfied that alternatives that are less disruptive to the child, including non-residential care and the assistance referred to in subsection (2), would be inadequate to protect the child.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK124",
-    legalTestSummary: "Prohibits a court order removing a child unless the court is satisfied that less disruptive alternatives, including non-residential care and the assistance referred to in s. 101(2), would be inadequate to protect the child.",
-    practiceNote: "Note the exact statutory standard: 'would be inadequate to protect the child' (not that every alternative must first have been tried and failed)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:101(4)",
-    citation: "CYFSA, s. 101(4)",
-    instrument: "CYFSA",
-    sectionKey: "101(4)",
-    heading: "Community placement to be considered",
-    exactWording: "(4) Where the court decides that it is necessary to remove the child from the care of the person who had charge of the child immediately before intervention under this Part, the court shall, before making an order under paragraph 2 or 3 of subsection (1), consider whether it is possible to place the child with a relative, neighbour or other member of the child’s community or extended family under paragraph 1 of subsection (1) with the consent of the relative or other person.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK124",
-    legalTestSummary: "Requires the court to consider placement with a consenting relative, neighbour, or member of the child's community or extended family under a supervision order before ordering interim or extended society care.",
-    practiceNote: "Applies to all children on disposition; s. 101(5) adds specific mandatory placement priorities for First Nations, Inuk, or Métis children."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:101(5)",
-    citation: "CYFSA, s. 101(5)",
-    instrument: "CYFSA",
-    sectionKey: "101(5)",
-    heading: "First Nations, Inuk or Métis child placement priority",
-    exactWording: "(5) Where the child referred to in subsection (4) is a First Nations, Inuk or Métis child, unless there is a substantial reason for placing the child elsewhere, the court shall place the child with a member of the child’s extended family if it is possible or, if it is not possible, (a) in the case of a First Nations child, another First Nations family; (b) in the case of an Inuk child, another Inuit family; or (c) in the case of a Métis child, another Métis family.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK124",
-    legalTestSummary: "Mandates placing a First Nations, Inuk, or Métis child with extended family or an Indigenous family unless there is a substantial reason for placing the child elsewhere.",
-    practiceNote: "Read together with Bill C-92, s. 16(1) placement priority hierarchy."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:101(7)",
-    citation: "CYFSA, s. 101(7)",
-    instrument: "CYFSA",
-    sectionKey: "101(7)",
-    heading: "Terms and conditions of supervision order",
-    exactWording: "(7) If the court makes a supervision order under paragraph 1 of subsection (1), the court may impose, (a) reasonable terms and conditions relating to the child’s care and supervision; (b) reasonable terms and conditions on, (i) the child’s parent, (ii) the person who will have care and custody of the child under the order, (iii) the child, and (iv) any other person, other than a foster parent, who is putting forward or would participate in a plan for the care and custody of or access to the child; and (c) reasonable terms and conditions on the society that will supervise the placement, but shall not require the society to provide financial assistance or purchase any goods or services.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK124",
-    legalTestSummary: "Permits reasonable supervision terms on the parent, caregiver, child, and society, while clause (c) expressly prohibits requiring the society to provide financial assistance or purchase any goods or services.",
-    practiceNote: "Critical statutory boundary: while the court can impose reasonable supervision terms on the Society, it cannot order the Society to fund or purchase goods or services under s. 101(7)(c)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:102(1)",
-    citation: "CYFSA, s. 102(1)",
-    instrument: "CYFSA",
-    sectionKey: "102(1)",
-    heading: "Custody order",
-    exactWording: "(1) Subject to subsection (6), if a court finds that an order under this section instead of an order under subsection 101 (1) would be in a child’s best interests, the court may make an order granting custody of the child to one or more persons, other than a foster parent of the child, with the consent of the person or persons. 2017, c. 14, Sched. 1, s. 102 (1).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK125",
-    legalTestSummary: "Authorizes a custody order in favour of one or more consenting persons (other than a foster parent) instead of an order under s. 101(1), deemed to be a parenting/contact order under CLRA s. 28.",
-    practiceNote: "Section 102 has only subsections (1) through (7); it is a custody order, not a supervision order."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:104(1)",
-    citation: "CYFSA, s. 104(1)",
-    instrument: "CYFSA",
-    sectionKey: "104(1)",
-    heading: "Access order",
-    exactWording: "(1) The court may, in the child’s best interests, (a) when making an order under this Part; or (b) upon an application under subsection (2), make, vary or terminate an order respecting a person’s access to the child or the child’s access to a person, and may impose such terms and conditions on the order as the court considers appropriate.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK127",
-    legalTestSummary: "Authorizes the court to make, vary, or terminate access orders in the child's best interests, subject to the mandatory access rules in s. 105.",
-    practiceNote: "Under s. 105(1), when a child is removed under s. 101(1), para. 1 or 2, the court shall make an order for access by the person who had charge unless satisfied continued contact would not be in the child's best interests."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:109(2)",
-    citation: "CYFSA, s. 109(2)",
-    instrument: "CYFSA",
-    sectionKey: "109(2)",
-    heading: "Residential placement obligations",
-    exactWording: "(2) The society having care of a child shall choose a residential placement for the child that, (a) represents the least restrictive alternative for the child; (b) where possible, respects the child’s race, ancestry, place of origin, colour, ethnic origin, citizenship, family diversity, creed, sex, sexual orientation, gender identity and gender expression; (c) where possible, respects the child’s cultural and linguistic heritage; (d) in the case of a First Nations, Inuk or Métis child, is with, if possible, a member of the child’s extended family or, if that is not possible, (i) in the case of a First Nations child, another First Nations family, (ii) in the case of an Inuk child, another Inuit family, or (iii) in the case of a Métis child, another Métis family; and (e) takes into account the child’s views and wishes, given due weight in accordance with the child’s age and maturity, and the views and wishes of any parent who is entitled to access to the child.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK133",
-    legalTestSummary: "Requires a society choosing a residential placement for a child in interim or extended care to choose the least restrictive alternative and take into account the views and wishes of the child and any parent entitled to access.",
-    practiceNote: "Also see s. 109(5)(b), requiring the wishes of any parent entitled to access to be taken into account in the society's major decisions concerning the child."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:109(2)(d)",
-    citation: "CYFSA, s. 109(2)(d)",
-    instrument: "CYFSA",
-    sectionKey: "109(2)(d)",
-    heading: "Residential placement — First Nations, Inuk or Métis child",
-    exactWording: "(d) in the case of a First Nations, Inuk or Métis child, is with, if possible, a member of the child’s extended family or, if that is not possible, (i) in the case of a First Nations child, another First Nations family, (ii) in the case of an Inuk child, another Inuit family, or (iii) in the case of a Métis child, another Métis family; and",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK133",
-    legalTestSummary: "Requires a society choosing a residential placement for a First Nations, Inuk, or Métis child to place the child with a member of the child's extended family if possible, or otherwise with an Indigenous family.",
-    practiceNote: "Operates alongside s. 101(5) and Bill C-92, s. 16(1)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:115(2)",
-    citation: "CYFSA, s. 115(2)",
-    instrument: "CYFSA",
-    sectionKey: "115(2)",
-    heading: "Society to seek status review",
-    exactWording: "(2) The society that has or had care, custody or supervision of the child, (a) may apply to the court at any time, subject to subsection (9), for a review of the child’s status; (b) shall apply to the court for a review of the child’s status before the order expires if the order is for society supervision, unless the expiry is by reason of section 123; and (c) shall apply to the court for a review of the child’s status within five days after removing the child, if the society has removed the child, (i) from the care of a person with whom the child was placed under an order for society supervision described in clause 116 (1) (a), or (ii) from the custody of a person who had custody of the child under a custody order described in clause 116 (1) (b).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK141",
-    legalTestSummary: "Mandates status review applications before expiry of supervision orders and within five days after removing a child from a person's care under a s. 116(1)(a) supervision or s. 116(1)(b) custody order (parallel to s. 113(2) for s. 101(1) orders).",
-    practiceNote: "Check both s. 113(2) (status review of s. 101(1) orders) and s. 115(2) (status review of s. 116(1) orders)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:121(1)",
-    citation: "CYFSA, s. 121(1)",
-    instrument: "CYFSA",
-    sectionKey: "121(1)",
-    heading: "Appeal from Part V order",
-    exactWording: "(1) An appeal from a court’s order under this Part may be made by, (a) the child, if the child is entitled to participate in the proceeding under subsection 79 (6) (child’s participation); (b) any parent of the child; (c) the person who had charge of the child immediately before intervention under this Part; (d) a Director or local director; or (e) in the case of a First Nations, Inuk or Métis child, a person described in clause (a), (b), (c) or (d) or a representative chosen by each of the child’s bands and First Nations, Inuit or Métis communities. 2017, c. 14, Sched. 1, s. 121 (1); 2020, c. 25, Sched. 2, s. 5 (1).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK147",
-    legalTestSummary: "Establishes the statutory right to appeal a Part V order (other than a s. 98 assessment order).",
-    practiceNote: "See s. 121(2.1) for the appellate court forum and s. 121(3) for the automatic 10-day stay."
-  }),
+  cyfsa("13(1)", "BK16", "Right to plan of care", "(1) A child in care has a right to a plan of care designed to meet their particular needs, which shall be prepared within 30 days of the child’s or young person’s admission to the residential placement.", "Gives a child in care a statutory right to an individualized plan of care prepared within 30 days of admission to a residential placement.", "Distinct from the Society's court-filed Plan of Care under s. 100."),
+  cyfsa("35(1)", "BK44", "Functions of society", "(1) The functions of a children’s aid society are to, (a) investigate allegations or evidence that children may be in need of protection; (b) protect children where necessary; (c) provide guidance, counselling and other services to families for protecting children or for the prevention of circumstances requiring the protection of children; (d) provide care for children assigned or committed to its care under this Act; (e) supervise children assigned to its supervision under this Act; (f) place children for adoption under Part VIII (Adoption and Adoption Licensing); and (g) perform any other duties given to it by this Act or the regulations or any other Act.", "Enumerates the statutory functions of a children's aid society, including investigation, child protection, and providing guidance, counselling, and other services to families for child protection and prevention.", "While s. 35(1)(c) makes family guidance, counselling, and prevention services a core statutory function of a Society, note that under s. 94(6)(c) and s. 101(7)(c) a court supervision order cannot require the society to provide financial assistance or purchase goods or services."),
+  cyfsa("72", "BK90", "Duty to consult bands and First Nations, Inuit or Métis communities", "A society, person or entity that provides services or exercises powers under this Act with respect to First Nations, Inuit or Métis children or young persons shall regularly consult with their bands and First Nations, Inuit or Métis communities about the provision of the services or the exercise of the powers and about matters affecting the children or young persons, including, (a) bringing children to a place of safety and the placement of children in residential care; (b) the provision of family support services; (c) the preparation of plans for the care of children; (d) status reviews under Part V (Child Protection); (e) temporary care agreements under Part V (Child Protection); (f) society agreements with 16 and 17 year olds under Part V (Child Protection); (g) adoption placements; (h) the establishment of emergency houses; and (i) any other matter that is prescribed.", "Mandates regular consultation with bands and First Nations, Inuit, or Métis communities regarding apprehensions, residential placements, family support services, plans of care, and status reviews.", "Applies alongside s. 73 and federal notice requirements under Bill C-92, s. 12(1)."),
+  cyfsa("74", "BK94", "Child in need of protection — Definitions, grounds, and best interests", "74 (1) In this Part, “child protection worker” means a Director, a local director or a person who meets the prescribed requirements and who is authorized by a Director or local director for the purposes of section 81... (2) A child is in need of protection where, (a) the child has suffered physical harm... (b) there is a risk that the child is likely to suffer physical harm... (f) the child has suffered emotional harm... (h) there is a risk that the child is likely to suffer emotional harm...", "Sets out Part V definitions (s. 74(1)), the exhaustive statutory grounds for finding a child in need of protection (s. 74(2)(a)-(o)), and the best-interests test (s. 74(3)).", "Prefer citing the specific subsection (s. 74(1), s. 74(2), or s. 74(3)) rather than bare s. 74."),
+  cyfsa("74(1)", "BK94", "Interpretation — Definitions for Child Protection", "74 (1) In this Part, “child protection worker” means a Director, a local director or a person who meets the prescribed requirements and who is authorized by a Director or local director for the purposes of section 81 (commencing child protection proceedings) and for other prescribed purposes...", "Defines child protection worker, parent (paragraphs 1 to 8), and place of safety for Part V.", "Check whether the worker named in court records is an authorized child protection worker and whether all statutory parents under s. 74(1) received notice."),
+  cyfsa("74(2)", "BK94", "Child in need of protection — Specific grounds", "74 (2) A child is in need of protection where, (a) the child has suffered physical harm, inflicted by the person having charge of the child or caused by or resulting from that person’s, (i) failure to adequately care for, provide for, supervise or protect the child, or (ii) pattern of neglect in caring for, providing for, supervising or protecting the child; (b) there is a risk that the child is likely to suffer physical harm... (c) the child has been sexually abused or sexually exploited... (d) risk of sexual abuse or exploitation... (d.1) child sex trafficking... (d.2) risk of child sex trafficking... (e) medical treatment required... (f) emotional harm demonstrated by serious anxiety, depression, withdrawal, self-destructive or aggressive behaviour, or delayed development... (g)-(i) emotional harm treatment/risk... (j) mental, emotional or developmental condition... (k) parent died or unavailable... (l)-(m) child younger than 12... (n) parent unable to care with consent... (o) child 16 or 17 prescribed circumstance.", "Exhaustive statutory list of protection grounds in clauses (a) to (o). Each ground requires credible, objective evidence meeting the statutory wording on a balance of probabilities.", "Note that clauses (d.1) and (d.2) (child sex trafficking) came into force on October 1, 2021 (S.O. 2021, c. 21, Sched. 3, s. 1(2))."),
+  cyfsa("74(3)", "BK94", "Best interests of child", "(3) Where a person is directed in this Part to make an order or determination in the best interests of a child, the person shall, (a) consider the child’s views and wishes, given due weight in accordance with the child’s age and maturity, unless they cannot be ascertained; (b) in the case of a First Nations, Inuk or Métis child, consider the importance, in recognition of the uniqueness of First Nations, Inuit and Métis cultures, heritages and traditions, of preserving the child’s cultural identity and connection to community, in addition to the considerations under clauses (a) and (c); and (c) consider any other circumstance of the case that the person considers relevant, including subclauses (i) to (xi).", "Mandates consideration of the child's views and wishes, Indigenous cultural identity and community connection, and eleven enumerated best-interests factors including continuity of care and the merits of competing care plans.", "Under subclause (c)(x), the court must weigh the risk of harm from removing or keeping the child away from a parent against the risk of remaining with or returning to the parent."),
+  cyfsa("78", "BK99", "Legal representation of child", "78 (1) A child may have legal representation at any stage in a proceeding under this Part.", "Governs legal representation of a child at any stage of a Part V child protection proceeding.", "Section 78 (not s. 41) governs legal representation of a child in Part V proceedings."),
+  cyfsa("78(1)", "BK99", "Legal representation of child", "(1) A child may have legal representation at any stage in a proceeding under this Part.", "Provides that a child may have legal representation at any stage in a Part V proceeding.", "The court must consider as soon as practicable after commencement whether legal representation is desirable to protect the child's interests (s. 78(2))."),
+  cyfsa("78(4)", "BK99", "Legal representation of child — Criteria", "(4) Where, (a) the court is of the opinion that there is a difference of views between the child and a parent or a society, and the society proposes that the child be removed from a person’s care or be placed in interim or extended society care under paragraph 2 or 3 of subsection 101 (1); (b) the child is in the society’s care and, (i) no parent appears before the court, or (ii) it is alleged that the child is in need of protection within the meaning of clause 74 (2) (a), (c), (f), (g) or (j); or (c) the child is not permitted to be present at the hearing, legal representation is deemed to be desirable to protect the child’s interests, unless the court is satisfied, taking into account the child’s views and wishes, given due weight in accordance with the child’s age and maturity, that the child’s interests are otherwise adequately protected.", "Creates a statutory presumption that legal representation is desirable for the child in specified circumstances, subject to the court's satisfaction that the child's interests are otherwise adequately protected.", "Always include the statutory qualifier regarding the child's views and wishes and whether the child's interests are otherwise adequately protected."),
+  cyfsa("81", "BK103", "Commencing child protection proceedings / Warrants", "81 (1) A society may apply to the court to determine whether a child is in need of protection... (2) A justice of the peace may issue a warrant authorizing a child protection worker to bring a child to a place of safety... (7) A child protection worker who believes on reasonable and probable grounds that (a) a child is in need of protection; (b) the child is younger than 16; and (c) there would be a substantial risk to the child's health or safety during the time necessary to bring the matter on for a hearing under subsection 90 (1) or obtain a warrant under subsection (2), may without a warrant bring the child to a place of safety.", "Governs commencement of child protection proceedings by application (s. 81(1)), warrants to bring a child to a place of safety (s. 81(2)), and emergency warrantless apprehension (s. 81(7)).", "Distinguish s. 81(1) (application authority) from s. 81(2) (warrant) and s. 81(7) (warrantless apprehension)."),
+  cyfsa("81(1)", "BK103", "Application to court for child protection determination", "81 (1) A society may apply to the court to determine whether a child is in need of protection.", "Authorizes a society to initiate a protection proceeding by application to the court.", "Section 81(1) is procedural application authority, NOT an imminent-danger or warrantless removal provision (which is s. 81(7))."),
+  cyfsa("81(2)", "BK103", "Warrant to bring child to place of safety", "(2) A justice of the peace may issue a warrant authorizing a child protection worker to bring a child to a place of safety if the justice of the peace is satisfied on the basis of a child protection worker’s sworn information that there are reasonable and probable grounds to believe that, (a) the child is younger than 16; (b) the child is in need of protection; and (c) a less restrictive course of action is not available or will not protect the child adequately.", "Requires sworn information establishing reasonable and probable grounds that the child is under 16, in need of protection, and that a less restrictive course of action will not protect the child adequately.", "Request disclosure of the sworn Information to Obtain (ITO) whenever a child is removed under a s. 81(2) warrant."),
+  cyfsa("81(7)", "BK103", "Warrantless apprehension to place of safety", "(7) A child protection worker who believes on reasonable and probable grounds that, (a) a child is in need of protection; (b) the child is younger than 16; and (c) there would be a substantial risk to the child’s health or safety during the time necessary to bring the matter on for a hearing under subsection 90 (1) or obtain a warrant under subsection (2), may without a warrant bring the child to a place of safety.", "Stringent three-part test for emergency removal without a warrant: (1) reasonable and probable grounds of protection need, (2) child younger than 16, and (3) substantial risk during the time necessary for a s. 90(1) hearing or s. 81(2) warrant.", "A child protection worker cannot bypass the warrant requirement without objective grounds showing substantial risk during the time needed to seek a warrant or hearing."),
+  cyfsa("81(12)", "BK103", "Peace officer has powers of child protection worker", "(12) Subsections (2), (6), (7), (10) and (11) apply to a peace officer as if the peace officer were a child protection worker.", "Applies subsections 81(2), (6), (7), (10), and (11) to a peace officer as if the peace officer were a child protection worker.", "Do not confuse s. 81(12) with s. 81(13) (protection from personal liability) or s. 136(5) (unaccompanied child under 16 in a public place between midnight and 6 a.m.)."),
+  cyfsa("81(13)", "BK103", "Protection from personal liability", "(13) No action shall be instituted against a peace officer or child protection worker for any act done in good faith in the execution or intended execution of that person’s duty under this section or for an alleged neglect or default in the execution in good faith of that duty.", "Protects peace officers and child protection workers from personal liability for acts or alleged neglect or default in the execution in good faith of duties under s. 81.", "Applies only to acts or alleged neglect/default in good faith."),
+  cyfsa("88", "BK111", "Time in place of safety limited — 5-Day Hearing Requirement", "88 As soon as practicable, but in any event within five days after a child is brought to a place of safety under section 81, subclause 83 (1) (a) (ii) or subsection 136 (5), (a) the matter shall be brought before a court for a hearing under subsection 90 (1) (child protection hearing); (b) the child shall be returned to the person who last had charge of the child or, where there is an order for the child’s custody that is enforceable in Ontario, to the person entitled to custody under the order; (c) if the child is the subject of an extra-provincial child protection order, the child shall be returned to the child welfare authority or other person named in the order; (d) a temporary care agreement shall be made under subsection 75 (1); or (e) an agreement shall be made under section 77 (agreements with 16 and 17 year olds).", "The mandatory 5-day post-apprehension rule. Within five days after a child is brought to a place of safety, the matter must be brought before a court for a s. 90(1) hearing, the child returned, or a valid agreement made.", "Section 88 has no numbered subsections (only clauses (a) to (e)). It is the sole statutory source of the 5-day post-apprehension hearing rule; s. 94 governs adjournments."),
+  cyfsa("90(1)", "BK113", "Child protection hearing", "90 (1) Where an application is made under subsection 81 (1) or a matter is brought before the court to determine whether the child is in need of protection, the court shall hold a hearing to determine the issue and make an order under section 101.", "Requires the court to hold a hearing to determine whether the child is in need of protection and make an order under s. 101.", "Before determining whether the child is in need of protection, the court must also make the mandatory determinations in s. 90(2), including whether the child is a First Nations, Inuk, or Métis child."),
+  cyfsa("94(1)", "BK117", "Adjournment limit — 30-day maximum", "94 (1) The court shall not adjourn a hearing for more than 30 days, (a) unless all the parties present and the person who will be caring for the child during the adjournment consent; or (b) if the court is aware that a party who is not present at the hearing objects to the longer adjournment.", "Prohibits court adjournments exceeding 30 days unless all parties present and the caregiver during the adjournment consent, and no absent party is known to object.", "Distinct from s. 88 (the 5-day post-apprehension hearing rule)."),
+  cyfsa("94(2)", "BK117", "Temporary care and custody order during adjournment", "94 (2) Where a hearing is adjourned, the court shall make a temporary order for care and custody providing that the child, (a) remain in or be returned to the care and custody of the person who had charge of the child immediately before intervention under this Part; (b) remain in or be returned to the care and custody of the person referred to in clause (a), subject to the society’s supervision and on such reasonable terms and conditions as the court considers appropriate; (c) be placed in the care and custody of a person other than the person referred to in clause (a), with the consent of that other person, subject to the society’s supervision and on such reasonable terms and conditions as the court considers appropriate; or (d) remain or be placed in the care and custody of the society, but not be placed in a place of temporary detention, of open or of secure custody.", "Mandates that upon adjournment the court make one of four progressive temporary care and custody orders, subject to the strict threshold in s. 94(4).", "Under s. 94(4), the court cannot make a temporary removal order under clause (c) or (d) unless satisfied that the child cannot be protected adequately under clause (a) or (b)."),
+  cyfsa("94(4)", "BK117", "Criteria for temporary removal during adjournment", "(4) The court shall not make an order under clause (2) (c) or (d) unless the court is satisfied that there are reasonable grounds to believe that there is a risk that the child is likely to suffer harm and that the child cannot be protected adequately by an order under clause (2) (a) or (b).", "Establishes the two-part statutory test for temporary removal at a temporary care and custody hearing: (1) reasonable grounds to believe there is a risk the child is likely to suffer harm, AND (2) the child cannot be protected adequately with the parent under clause (2)(a) or (b).", "The burden rests on the Society to prove both branches on credible and trustworthy evidence (s. 94(10))."),
+  cyfsa("94(6)", "BK117", "Terms and conditions in temporary supervision order", "(6) A temporary order for care and custody of a child under clause (2) (b) or (c) may impose, (a) reasonable terms and conditions relating to the child’s care and supervision; (b) reasonable terms and conditions on the child’s parent, the person who will have care and custody of the child under the order, the child and any other person, other than a foster parent, who is putting forward a plan or who would participate in a plan for care and custody of or access to the child; and (c) reasonable terms and conditions on the society that will supervise the placement, but shall not require the society to provide financial assistance or to purchase any goods or services.", "Permits reasonable terms and conditions on temporary supervision orders, while expressly prohibiting terms that require the society to provide financial assistance or purchase goods or services (s. 94(6)(c)).", "Do not assert that a court can compel CAS under s. 94(6) to fund or purchase goods or services."),
+  cyfsa("100", "BK123", "Society's plan for child", "100 The court shall, before making an order under section 101, 102, 114 or 116, obtain and consider a plan for the child’s care prepared in writing by the society and including, (a) a description of the services to be provided to remedy the condition or situation on the basis of which the child was found to be in need of protection; (b) a statement of the criteria by which the society will determine when its care or supervision is no longer required; (c) an estimate of the time required to achieve the purpose of the society’s intervention; (d) where the society proposes to remove or has removed the child from a person’s care, (i) an explanation of why the child cannot be adequately protected while in the person’s care, and a description of any past efforts to do so, and (ii) a statement of what efforts, if any, are planned to maintain the child’s contact with the person; (e) where the society proposes to remove or has removed the child from a person’s care permanently, a description of the arrangements made or being made for the child’s long-term stable placement; and (f) a description of the arrangements made or being made to recognize the importance of the child’s culture and to preserve the child’s heritage, traditions and cultural identity.", "Mandates that before making a disposition or status review order, the court must obtain and consider a written Society Plan of Care addressing all elements in clauses (a) to (f), including remedial services, exit criteria, and past efforts to protect the child in the parent's care.", "Section 100 (not s. 51) governs the Society's Plan of Care in child protection proceedings."),
+  cyfsa("101(1)", "BK124", "Order where child in need of protection", "(1) Where the court finds that a child is in need of protection and is satisfied that intervention through a court order is necessary to protect the child in the future, the court shall make one of the following orders or an order under section 102, in the child’s best interests:", "Requires both a finding that the child is in need of protection AND satisfaction that a court order is necessary to protect the child in the future before making a disposition order under paragraphs 1 to 4.", "If the court finds protection need but is not satisfied a court order is necessary to protect the child in the future, s. 101(8) requires returning the child."),
+  cyfsa("101(1), para. 1", "BK124", "Supervision order", "1. That the child be placed in the care and custody of a parent or another person, subject to the supervision of the society, for a specified period of at least three months and not more than 12 months.", "Provides for a supervision order placing the child in the care and custody of a parent or another person subject to society supervision for 3 to 12 months.", "Supervision orders are made under s. 101(1), para. 1 (not s. 102, which governs custody orders)."),
+  cyfsa("101(2)", "BK124", "Court to inquire into pre-intervention assistance efforts", "(2) In determining which order to make under subsection (1) or section 102, the court shall ask the parties what efforts the society or another person or entity has made to assist the child before intervention under this Part.", "Imposes a mandatory judicial duty to ask the parties what efforts the society or another person or entity made to assist the child before Part V intervention.", "Directly supports questioning whether the Society made pre-intervention assistance referrals or offered community services before seeking removal."),
+  cyfsa("101(3)", "BK124", "Less disruptive alternatives preferred", "(3) The court shall not make an order removing the child from the care of the person who had charge of the child immediately before intervention under this Part unless the court is satisfied that alternatives that are less disruptive to the child, including non-residential care and the assistance referred to in subsection (2), would be inadequate to protect the child.", "Prohibits a court order removing a child unless the court is satisfied that less disruptive alternatives, including non-residential care and the assistance referred to in s. 101(2), would be inadequate to protect the child.", "Note the exact statutory standard: 'would be inadequate to protect the child' (not that every alternative must first have been tried and failed)."),
+  cyfsa("101(4)", "BK124", "Community placement to be considered", "(4) Where the court decides that it is necessary to remove the child from the care of the person who had charge of the child immediately before intervention under this Part, the court shall, before making an order under paragraph 2 or 3 of subsection (1), consider whether it is possible to place the child with a relative, neighbour or other member of the child’s community or extended family under paragraph 1 of subsection (1) with the consent of the relative or other person.", "Requires the court to consider placement with a consenting relative, neighbour, or member of the child's community or extended family under a supervision order before ordering interim or extended society care.", "Applies to all children on disposition; s. 101(5) adds specific mandatory placement priorities for First Nations, Inuk, or Métis children."),
+  cyfsa("101(5)", "BK124", "First Nations, Inuk or Métis child placement priority", "(5) Where the child referred to in subsection (4) is a First Nations, Inuk or Métis child, unless there is a substantial reason for placing the child elsewhere, the court shall place the child with a member of the child’s extended family if it is possible or, if it is not possible, (a) in the case of a First Nations child, another First Nations family; (b) in the case of an Inuk child, another Inuit family; or (c) in the case of a Métis child, another Métis family.", "Mandates placing a First Nations, Inuk, or Métis child with extended family or an Indigenous family unless there is a substantial reason for placing the child elsewhere.", "Read together with Bill C-92, s. 16(1) placement priority hierarchy."),
+  cyfsa("101(7)", "BK124", "Terms and conditions of supervision order", "(7) If the court makes a supervision order under paragraph 1 of subsection (1), the court may impose, (a) reasonable terms and conditions relating to the child’s care and supervision; (b) reasonable terms and conditions on, (i) the child’s parent, (ii) the person who will have care and custody of the child under the order, (iii) the child, and (iv) any other person, other than a foster parent, who is putting forward or would participate in a plan for the care and custody of or access to the child; and (c) reasonable terms and conditions on the society that will supervise the placement, but shall not require the society to provide financial assistance or purchase any goods or services.", "Permits reasonable supervision terms on the parent, caregiver, child, and society, while clause (c) expressly prohibits requiring the society to provide financial assistance or purchase any goods or services.", "Critical statutory boundary: while the court can impose reasonable supervision terms on the Society, it cannot order the Society to fund or purchase goods or services under s. 101(7)(c)."),
+  cyfsa("102(1)", "BK125", "Custody order", "(1) Subject to subsection (6), if a court finds that an order under this section instead of an order under subsection 101 (1) would be in a child’s best interests, the court may make an order granting custody of the child to one or more persons, other than a foster parent of the child, with the consent of the person or persons. 2017, c. 14, Sched. 1, s. 102 (1).", "Authorizes a custody order in favour of one or more consenting persons (other than a foster parent) instead of an order under s. 101(1), deemed to be a parenting/contact order under CLRA s. 28.", "Section 102 has only subsections (1) through (7); it is a custody order, not a supervision order."),
+  cyfsa("104(1)", "BK127", "Access order", "(1) The court may, in the child’s best interests, (a) when making an order under this Part; or (b) upon an application under subsection (2), make, vary or terminate an order respecting a person’s access to the child or the child’s access to a person, and may impose such terms and conditions on the order as the court considers appropriate.", "Authorizes the court to make, vary, or terminate access orders in the child's best interests, subject to the mandatory access rules in s. 105.", "Under s. 105(1), when a child is removed under s. 101(1), para. 1 or 2, the court shall make an order for access by the person who had charge unless satisfied continued contact would not be in the child's best interests."),
+  cyfsa("109(2)", "BK133", "Residential placement obligations", "(2) The society having care of a child shall choose a residential placement for the child that, (a) represents the least restrictive alternative for the child; (b) where possible, respects the child’s race, ancestry, place of origin, colour, ethnic origin, citizenship, family diversity, creed, sex, sexual orientation, gender identity and gender expression; (c) where possible, respects the child’s cultural and linguistic heritage; (d) in the case of a First Nations, Inuk or Métis child, is with, if possible, a member of the child’s extended family or, if that is not possible, (i) in the case of a First Nations child, another First Nations family, (ii) in the case of an Inuk child, another Inuit family, or (iii) in the case of a Métis child, another Métis family; and (e) takes into account the child’s views and wishes, given due weight in accordance with the child’s age and maturity, and the views and wishes of any parent who is entitled to access to the child.", "Requires a society choosing a residential placement for a child in interim or extended care to choose the least restrictive alternative and take into account the views and wishes of the child and any parent entitled to access.", "Also see s. 109(5)(b), requiring the wishes of any parent entitled to access to be taken into account in the society's major decisions concerning the child."),
+  cyfsa("109(2)(d)", "BK133", "Residential placement — First Nations, Inuk or Métis child", "(d) in the case of a First Nations, Inuk or Métis child, is with, if possible, a member of the child’s extended family or, if that is not possible, (i) in the case of a First Nations child, another First Nations family, (ii) in the case of an Inuk child, another Inuit family, or (iii) in the case of a Métis child, another Métis family; and", "Requires a society choosing a residential placement for a First Nations, Inuk, or Métis child to place the child with a member of the child's extended family if possible, or otherwise with an Indigenous family.", "Operates alongside s. 101(5) and Bill C-92, s. 16(1)."),
+  cyfsa("115(2)", "BK141", "Society to seek status review", "(2) The society that has or had care, custody or supervision of the child, (a) may apply to the court at any time, subject to subsection (9), for a review of the child’s status; (b) shall apply to the court for a review of the child’s status before the order expires if the order is for society supervision, unless the expiry is by reason of section 123; and (c) shall apply to the court for a review of the child’s status within five days after removing the child, if the society has removed the child, (i) from the care of a person with whom the child was placed under an order for society supervision described in clause 116 (1) (a), or (ii) from the custody of a person who had custody of the child under a custody order described in clause 116 (1) (b).", "Mandates status review applications before expiry of supervision orders and within five days after removing a child from a person's care under a s. 116(1)(a) supervision or s. 116(1)(b) custody order (parallel to s. 113(2) for s. 101(1) orders).", "Check both s. 113(2) (status review of s. 101(1) orders) and s. 115(2) (status review of s. 116(1) orders)."),
+  cyfsa("121(1)", "BK147", "Appeal from Part V order", "(1) An appeal from a court’s order under this Part may be made by, (a) the child, if the child is entitled to participate in the proceeding under subsection 79 (6) (child’s participation); (b) any parent of the child; (c) the person who had charge of the child immediately before intervention under this Part; (d) a Director or local director; or (e) in the case of a First Nations, Inuk or Métis child, a person described in clause (a), (b), (c) or (d) or a representative chosen by each of the child’s bands and First Nations, Inuit or Métis communities. 2017, c. 14, Sched. 1, s. 121 (1); 2020, c. 25, Sched. 2, s. 5 (1).", "Establishes the statutory right to appeal a Part V order (other than a s. 98 assessment order).", "See s. 121(2.1) for the appellate court forum and s. 121(3) for the automatic 10-day stay."),
   authority(CYFSA_DEFAULTS, {
     authorityId: "CYFSA:121(2.1)",
     citation: "CYFSA, s. 121(2.1)",
@@ -709,50 +324,10 @@ const CORE_AUTHORITIES: VerifiedAuthorityEntry[] = [
     legalTestSummary: "Specifies whether an appeal under s. 121 lies to the Superior Court of Justice or the Divisional Court.",
     practiceNote: "Added by the Moving Ontario Family Law Forward Act, 2020, effective March 1, 2021 (see transition rule in s. 121(9))."
   }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:121(3)",
-    citation: "CYFSA, s. 121(3)",
-    instrument: "CYFSA",
-    sectionKey: "121(3)",
-    heading: "Care and custody pending appeal — 10-day stay",
-    exactWording: "(3) Where a decision regarding the care and custody of a child is appealed under subsection (1), execution of the decision shall be stayed for the 10 days immediately following service of the notice of appeal on the court that made the decision, and where the child is in the society’s care and custody at the time the decision is made, the child shall remain in the care and custody of the society until, (a) the 10-day period of the stay has expired; or (b) an order is made under subsection (4), whichever is earlier. 2017, c. 14, Sched. 1, s. 121 (3).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK147",
-    legalTestSummary: "Provides an automatic 10-day stay of execution of a care and custody decision upon service of the notice of appeal on the court that made the decision.",
-    practiceNote: "Within the 10-day stay, a party may move under s. 121(4) for a temporary care and custody order pending final disposition of the appeal."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:123",
-    citation: "CYFSA, s. 123",
-    instrument: "CYFSA",
-    sectionKey: "123",
-    heading: "Expiry of orders",
-    exactWording: "123 An order under this Part expires when the child who is the subject of the order, (a) turns 18; or (b) marries, whichever comes first.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK150",
-    legalTestSummary: "Provides that any Part V order expires when the child turns 18 or marries, whichever comes first.",
-    practiceNote: "After expiry at age 18, continued care and support agreements are governed by s. 124."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:125(1)",
-    citation: "CYFSA, s. 125(1)",
-    instrument: "CYFSA",
-    sectionKey: "125(1)",
-    heading: "Duty to report child in need of protection",
-    exactWording: "125 (1) Despite the provisions of any other Act, if a person, including a person who performs professional or official duties with respect to children, has reasonable grounds to suspect one of the following, the person shall immediately report the suspicion and the information on which it is based to a society...",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK152",
-    legalTestSummary: "Establishes the 'reasonable grounds to suspect' reporting threshold for reporting suspected harm or risk to a Society.",
-    practiceNote: "Section 125(1) is a reporting threshold, NOT an evidentiary standard for finding a child in need of protection under s. 74(2) or for warrantless removal under s. 81(7)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:136(5)",
-    citation: "CYFSA, s. 136(5)",
-    instrument: "CYFSA",
-    sectionKey: "136(5)",
-    heading: "Police may bring child home or to place of safety",
-    exactWording: "(5) Where a child who is actually or apparently younger than 16 is in a place to which the public has access between the hours of midnight and 6 a.m. and is not accompanied by a person described in clause (4) (b), a peace officer may bring the child to a place of safety without a warrant and proceed as if the child had been brought to a place of safety under subsection 84 (1).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK165",
-    legalTestSummary: "Authorizes a peace officer to bring an unaccompanied child younger than 16 in a public place between midnight and 6 a.m. to a place of safety without a warrant.",
-    practiceNote: "Triggers the s. 88 five-day limit if the child is kept in a place of safety."
-  }),
+  cyfsa("121(3)", "BK147", "Care and custody pending appeal — 10-day stay", "(3) Where a decision regarding the care and custody of a child is appealed under subsection (1), execution of the decision shall be stayed for the 10 days immediately following service of the notice of appeal on the court that made the decision, and where the child is in the society’s care and custody at the time the decision is made, the child shall remain in the care and custody of the society until, (a) the 10-day period of the stay has expired; or (b) an order is made under subsection (4), whichever is earlier. 2017, c. 14, Sched. 1, s. 121 (3).", "Provides an automatic 10-day stay of execution of a care and custody decision upon service of the notice of appeal on the court that made the decision.", "Within the 10-day stay, a party may move under s. 121(4) for a temporary care and custody order pending final disposition of the appeal."),
+  cyfsa("123", "BK150", "Expiry of orders", "123 An order under this Part expires when the child who is the subject of the order, (a) turns 18; or (b) marries, whichever comes first.", "Provides that any Part V order expires when the child turns 18 or marries, whichever comes first.", "After expiry at age 18, continued care and support agreements are governed by s. 124."),
+  cyfsa("125(1)", "BK152", "Duty to report child in need of protection", "125 (1) Despite the provisions of any other Act, if a person, including a person who performs professional or official duties with respect to children, has reasonable grounds to suspect one of the following, the person shall immediately report the suspicion and the information on which it is based to a society...", "Establishes the 'reasonable grounds to suspect' reporting threshold for reporting suspected harm or risk to a Society.", "Section 125(1) is a reporting threshold, NOT an evidentiary standard for finding a child in need of protection under s. 74(2) or for warrantless removal under s. 81(7)."),
+  cyfsa("136(5)", "BK165", "Police may bring child home or to place of safety", "(5) Where a child who is actually or apparently younger than 16 is in a place to which the public has access between the hours of midnight and 6 a.m. and is not accompanied by a person described in clause (4) (b), a peace officer may bring the child to a place of safety without a warrant and proceed as if the child had been brought to a place of safety under subsection 84 (1).", "Authorizes a peace officer to bring an unaccompanied child younger than 16 in a public place between midnight and 6 a.m. to a place of safety without a warrant.", "Triggers the s. 88 five-day limit if the child is kept in a place of safety."),
   authority(CYFSA_DEFAULTS, {
     authorityId: "CYFSA:312(1)",
     citation: "CYFSA, s. 312(1)",
@@ -766,347 +341,37 @@ const CORE_AUTHORITIES: VerifiedAuthorityEntry[] = [
     legalTestSummary: "Establishes an individual's Part X right of access to a record of personal information in a service provider's custody or control, subject to enumerated exceptions and severability under s. 312(2).",
     practiceNote: "Section 312(1) (not s. 292, which governs disclosure without consent) is the statutory right of access to personal information records under Part X."
   }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:14",
-    citation: "CYFSA, s. 14",
-    instrument: "CYFSA",
-    sectionKey: "14",
-    heading: "Parental consent, etc. — Rights retained by parent of child in care",
-    exactWording: "14 Subject to subsection 94 (7) and sections 110 and 111 (custody during adjournment, interim and extended society care), the parent of a child in care retains any right that the parent may have, (a) to direct the child’s or young person’s education and upbringing, in accordance with the child’s or young person’s creed, community identity and cultural identity; and (b) to consent to treatment on behalf of an incapable child or young person, if the parent is the child’s or young person’s substitute decision-maker in accordance with section 20 of the Health Care Consent Act, 1996.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK19",
-    legalTestSummary: "Preserves a parent's rights to direct the child's education and upbringing (in accordance with creed, community identity, and cultural identity) and to consent to treatment under the HCCA 1996 when a child is in care, subject to s. 94(7) and ss. 110–111.",
-    practiceNote: "Applies particularly when a child is in care under a voluntary Temporary Care Agreement (s. 75) unless treatment consent authority was transferred under s. 75(9)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:15(2)",
-    citation: "CYFSA, s. 15(2)",
-    instrument: "CYFSA",
-    sectionKey: "15(2)",
-    heading: "Children, young persons and parents to be heard and represented",
-    exactWording: "(2) Service providers shall ensure that children and young persons and their parents have an opportunity to be heard and represented when decisions affecting their interests are made and to be heard when they have concerns about the services they are receiving.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK21",
-    legalTestSummary: "Mandates that service providers ensure children, young persons, and their parents have an opportunity to be heard and represented when decisions affecting their interests are made, and to be heard regarding concerns about services received (subject to the s. 15(3) good-cause exception).",
-    practiceNote: "Failure by a society to comply with s. 15(2) is an enumerated ground for direct review by the Child and Family Services Review Board (CFSRB) under CYFSA s. 120(4), para. 4 (unless the matter is before or decided by the court per s. 120(8))."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:15(4)",
-    citation: "CYFSA, s. 15(4)",
-    instrument: "CYFSA",
-    sectionKey: "15(4)",
-    heading: "Criteria and safeguards re decisions",
-    exactWording: "(4) Service providers shall ensure that decisions affecting the interests and rights of children and young persons and their parents are made according to clear, consistent criteria and are subject to appropriate procedural safeguards.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK21",
-    legalTestSummary: "Requires service providers to ensure decisions affecting the interests and rights of children, young persons, and their parents are made according to clear, consistent criteria and procedural safeguards.",
-    practiceNote: "Supports scrutiny of arbitrary or undocumented service and access decisions."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:35(2)",
-    citation: "CYFSA, s. 35(2)",
-    instrument: "CYFSA",
-    sectionKey: "35(2)",
-    heading: "Society duty to provide prescribed standard of services",
-    exactWording: "(2) A society shall, (a) provide the prescribed standard of services in its performance of its functions; and (b) follow the prescribed procedures and practices.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK46",
-    legalTestSummary: "Statutorily obligates every children's aid society to provide the prescribed standard of services and follow prescribed procedures and practices.",
-    practiceNote: "Links statutory CAS functions under s. 35(1) to the prescribed standards and practices under O. Reg. 156/18 and the Ontario Child Protection Standards (2016)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:73",
-    citation: "CYFSA, s. 73",
-    instrument: "CYFSA",
-    sectionKey: "73",
-    heading: "Consultation in specified cases — First Nations, Inuk or Métis child",
-    exactWording: "73 A society, person or entity that proposes to provide a prescribed service to a First Nations, Inuk or Métis child or young person, or to exercise a prescribed power under this Act in relation to such a child or young person, shall consult with a representative chosen by each of the child’s or young person’s bands and First Nations, Inuit or Métis communities in accordance with the regulations.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK90",
-    legalTestSummary: "Mandates consultation with a representative chosen by each of a First Nations, Inuk, or Métis child's bands and communities when proposing to provide a prescribed service or exercise a prescribed power.",
-    practiceNote: "Operates alongside CYFSA s. 72 and federal Bill C-92, s. 12(1)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:75(1)",
-    citation: "CYFSA, s. 75(1)",
-    instrument: "CYFSA",
-    sectionKey: "75(1)",
-    heading: "Temporary care agreement",
-    exactWording: "75 (1) A person who is temporarily unable to care adequately for a child in the person’s custody, and the society having jurisdiction where the person resides, may make a written agreement for the society’s care and custody of the child.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK93",
-    legalTestSummary: "Authorizes a voluntary written Temporary Care Agreement between a custodial parent temporarily unable to care adequately for a child and the society.",
-    practiceNote: "Must comply with the validity requirements for consent/agreements in CYFSA s. 21(2) (capacity, reasonably informed of nature, consequences, and alternatives, voluntary without coercion, and reasonable opportunity for independent advice)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:75(4)",
-    citation: "CYFSA, s. 75(4)",
-    instrument: "CYFSA",
-    sectionKey: "75(4)",
-    heading: "Duty of society before making temporary care agreement",
-    exactWording: "(4) A society shall not make a temporary care agreement unless the society, (a) has determined that an appropriate residential placement that is likely to benefit the child is available; and (b) is satisfied that no course of action less disruptive to the child, such as care in the child’s own home, is able to adequately protect the child.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK93",
-    legalTestSummary: "Prohibits a society from making a Temporary Care Agreement unless it has determined an appropriate beneficial placement is available and is satisfied that no less disruptive course of action (such as in-home care) can adequately protect the child.",
-    practiceNote: "Under s. 75(10), para. 3, the agreement must also contain a statement that the parent has discussed alternatives to residential placement with the society."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:75(5)",
-    citation: "CYFSA, s. 75(5)",
-    instrument: "CYFSA",
-    sectionKey: "75(5)",
-    heading: "Term of temporary care agreement limited",
-    exactWording: "(5) No temporary care agreement shall be made for a term exceeding six months, but the parties to a temporary care agreement may, with a Director’s written approval, agree to extend it for a further period or periods if the total term of the agreement, as extended, does not exceed 12 months.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK93",
-    legalTestSummary: "Caps an initial Temporary Care Agreement at 6 months and any extension (which requires a Director's written approval) at a total term of 12 months.",
-    practiceNote: "Check whether any extension beyond 6 months has a documented written approval from a Director."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:75(6)",
-    citation: "CYFSA, s. 75(6)",
-    instrument: "CYFSA",
-    sectionKey: "75(6)",
-    heading: "Cumulative time limit — Temporary care agreement",
-    exactWording: "(6) No temporary care agreement shall be made or extended so as to result in a child being in a society’s care and custody, for a period exceeding, (a) 12 months, if the child is younger than 6 on the day the agreement is entered into or extended; or (b) 24 months, if the child is 6 or older on the day the agreement is entered into or extended.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK93",
-    legalTestSummary: "Prohibits making or extending a Temporary Care Agreement if it would result in cumulative society care exceeding 12 months (child under 6) or 24 months (child 6 or older).",
-    practiceNote: "Time under a Temporary Care Agreement also counts toward the cumulative interim care limit in CYFSA s. 122(1)–(2)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:76(3)",
-    citation: "CYFSA, s. 76(3)",
-    instrument: "CYFSA",
-    sectionKey: "76(3)",
-    heading: "Society response to notice of termination of temporary care agreement",
-    exactWording: "(3) Where notice of a wish to terminate a temporary care agreement is given by or to a society under subsection (1), the society shall as soon as possible, and in any event before the agreement terminates under subsection (2), (a) cause the child to be returned to the person who made the agreement, or to a person who has obtained an order for the child’s custody since the agreement was made; (b) where the society is of the opinion that the child would be in need of protection if returned to the person referred to in clause (a), bring the child before the court under this Part to determine whether the child would be in need of protection in that case; or (c) where the child is 16 or 17 and the criteria set out in clauses 77 (1) (a), (b), (c) and (d) are met, make a written agreement with the child under subsection 77 (1).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK94",
-    legalTestSummary: "Requires a society receiving written notice of termination of a Temporary Care Agreement to either return the child or bring the matter before the court before the agreement terminates (5 days after receipt, or up to 21 days if specified in the agreement per s. 76(2)).",
-    practiceNote: "A society cannot retain a child after a s. 76(1) termination notice expires without bringing the matter before the court."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:79(1)",
-    citation: "CYFSA, s. 79(1)",
-    instrument: "CYFSA",
-    sectionKey: "79(1)",
-    heading: "Statutory parties to a child protection proceeding",
-    exactWording: "79 (1) The following are parties to a proceeding under this Part: 1. The applicant. 2. The society having jurisdiction in the matter. 3. The child’s parent. 4. In the case of a First Nations, Inuk or Métis child, the persons described in paragraphs 1, 2 and 3 and a representative chosen by each of the child’s bands and First Nations, Inuit or Métis communities.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK100",
-    legalTestSummary: "Designates the applicant, the society, the child's parent, and (for a First Nations, Inuk, or Métis child) a representative chosen by each of the child's bands and communities as statutory parties to a Part V proceeding.",
-    practiceNote: "Check that all statutory parties under s. 79(1) (and any person who cared for the child continuously during the 6 months before the hearing under s. 79(3), or a child 12+ under s. 79(4)) received proper notice."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:80",
-    citation: "CYFSA, s. 80",
-    instrument: "CYFSA",
-    sectionKey: "80",
-    heading: "Duty to pursue customary care",
-    exactWording: "80 A society shall make all reasonable efforts to pursue a plan for customary care for a First Nations, Inuk or Métis child if the child, (a) is in need of protection; (b) cannot remain in or be returned to the care and custody of the person who had charge of the child immediately before intervention under this Part or, where there is an order for the child’s custody that is enforceable in Ontario, of the person entitled to custody under the order; and (c) is a member of or identifies with a band, or is a member of or identifies with a First Nations, Inuit or Métis community.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK101",
-    legalTestSummary: "Requires a society to make all reasonable efforts to pursue a plan for customary care for a First Nations, Inuk, or Métis child in need of protection who cannot remain with or return to the person who had charge.",
-    practiceNote: "Examine whether the Society documented concrete efforts to consult the child's band or community regarding a customary care plan under s. 80 and subsidy availability under s. 71."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:93(1)",
-    citation: "CYFSA, s. 93(1)",
-    instrument: "CYFSA",
-    sectionKey: "93(1)",
-    heading: "Evidence — Past conduct and prior proceedings",
-    exactWording: "93 (1) Despite anything in the Evidence Act, at a hearing under this Part, the court may admit as evidence, (a) evidence of past conduct of a person towards any child, if that conduct is relevant to that person’s ability to care for a child; or (b) any oral or written statement or report that the court considers relevant to the proceeding, including a transcript, exhibit or finding in an earlier civil or criminal proceeding.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK116",
-    legalTestSummary: "Permits admission of past parenting conduct if relevant to the person's ability to care for a child, as well as relevant statements, reports, transcripts, or findings from earlier proceedings.",
-    practiceNote: "Past history that has no nexus to current parenting ability or current protection risk should be challenged as irrelevant under s. 93(1)(a)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:94(10)",
-    citation: "CYFSA, s. 94(10)",
-    instrument: "CYFSA",
-    sectionKey: "94(10)",
-    heading: "Evidence on temporary care and custody hearing — Credible and trustworthy",
-    exactWording: "(10) For the purpose of this section, the court may admit and act on evidence that the court considers credible and trustworthy in the circumstances.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK117",
-    legalTestSummary: "Establishes that at a temporary care and custody hearing under s. 94, the court may admit and act on evidence it considers 'credible and trustworthy in the circumstances'.",
-    practiceNote: "Anonymous, unattributed, or multi-level hearsay on contested material issues can be challenged as failing the 'credible and trustworthy' threshold under s. 94(10) and Family Law Rules r. 14(18)–(19)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:98(1)",
-    citation: "CYFSA, s. 98(1)",
-    instrument: "CYFSA",
-    sectionKey: "98(1)",
-    heading: "Order for assessment",
-    exactWording: "98 (1) In the course of a proceeding under this Part, the court may order that one or more of the following persons undergo an assessment within a specified time by a person appointed in accordance with subsections (2) and (3): 1. The child. 2. A parent of the child. 3. Any other person, other than a foster parent, who is putting forward or would participate in a plan for the care and custody of or access to the child.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK121",
-    legalTestSummary: "Authorizes the court to order a clinical/parenting assessment of the child, a parent, or a proposed caregiver by a qualified assessor.",
-    practiceNote: "A society cannot unilaterally compel a parent to undergo a s. 98 clinical assessment without a court order or informed consent."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:105(1)",
-    citation: "CYFSA, s. 105(1)",
-    instrument: "CYFSA",
-    sectionKey: "105(1)",
-    heading: "Access: where child removed from person in charge",
-    exactWording: "105 (1) Where an order is made under paragraph 1 or 2 of subsection 101 (1) removing a child from the person who had charge of the child immediately before intervention under this Part, the court shall make an order for access by the person unless the court is satisfied that continued contact with the person would not be in the child’s best interests.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK128",
-    legalTestSummary: "Creates a mandatory presumption in favour of an access order for the person from whom the child was removed under a supervision or interim society care order, unless the court is satisfied continued contact would not be in the child's best interests.",
-    practiceNote: "Contrast s. 105(1) (presumption FOR access in interim/supervision care) with s. 105(5) (presumption AGAINST access in extended society care unless beneficial/meaningful and non-impairing)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:105(5)",
-    citation: "CYFSA, s. 105(5)",
-    instrument: "CYFSA",
-    sectionKey: "105(5)",
-    heading: "Access to child in extended society care — Two-part test",
-    exactWording: "(5) A court shall not make or vary an access order under section 104 with respect to a child who is in extended society care under an order made under paragraph 3 of subsection 101 (1) or clause 116 (1) (c) unless the court is satisfied that, (a) the relationship between the person and the child is beneficial and meaningful to the child; and (b) the ordered access will not impair the child’s future opportunities for adoption.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK128",
-    legalTestSummary: "Prohibits making or varying an access order for a child in extended society care unless satisfied that (a) the relationship is beneficial and meaningful to the child, and (b) ordered access will not impair future adoption opportunities.",
-    practiceNote: "Ensure evidence of positive, consistent visits and emotional bond is documented in the record to satisfy s. 105(5)(a)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:113(1)",
-    citation: "CYFSA, s. 113(1)",
-    instrument: "CYFSA",
-    sectionKey: "113(1)",
-    heading: "Status review application by parent, child, or caregiver",
-    exactWording: "113 (1) Where a child is the subject of an order for society supervision or interim society care under subsection 101 (1) or an order for custody under subsection 102 (1), any of the following may apply to the court for a review of the child’s status: 1. A parent of the child. 2. The child, if the child is 12 or older. 3. A person with whom the child has been placed under an order for society supervision. 4. A person to whom custody of the child has been granted under an order for custody. 5. In the case of a First Nations, Inuk or Métis child, a person described in paragraph 1, 2, 3 or 4 or a representative chosen by each of the child’s bands and First Nations, Inuit or Métis communities.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK139",
-    legalTestSummary: "Allows a parent, child 12+, caregiver, or FNIM representative to apply for a status review of a s. 101(1) supervision/interim care order or s. 102(1) custody order (subject to the 6-month limit in s. 113(3) absent leave).",
-    practiceNote: "If a parent has completed key service-plan goals and reduced risk, a status review under s. 113(1) is the statutory mechanism to seek return of the child or less restrictive terms."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:113(2)",
-    citation: "CYFSA, s. 113(2)",
-    instrument: "CYFSA",
-    sectionKey: "113(2)",
-    heading: "Society mandatory status review application",
-    exactWording: "(2) The society having care, custody or supervision of a child, (a) may apply to the court at any time for a review of the child’s status; (b) shall apply to the court for a review of the child’s status before the order expires, unless the expiry is by reason of section 123 (expiry at 18 or marriage); and (c) shall apply to the court for a review of the child’s status within five days after removing the child, if the society has removed the child from the care of a person with whom the child was placed under an order for society supervision or from the custody of a person who had custody of the child under an order for custody.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK139",
-    legalTestSummary: "Requires the society to apply for a status review before a supervision or interim care order expires (s. 113(2)(b)) and within 5 days after removing a child from a person's care under a s. 101(1) supervision or s. 102(1) custody order (s. 113(2)(c)).",
-    practiceNote: "Verify whether the society brought its status review application before order expiry or within 5 days of removing a child under a supervision order."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:114",
-    citation: "CYFSA, s. 114",
-    instrument: "CYFSA",
-    sectionKey: "114",
-    heading: "Court powers on status review under s. 113",
-    exactWording: "114 Where an application for review of a child’s status is made under section 113, the court may, in the child’s best interests, (a) vary or terminate the original order made under subsection 101 (1) or 102 (1), including a term or condition or a provision for access that is part of the order; (b) order that the original order terminate on a specified future date; (c) make a further order or orders under section 101; or (d) make an order under section 102.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK140",
-    legalTestSummary: "Empowers the court on a s. 113 status review to vary or terminate the original order, set a termination date, or make a further order under s. 101 or s. 102 in the child's best interests.",
-    practiceNote: "Under s. 100, the court must obtain and consider an updated written Plan of Care before making an order under s. 114."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:116(1)",
-    citation: "CYFSA, s. 116(1)",
-    instrument: "CYFSA",
-    sectionKey: "116(1)",
-    heading: "Court order on status review under s. 115",
-    exactWording: "116 (1) When an application is made under section 115, the court may, in the child’s best interests, (a) make an order for society supervision of the child for a specified period of at least three and not more than 12 months; (b) make an order granting custody of the child to one or more persons, other than a foster parent of the child, with the consent of the person or persons; or (c) make an order that the child be placed in extended society care until the order expires under section 123 (expiry at 18 or marriage).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK142",
-    legalTestSummary: "Sets out the court's dispositive powers on a s. 115 status review: supervision order (3–12 months), custody order, or extended society care.",
-    practiceNote: "Read together with s. 116(4) regarding supervision terms and conditions."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:116(4)",
-    citation: "CYFSA, s. 116(4)",
-    instrument: "CYFSA",
-    sectionKey: "116(4)",
-    heading: "Terms and conditions of status review supervision order — Non-funding rule",
-    exactWording: "(4) If the court makes an order for society supervision under clause (1) (a), the court may impose, (a) reasonable terms and conditions relating to the child’s care and supervision; (b) reasonable terms and conditions on, (i) the child’s parent, (ii) the person who will have care and custody of the child under the order, (iii) the child, and (iv) any other person, other than a foster parent, who is putting forward or would participate in a plan for the care and custody of or access to the child; and (c) reasonable terms and conditions on the society that will supervise the placement, but shall not require the society to provide financial assistance or to purchase any goods or services.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK142",
-    legalTestSummary: "Permits reasonable supervision terms on a s. 116(1)(a) supervision order, while clause (c) expressly prohibits requiring the society to provide financial assistance or purchase any goods or services.",
-    practiceNote: "Together with s. 94(6)(c) and s. 101(7)(c), establishes that a court cannot compel a society via supervision terms to fund or purchase goods or services."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:119(1)",
-    citation: "CYFSA, s. 119(1)",
-    instrument: "CYFSA",
-    sectionKey: "119(1)",
-    heading: "Complaint to society",
-    exactWording: "119 (1) A person may make a complaint to a society relating to a service sought or received by that person from the society in accordance with the regulations.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK145",
-    legalTestSummary: "Provides the statutory right for a person who sought or received a service from a society to make a formal internal complaint in accordance with the regulations (O. Reg. 155/18).",
-    practiceNote: "Subject to the mandatory court-issue exclusion in s. 119(11)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:119(2)",
-    citation: "CYFSA, s. 119(2)",
-    instrument: "CYFSA",
-    sectionKey: "119(2)",
-    heading: "Society duty to follow complaint review procedure",
-    exactWording: "(2) Where a society receives a complaint under subsection (1), it shall deal with the complaint in accordance with the complaint review procedure established by regulation, subject to subsection 120 (2).",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK145",
-    legalTestSummary: "Requires a society receiving a s. 119(1) complaint to process it in accordance with the regulatory complaint review procedure (Internal Complaint Review Panel under O. Reg. 155/18).",
-    practiceNote: "If the society refuses to proceed or misses the regulatory timeframe, the complainant may apply to the CFSRB under s. 120(4), paras. 1–3."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:119(11)",
-    citation: "CYFSA, s. 119(11)",
-    instrument: "CYFSA",
-    sectionKey: "119(11)",
-    heading: "No society complaint review if matter within purview of court",
-    exactWording: "(11) A society shall not conduct a review of a complaint under this section if the subject of the complaint, (a) is an issue that has been decided by the court or is before the court; or (b) is subject to another decision-making process under this Act or the Labour Relations Act, 1995.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK145",
-    legalTestSummary: "Prohibits a society from reviewing a complaint under s. 119 if the subject of the complaint has been decided by the court or is before the court.",
-    practiceNote: "Critical jurisdictional boundary: internal CAS complaints cannot review or overturn matters before the court or decided by a court order."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:120(1)",
-    citation: "CYFSA, s. 120(1)",
-    instrument: "CYFSA",
-    sectionKey: "120(1)",
-    heading: "Complaint to Child and Family Services Review Board (CFSRB)",
-    exactWording: "120 (1) If a complaint in respect of a service sought or received from a society relates to a matter described in subsection (4), the person who sought or received the service may, (a) decide not to make the complaint to the society under section 119 and make the complaint directly to the Board under this section; or (b) where the person first makes the complaint to the society under section 119, submit the complaint to the Board before the society’s complaint review procedure is completed.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK146",
-    legalTestSummary: "Permits a person who sought or received a society service to file a complaint regarding a s. 120(4) matter directly with the CFSRB without exhausting the society's internal review.",
-    practiceNote: "Applies only to the procedural and right-to-be-heard grounds enumerated in s. 120(4), and is barred if the issue is before or decided by the court (s. 120(8))."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:120(4)",
-    citation: "CYFSA, s. 120(4)",
-    instrument: "CYFSA",
-    sectionKey: "120(4)",
-    heading: "Matters for CFSRB review",
-    exactWording: "(4) The following matters may be reviewed by the Board under this section: 1. Allegations that the society has refused to proceed with a complaint made by the complainant under subsection 119 (1) as required under subsection 119 (2). 2. Allegations that the society has failed to respond to the complainant’s complaint within the timeframe required by regulation. 3. Allegations that the society has failed to comply with the complaint review procedure or with any other procedural requirements under this Act relating to the review of complaints. 4. Allegations that the society has failed to comply with subsection 15 (2). 5. Allegations that the society has failed to provide the complainant with reasons for a decision that affects the complainant’s interests. 6. Such other matters as may be prescribed.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK146",
-    legalTestSummary: "Defines the specific jurisdiction of the CFSRB on service complaints: refusal to proceed, missed regulatory complaint deadlines, procedural non-compliance, failure to provide an opportunity to be heard under s. 15(2), and failure to provide reasons for a decision affecting the complainant's interests.",
-    practiceNote: "Under s. 120(7), the CFSRB can order the society to proceed with a complaint, respond within a specified period, comply with s. 15(2), or provide written reasons, but cannot overturn a court order."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:120(8)",
-    citation: "CYFSA, s. 120(8)",
-    instrument: "CYFSA",
-    sectionKey: "120(8)",
-    heading: "No CFSRB review if matter within purview of court",
-    exactWording: "(8) The Board shall not conduct a review of a complaint under this section if the subject of the complaint, (a) is an issue that has been decided by the court or is before the court; or (b) is subject to another decision-making process under this Act or the Labour Relations Act, 1995.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK146",
-    legalTestSummary: "Expressly prohibits the CFSRB from reviewing any complaint whose subject is an issue that has been decided by the court or is before the court.",
-    practiceNote: "Never suggest that the CFSRB can review or overturn a court order or adjudicate protection issues pending before the court."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:122(1)",
-    citation: "CYFSA, s. 122(1)",
-    instrument: "CYFSA",
-    sectionKey: "122(1)",
-    heading: "Cumulative time limit for interim society care (12 / 24 months)",
-    exactWording: "122 (1) Subject to subsections (4) and (5), the court shall not make an order for interim society care under paragraph 2 of subsection 101 (1) that results in a child being in the care and custody of a society for a period exceeding, (a) 12 months, if the child is younger than 6 on the day the court makes the order; or (b) 24 months, if the child is 6 or older on the day the court makes the order.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK149",
-    legalTestSummary: "Establishes the mandatory cumulative time-in-care ceiling for interim society care: 12 months for children under 6, and 24 months for children 6 or older (counting time in temporary care agreements under s. 75(1) and temporary care orders under s. 94(2)(d), per s. 122(2)), subject to a discretionary 6-month extension under s. 122(5).",
-    practiceNote: "Critical reunification clock: delays in offering parent assistance or completing service plans directly erode the parent's finite 12/24-month window under s. 122(1)."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:122(5)",
-    citation: "CYFSA, s. 122(5)",
-    instrument: "CYFSA",
-    sectionKey: "122(5)",
-    heading: "Six-month extension of cumulative time-in-care limit",
-    exactWording: "(5) Subject to paragraphs 2 and 4 of subsection 101 (1), the court may by order extend the period permitted under subsection (1) by a period not to exceed six months if it is in the child’s best interests to do so.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK149",
-    legalTestSummary: "Authorizes the court to extend the cumulative 12-month or 24-month interim care limit in s. 122(1) by up to 6 months where it is in the child's best interests.",
-    practiceNote: "Relevant where a parent is making demonstrable progress on service-plan goals or where agency delay impeded timely service access."
-  }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:126(1)",
-    citation: "CYFSA, s. 126(1)",
-    instrument: "CYFSA",
-    sectionKey: "126(1)",
-    heading: "Society duty to assess and verify child protection report",
-    exactWording: "126 (1) A society that receives a report under section 125 that a child, including a child in the society’s care or supervision, is or may be in need of protection shall as soon as possible carry out an assessment as prescribed and verify the reported information, or ensure that the information is assessed and verified by another society.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK153",
-    legalTestSummary: "Mandates that a society receiving a s. 125 report carry out a prescribed assessment as soon as possible and verify the reported information.",
-    practiceNote: "Connects statutory investigation duty to Ontario Child Protection Standards (2016) Standards 1–6."
-  }),
+  cyfsa("14", "BK19", "Parental consent, etc. — Rights retained by parent of child in care", "14 Subject to subsection 94 (7) and sections 110 and 111 (custody during adjournment, interim and extended society care), the parent of a child in care retains any right that the parent may have, (a) to direct the child’s or young person’s education and upbringing, in accordance with the child’s or young person’s creed, community identity and cultural identity; and (b) to consent to treatment on behalf of an incapable child or young person, if the parent is the child’s or young person’s substitute decision-maker in accordance with section 20 of the Health Care Consent Act, 1996.", "Preserves a parent's rights to direct the child's education and upbringing (in accordance with creed, community identity, and cultural identity) and to consent to treatment under the HCCA 1996 when a child is in care, subject to s. 94(7) and ss. 110–111.", "Applies particularly when a child is in care under a voluntary Temporary Care Agreement (s. 75) unless treatment consent authority was transferred under s. 75(9)."),
+  cyfsa("15(2)", "BK21", "Children, young persons and parents to be heard and represented", "(2) Service providers shall ensure that children and young persons and their parents have an opportunity to be heard and represented when decisions affecting their interests are made and to be heard when they have concerns about the services they are receiving.", "Mandates that service providers ensure children, young persons, and their parents have an opportunity to be heard and represented when decisions affecting their interests are made, and to be heard regarding concerns about services received (subject to the s. 15(3) good-cause exception).", "Failure by a society to comply with s. 15(2) is an enumerated ground for direct review by the Child and Family Services Review Board (CFSRB) under CYFSA s. 120(4), para. 4 (unless the matter is before or decided by the court per s. 120(8))."),
+  cyfsa("15(4)", "BK21", "Criteria and safeguards re decisions", "(4) Service providers shall ensure that decisions affecting the interests and rights of children and young persons and their parents are made according to clear, consistent criteria and are subject to appropriate procedural safeguards.", "Requires service providers to ensure decisions affecting the interests and rights of children, young persons, and their parents are made according to clear, consistent criteria and procedural safeguards.", "Supports scrutiny of arbitrary or undocumented service and access decisions."),
+  cyfsa("35(2)", "BK46", "Society duty to provide prescribed standard of services", "(2) A society shall, (a) provide the prescribed standard of services in its performance of its functions; and (b) follow the prescribed procedures and practices.", "Statutorily obligates every children's aid society to provide the prescribed standard of services and follow prescribed procedures and practices.", "Links statutory CAS functions under s. 35(1) to the prescribed standards and practices under O. Reg. 156/18 and the Ontario Child Protection Standards (2016)."),
+  cyfsa("73", "BK90", "Consultation in specified cases — First Nations, Inuk or Métis child", "73 A society, person or entity that proposes to provide a prescribed service to a First Nations, Inuk or Métis child or young person, or to exercise a prescribed power under this Act in relation to such a child or young person, shall consult with a representative chosen by each of the child’s or young person’s bands and First Nations, Inuit or Métis communities in accordance with the regulations.", "Mandates consultation with a representative chosen by each of a First Nations, Inuk, or Métis child's bands and communities when proposing to provide a prescribed service or exercise a prescribed power.", "Operates alongside CYFSA s. 72 and federal Bill C-92, s. 12(1)."),
+  cyfsa("75(1)", "BK93", "Temporary care agreement", "75 (1) A person who is temporarily unable to care adequately for a child in the person’s custody, and the society having jurisdiction where the person resides, may make a written agreement for the society’s care and custody of the child.", "Authorizes a voluntary written Temporary Care Agreement between a custodial parent temporarily unable to care adequately for a child and the society.", "Must comply with the validity requirements for consent/agreements in CYFSA s. 21(2) (capacity, reasonably informed of nature, consequences, and alternatives, voluntary without coercion, and reasonable opportunity for independent advice)."),
+  cyfsa("75(4)", "BK93", "Duty of society before making temporary care agreement", "(4) A society shall not make a temporary care agreement unless the society, (a) has determined that an appropriate residential placement that is likely to benefit the child is available; and (b) is satisfied that no course of action less disruptive to the child, such as care in the child’s own home, is able to adequately protect the child.", "Prohibits a society from making a Temporary Care Agreement unless it has determined an appropriate beneficial placement is available and is satisfied that no less disruptive course of action (such as in-home care) can adequately protect the child.", "Under s. 75(10), para. 3, the agreement must also contain a statement that the parent has discussed alternatives to residential placement with the society."),
+  cyfsa("75(5)", "BK93", "Term of temporary care agreement limited", "(5) No temporary care agreement shall be made for a term exceeding six months, but the parties to a temporary care agreement may, with a Director’s written approval, agree to extend it for a further period or periods if the total term of the agreement, as extended, does not exceed 12 months.", "Caps an initial Temporary Care Agreement at 6 months and any extension (which requires a Director's written approval) at a total term of 12 months.", "Check whether any extension beyond 6 months has a documented written approval from a Director."),
+  cyfsa("75(6)", "BK93", "Cumulative time limit — Temporary care agreement", "(6) No temporary care agreement shall be made or extended so as to result in a child being in a society’s care and custody, for a period exceeding, (a) 12 months, if the child is younger than 6 on the day the agreement is entered into or extended; or (b) 24 months, if the child is 6 or older on the day the agreement is entered into or extended.", "Prohibits making or extending a Temporary Care Agreement if it would result in cumulative society care exceeding 12 months (child under 6) or 24 months (child 6 or older).", "Time under a Temporary Care Agreement also counts toward the cumulative interim care limit in CYFSA s. 122(1)–(2)."),
+  cyfsa("76(3)", "BK94", "Society response to notice of termination of temporary care agreement", "(3) Where notice of a wish to terminate a temporary care agreement is given by or to a society under subsection (1), the society shall as soon as possible, and in any event before the agreement terminates under subsection (2), (a) cause the child to be returned to the person who made the agreement, or to a person who has obtained an order for the child’s custody since the agreement was made; (b) where the society is of the opinion that the child would be in need of protection if returned to the person referred to in clause (a), bring the child before the court under this Part to determine whether the child would be in need of protection in that case; or (c) where the child is 16 or 17 and the criteria set out in clauses 77 (1) (a), (b), (c) and (d) are met, make a written agreement with the child under subsection 77 (1).", "Requires a society receiving written notice of termination of a Temporary Care Agreement to either return the child or bring the matter before the court before the agreement terminates (5 days after receipt, or up to 21 days if specified in the agreement per s. 76(2)).", "A society cannot retain a child after a s. 76(1) termination notice expires without bringing the matter before the court."),
+  cyfsa("79(1)", "BK100", "Statutory parties to a child protection proceeding", "79 (1) The following are parties to a proceeding under this Part: 1. The applicant. 2. The society having jurisdiction in the matter. 3. The child’s parent. 4. In the case of a First Nations, Inuk or Métis child, the persons described in paragraphs 1, 2 and 3 and a representative chosen by each of the child’s bands and First Nations, Inuit or Métis communities.", "Designates the applicant, the society, the child's parent, and (for a First Nations, Inuk, or Métis child) a representative chosen by each of the child's bands and communities as statutory parties to a Part V proceeding.", "Check that all statutory parties under s. 79(1) (and any person who cared for the child continuously during the 6 months before the hearing under s. 79(3), or a child 12+ under s. 79(4)) received proper notice."),
+  cyfsa("80", "BK101", "Duty to pursue customary care", "80 A society shall make all reasonable efforts to pursue a plan for customary care for a First Nations, Inuk or Métis child if the child, (a) is in need of protection; (b) cannot remain in or be returned to the care and custody of the person who had charge of the child immediately before intervention under this Part or, where there is an order for the child’s custody that is enforceable in Ontario, of the person entitled to custody under the order; and (c) is a member of or identifies with a band, or is a member of or identifies with a First Nations, Inuit or Métis community.", "Requires a society to make all reasonable efforts to pursue a plan for customary care for a First Nations, Inuk, or Métis child in need of protection who cannot remain with or return to the person who had charge.", "Examine whether the Society documented concrete efforts to consult the child's band or community regarding a customary care plan under s. 80 and subsidy availability under s. 71."),
+  cyfsa("93(1)", "BK116", "Evidence — Past conduct and prior proceedings", "93 (1) Despite anything in the Evidence Act, at a hearing under this Part, the court may admit as evidence, (a) evidence of past conduct of a person towards any child, if that conduct is relevant to that person’s ability to care for a child; or (b) any oral or written statement or report that the court considers relevant to the proceeding, including a transcript, exhibit or finding in an earlier civil or criminal proceeding.", "Permits admission of past parenting conduct if relevant to the person's ability to care for a child, as well as relevant statements, reports, transcripts, or findings from earlier proceedings.", "Past history that has no nexus to current parenting ability or current protection risk should be challenged as irrelevant under s. 93(1)(a)."),
+  cyfsa("94(10)", "BK117", "Evidence on temporary care and custody hearing — Credible and trustworthy", "(10) For the purpose of this section, the court may admit and act on evidence that the court considers credible and trustworthy in the circumstances.", "Establishes that at a temporary care and custody hearing under s. 94, the court may admit and act on evidence it considers 'credible and trustworthy in the circumstances'.", "Anonymous, unattributed, or multi-level hearsay on contested material issues can be challenged as failing the 'credible and trustworthy' threshold under s. 94(10) and Family Law Rules r. 14(18)–(19)."),
+  cyfsa("98(1)", "BK121", "Order for assessment", "98 (1) In the course of a proceeding under this Part, the court may order that one or more of the following persons undergo an assessment within a specified time by a person appointed in accordance with subsections (2) and (3): 1. The child. 2. A parent of the child. 3. Any other person, other than a foster parent, who is putting forward or would participate in a plan for the care and custody of or access to the child.", "Authorizes the court to order a clinical/parenting assessment of the child, a parent, or a proposed caregiver by a qualified assessor.", "A society cannot unilaterally compel a parent to undergo a s. 98 clinical assessment without a court order or informed consent."),
+  cyfsa("105(1)", "BK128", "Access: where child removed from person in charge", "105 (1) Where an order is made under paragraph 1 or 2 of subsection 101 (1) removing a child from the person who had charge of the child immediately before intervention under this Part, the court shall make an order for access by the person unless the court is satisfied that continued contact with the person would not be in the child’s best interests.", "Creates a mandatory presumption in favour of an access order for the person from whom the child was removed under a supervision or interim society care order, unless the court is satisfied continued contact would not be in the child's best interests.", "Contrast s. 105(1) (presumption FOR access in interim/supervision care) with s. 105(5) (presumption AGAINST access in extended society care unless beneficial/meaningful and non-impairing)."),
+  cyfsa("105(5)", "BK128", "Access to child in extended society care — Two-part test", "(5) A court shall not make or vary an access order under section 104 with respect to a child who is in extended society care under an order made under paragraph 3 of subsection 101 (1) or clause 116 (1) (c) unless the court is satisfied that, (a) the relationship between the person and the child is beneficial and meaningful to the child; and (b) the ordered access will not impair the child’s future opportunities for adoption.", "Prohibits making or varying an access order for a child in extended society care unless satisfied that (a) the relationship is beneficial and meaningful to the child, and (b) ordered access will not impair future adoption opportunities.", "Ensure evidence of positive, consistent visits and emotional bond is documented in the record to satisfy s. 105(5)(a)."),
+  cyfsa("113(1)", "BK139", "Status review application by parent, child, or caregiver", "113 (1) Where a child is the subject of an order for society supervision or interim society care under subsection 101 (1) or an order for custody under subsection 102 (1), any of the following may apply to the court for a review of the child’s status: 1. A parent of the child. 2. The child, if the child is 12 or older. 3. A person with whom the child has been placed under an order for society supervision. 4. A person to whom custody of the child has been granted under an order for custody. 5. In the case of a First Nations, Inuk or Métis child, a person described in paragraph 1, 2, 3 or 4 or a representative chosen by each of the child’s bands and First Nations, Inuit or Métis communities.", "Allows a parent, child 12+, caregiver, or FNIM representative to apply for a status review of a s. 101(1) supervision/interim care order or s. 102(1) custody order (subject to the 6-month limit in s. 113(3) absent leave).", "If a parent has completed key service-plan goals and reduced risk, a status review under s. 113(1) is the statutory mechanism to seek return of the child or less restrictive terms."),
+  cyfsa("113(2)", "BK139", "Society mandatory status review application", "(2) The society having care, custody or supervision of a child, (a) may apply to the court at any time for a review of the child’s status; (b) shall apply to the court for a review of the child’s status before the order expires, unless the expiry is by reason of section 123 (expiry at 18 or marriage); and (c) shall apply to the court for a review of the child’s status within five days after removing the child, if the society has removed the child from the care of a person with whom the child was placed under an order for society supervision or from the custody of a person who had custody of the child under an order for custody.", "Requires the society to apply for a status review before a supervision or interim care order expires (s. 113(2)(b)) and within 5 days after removing a child from a person's care under a s. 101(1) supervision or s. 102(1) custody order (s. 113(2)(c)).", "Verify whether the society brought its status review application before order expiry or within 5 days of removing a child under a supervision order."),
+  cyfsa("114", "BK140", "Court powers on status review under s. 113", "114 Where an application for review of a child’s status is made under section 113, the court may, in the child’s best interests, (a) vary or terminate the original order made under subsection 101 (1) or 102 (1), including a term or condition or a provision for access that is part of the order; (b) order that the original order terminate on a specified future date; (c) make a further order or orders under section 101; or (d) make an order under section 102.", "Empowers the court on a s. 113 status review to vary or terminate the original order, set a termination date, or make a further order under s. 101 or s. 102 in the child's best interests.", "Under s. 100, the court must obtain and consider an updated written Plan of Care before making an order under s. 114."),
+  cyfsa("116(1)", "BK142", "Court order on status review under s. 115", "116 (1) When an application is made under section 115, the court may, in the child’s best interests, (a) make an order for society supervision of the child for a specified period of at least three and not more than 12 months; (b) make an order granting custody of the child to one or more persons, other than a foster parent of the child, with the consent of the person or persons; or (c) make an order that the child be placed in extended society care until the order expires under section 123 (expiry at 18 or marriage).", "Sets out the court's dispositive powers on a s. 115 status review: supervision order (3–12 months), custody order, or extended society care.", "Read together with s. 116(4) regarding supervision terms and conditions."),
+  cyfsa("116(4)", "BK142", "Terms and conditions of status review supervision order — Non-funding rule", "(4) If the court makes an order for society supervision under clause (1) (a), the court may impose, (a) reasonable terms and conditions relating to the child’s care and supervision; (b) reasonable terms and conditions on, (i) the child’s parent, (ii) the person who will have care and custody of the child under the order, (iii) the child, and (iv) any other person, other than a foster parent, who is putting forward or would participate in a plan for the care and custody of or access to the child; and (c) reasonable terms and conditions on the society that will supervise the placement, but shall not require the society to provide financial assistance or to purchase any goods or services.", "Permits reasonable supervision terms on a s. 116(1)(a) supervision order, while clause (c) expressly prohibits requiring the society to provide financial assistance or purchase any goods or services.", "Together with s. 94(6)(c) and s. 101(7)(c), establishes that a court cannot compel a society via supervision terms to fund or purchase goods or services."),
+  cyfsa("119(1)", "BK145", "Complaint to society", "119 (1) A person may make a complaint to a society relating to a service sought or received by that person from the society in accordance with the regulations.", "Provides the statutory right for a person who sought or received a service from a society to make a formal internal complaint in accordance with the regulations (O. Reg. 155/18).", "Subject to the mandatory court-issue exclusion in s. 119(11)."),
+  cyfsa("119(2)", "BK145", "Society duty to follow complaint review procedure", "(2) Where a society receives a complaint under subsection (1), it shall deal with the complaint in accordance with the complaint review procedure established by regulation, subject to subsection 120 (2).", "Requires a society receiving a s. 119(1) complaint to process it in accordance with the regulatory complaint review procedure (Internal Complaint Review Panel under O. Reg. 155/18).", "If the society refuses to proceed or misses the regulatory timeframe, the complainant may apply to the CFSRB under s. 120(4), paras. 1–3."),
+  cyfsa("119(11)", "BK145", "No society complaint review if matter within purview of court", "(11) A society shall not conduct a review of a complaint under this section if the subject of the complaint, (a) is an issue that has been decided by the court or is before the court; or (b) is subject to another decision-making process under this Act or the Labour Relations Act, 1995.", "Prohibits a society from reviewing a complaint under s. 119 if the subject of the complaint has been decided by the court or is before the court.", "Critical jurisdictional boundary: internal CAS complaints cannot review or overturn matters before the court or decided by a court order."),
+  cyfsa("120(1)", "BK146", "Complaint to Child and Family Services Review Board (CFSRB)", "120 (1) If a complaint in respect of a service sought or received from a society relates to a matter described in subsection (4), the person who sought or received the service may, (a) decide not to make the complaint to the society under section 119 and make the complaint directly to the Board under this section; or (b) where the person first makes the complaint to the society under section 119, submit the complaint to the Board before the society’s complaint review procedure is completed.", "Permits a person who sought or received a society service to file a complaint regarding a s. 120(4) matter directly with the CFSRB without exhausting the society's internal review.", "Applies only to the procedural and right-to-be-heard grounds enumerated in s. 120(4), and is barred if the issue is before or decided by the court (s. 120(8))."),
+  cyfsa("120(4)", "BK146", "Matters for CFSRB review", "(4) The following matters may be reviewed by the Board under this section: 1. Allegations that the society has refused to proceed with a complaint made by the complainant under subsection 119 (1) as required under subsection 119 (2). 2. Allegations that the society has failed to respond to the complainant’s complaint within the timeframe required by regulation. 3. Allegations that the society has failed to comply with the complaint review procedure or with any other procedural requirements under this Act relating to the review of complaints. 4. Allegations that the society has failed to comply with subsection 15 (2). 5. Allegations that the society has failed to provide the complainant with reasons for a decision that affects the complainant’s interests. 6. Such other matters as may be prescribed.", "Defines the specific jurisdiction of the CFSRB on service complaints: refusal to proceed, missed regulatory complaint deadlines, procedural non-compliance, failure to provide an opportunity to be heard under s. 15(2), and failure to provide reasons for a decision affecting the complainant's interests.", "Under s. 120(7), the CFSRB can order the society to proceed with a complaint, respond within a specified period, comply with s. 15(2), or provide written reasons, but cannot overturn a court order."),
+  cyfsa("120(8)", "BK146", "No CFSRB review if matter within purview of court", "(8) The Board shall not conduct a review of a complaint under this section if the subject of the complaint, (a) is an issue that has been decided by the court or is before the court; or (b) is subject to another decision-making process under this Act or the Labour Relations Act, 1995.", "Expressly prohibits the CFSRB from reviewing any complaint whose subject is an issue that has been decided by the court or is before the court.", "Never suggest that the CFSRB can review or overturn a court order or adjudicate protection issues pending before the court."),
+  cyfsa("122(1)", "BK149", "Cumulative time limit for interim society care (12 / 24 months)", "122 (1) Subject to subsections (4) and (5), the court shall not make an order for interim society care under paragraph 2 of subsection 101 (1) that results in a child being in the care and custody of a society for a period exceeding, (a) 12 months, if the child is younger than 6 on the day the court makes the order; or (b) 24 months, if the child is 6 or older on the day the court makes the order.", "Establishes the mandatory cumulative time-in-care ceiling for interim society care: 12 months for children under 6, and 24 months for children 6 or older (counting time in temporary care agreements under s. 75(1) and temporary care orders under s. 94(2)(d), per s. 122(2)), subject to a discretionary 6-month extension under s. 122(5).", "Critical reunification clock: delays in offering parent assistance or completing service plans directly erode the parent's finite 12/24-month window under s. 122(1)."),
+  cyfsa("122(5)", "BK149", "Six-month extension of cumulative time-in-care limit", "(5) Subject to paragraphs 2 and 4 of subsection 101 (1), the court may by order extend the period permitted under subsection (1) by a period not to exceed six months if it is in the child’s best interests to do so.", "Authorizes the court to extend the cumulative 12-month or 24-month interim care limit in s. 122(1) by up to 6 months where it is in the child's best interests.", "Relevant where a parent is making demonstrable progress on service-plan goals or where agency delay impeded timely service access."),
+  cyfsa("126(1)", "BK153", "Society duty to assess and verify child protection report", "126 (1) A society that receives a report under section 125 that a child, including a child in the society’s care or supervision, is or may be in need of protection shall as soon as possible carry out an assessment as prescribed and verify the reported information, or ensure that the information is assessed and verified by another society.", "Mandates that a society receiving a s. 125 report carry out a prescribed assessment as soon as possible and verify the reported information.", "Connects statutory investigation duty to Ontario Child Protection Standards (2016) Standards 1–6."),
   authority(CYFSA_DEFAULTS, {
     authorityId: "CYFSA:306(1)",
     citation: "CYFSA, s. 306(1)",
@@ -1159,17 +424,7 @@ const CORE_AUTHORITIES: VerifiedAuthorityEntry[] = [
     legalTestSummary: "Authorizes complaints to the Information and Privacy Commissioner of Ontario (IPC) regarding contraventions of Part X (within 1 year under s. 316(2), or within 6 months of an access or correction refusal under s. 316(3)).",
     practiceNote: "The IPC can order access or correction of personal information records under s. 321(1), but cannot adjudicate child protection custody or access orders."
   }),
-  authority(CYFSA_DEFAULTS, {
-    authorityId: "CYFSA:333(1)",
-    citation: "CYFSA, s. 333(1)",
-    instrument: "CYFSA",
-    sectionKey: "333(1)",
-    heading: "Child and Family Services Review Board (CFSRB)",
-    exactWording: "333 (1) The Child and Family Services Review Board is continued under the name Child and Family Services Review Board in English and Commission de révision des services à l’enfance et à la famille in French.",
-    sourceUrl: "https://www.ontario.ca/laws/statute/17c14#BK383",
-    legalTestSummary: "Continues the Child and Family Services Review Board (CFSRB) with statutory review jurisdiction under sections 66, 119, 120, 192, and 265.",
-    practiceNote: "The CFSRB is an administrative tribunal with strictly defined statutory jurisdiction; it cannot overturn Family Court orders."
-  }),
+  cyfsa("333(1)", "BK383", "Child and Family Services Review Board (CFSRB)", "333 (1) The Child and Family Services Review Board is continued under the name Child and Family Services Review Board in English and Commission de révision des services à l’enfance et à la famille in French.", "Continues the Child and Family Services Review Board (CFSRB) with statutory review jurisdiction under sections 66, 119, 120, 192, and 265.", "The CFSRB is an administrative tribunal with strictly defined statutory jurisdiction; it cannot overturn Family Court orders."),
 
   // ---------------------------------------------------------------------------
   // FEDERAL STATUTE: Bill C-92 (S.C. 2019, c. 24) — Verbatim in legal-reference/Bill_C92_full_text.txt
@@ -1527,8 +782,13 @@ for (const entry of CORE_AUTHORITIES) {
   // These quotations did not appear in the bundled consolidation text (legal-reference/CYFSA_full_text_2026-06-24_consolidation.txt).
   // Each is replaced with the bundled text for its section. Every other CYFSA quotation is a verbatim excerpt of that
   // file, and the baseline test checks all of them against it.
+  if (entry.instrument === "CYFSA" && !entry.exactWording && BUNDLED_STATUTE_ENTRIES[entry.sectionKey]) {
+    entry.exactWording = collapseQuotation(BUNDLED_STATUTE_ENTRIES[entry.sectionKey].text);
+    entry.verificationSourceType = "BUNDLED_CONSOLIDATION_UNCONFIRMED";
+  }
   if (entry.instrument === "CYFSA" && BUNDLED_QUOTATION_CORRECTIONS.has(entry.sectionKey)) {
     entry.exactWording = collapseQuotation(BUNDLED_STATUTE_ENTRIES[entry.sectionKey].text);
+    entry.verificationSourceType = "BUNDLED_CONSOLIDATION_UNCONFIRMED";
   }
   // Section-level entries quote several subsections, elided with "...". Each part is the bundled text for that subsection.
   const composite = COMPOSITE_QUOTATIONS[entry.sectionKey];

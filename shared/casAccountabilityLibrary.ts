@@ -968,8 +968,8 @@ export const A6_OATHS_AND_SWORN_EVIDENCE_RULES: readonly CasAccountabilityRule[]
     ruleId: "SWORN_EVIDENCE:AFFIDAVIT_COMMISSIONING_AND_FLR_14_18",
     librarySubcategory: "A6_SWORN_EVIDENCE",
     authorityId: "FLR:14(18)",
-    legalSource: "Family Law Rules, O. Reg. 114/99, r. 14(18)–(19), Evidence Act, R.S.O. 1990, c. E.23, ss. 43–45 & CYFSA, s. 81(2)",
-    exactSectionOrStandard: "Family Law Rules, r. 14(18)–(19) & Evidence Act, R.S.O. 1990, c. E.23, ss. 43–45",
+    legalSource: "Family Law Rules, O. Reg. 114/99, r. 14(18)–(19), Evidence Act, R.S.O. 1990, c. E.23 (oath and affidavit provisions; section numbers NOT VERIFIED) & CYFSA, s. 81(2)",
+    exactSectionOrStandard: "Family Law Rules, r. 14(18)–(19) & Evidence Act, R.S.O. 1990, c. E.23 (oath and affidavit provisions; section numbers NOT VERIFIED)",
     title: "Sworn/Affirmed Court Evidence, Affidavit Commissioning & Personal Knowledge vs Information-and-Belief Rules",
     effectiveFrom: "1999-09-15",
     effectiveTo: null,
@@ -978,7 +978,7 @@ export const A6_OATHS_AND_SWORN_EVIDENCE_RULES: readonly CasAccountabilityRule[]
     legalForce: "COURT_PROCEDURAL_RULE",
     ocpsTextType: "NOT_APPLICABLE",
     standardSummary:
-      "There is no universal statutory 'CAS worker oath of office' in the CYFSA (agency employees sign employment confidentiality undertakings under Part X / agency policies). However, when a child protection worker gives evidence in court or swears/affirms an affidavit or Information to Obtain a warrant (CYFSA s. 81(2)), the worker is under a solemn legal oath or affirmation under the Evidence Act (ss. 43–45) and Commissioners for Taking Affidavits Act. Under Family Law Rules r. 14(18)–(19), a motion affidavit must contain personal knowledge as much as possible, and may include secondhand information ONLY if the source is identified by name and the affiant states a belief that the information is true.",
+      "There is no universal statutory 'CAS worker oath of office' in the CYFSA (agency employees sign employment confidentiality undertakings under Part X / agency policies). However, when a child protection worker gives evidence in court or swears/affirms an affidavit or Information to Obtain a warrant (CYFSA s. 81(2)), the worker is under a solemn legal oath or affirmation under the Evidence Act (oath and affidavit provisions; the section numbers were previously cited as ss. 43–45, which is NOT VERIFIED: an available source describes s. 43 under a different subject) and Commissioners for Taking Affidavits Act. Under Family Law Rules r. 14(18)–(19), a motion affidavit must contain personal knowledge as much as possible, and may include secondhand information ONLY if the source is identified by name and the affiant states a belief that the information is true.",
     practiceNoteDistinction:
       "Binding evidentiary and court procedural requirements governing sworn/affirmed court filings.",
     caseStages: ["APPREHENSION_REMOVAL", "INITIAL_COURT_HEARING", "TEMPORARY_CARE_ADJOURNMENT", "DISPOSITION_PLANNING", "STATUS_REVIEW"],
