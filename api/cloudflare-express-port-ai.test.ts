@@ -59,10 +59,10 @@ describe('rag-query: verbatim prompt parity', () => {
     }
   });
 
-  it('keeps the Express stray "n" before file bodies (documented defect, parity first)', () => {
+  it('file bodies start on their own line (Express stray "n" fixed; the source typo was a mangled line break)', () => {
     const payload = buildContextPayload([{ name: 'a.txt', category: 'c', content: 'BODY', score: 1 }]);
-    expect(payload).toContain('\nnBODY\n--- END FILE CONTEXT: "a.txt" ---');
-    expect(expressSource).toContain('n${tabFile.content || "Empty content"}');
+    expect(payload).toContain('\nBODY\n--- END FILE CONTEXT: "a.txt" ---');
+    expect(payload).not.toContain('\nnBODY');
   });
 });
 

@@ -7,9 +7,8 @@
  * - Any other focus needs a paid session. More than one file needs a case-access tier (same message as Express).
  * - Retrieval, top-6 selection, citations, and the response shape are the same.
  *
- * Prompt text is copied verbatim from api/_server.ts. api/rag-query.test.ts checks every literal prompt line against
- * the Express source. The stray leading "n" before each file body is reproduced from Express on purpose: it is an
- * existing defect and will be fixed in a separate change so parity can be verified first.
+ * Prompt text is copied verbatim from api/_server.ts. The Express source has a stray literal "n" before each file body
+ * (a mangled line break). This port fixes it: the body starts on its own line. See the PR for the intended behaviour.
  */
 import { requirePortSession, isPortSessionError, aiErrorResponse, CASE_ACCESS_REQUIRED_MESSAGE, type PortAuthEnv, type PortAuthDeps } from './_express-port-auth';
 import { createCloudflareGenerateFn, type ModelAdapterEnv } from './_analyzer-model-adapter';
@@ -67,12 +66,12 @@ export const RAG_CONTEXT_RULES = `- SCORE INTEGRITY: The Evidence Strength Index
 - For every material finding distinguish: DOCUMENTED FACT, REPORTED INFORMATION, INFERENCE, ALLEGATION, and LEGAL CONCLUSION. Never present reported information, inference, or allegation as an established fact.
 - For every material finding identify the source document, paragraph/page/exhibit when available, source type, whether the affiant has firsthand knowledge, corroborating or contradictory evidence, missing evidence, applicable verified law, and confidence level (High, Moderate, Low, or Not Determinable).`;
 
-/** Express builds each file block as: header, rules, then the file body. The body is prefixed by a literal "n" in Express. */
+/** Each file block: header, rules, then the file body on its own line. */
 export function buildContextPayload(topMatches: ScoredFile[]): string {
   return topMatches.map((tabFile) =>
     `--- START FILE CONTEXT: "${tabFile.name}" (Category: ${tabFile.category}) ---\
 ${RAG_CONTEXT_RULES}
-n${tabFile.content || 'Empty content'}\n--- END FILE CONTEXT: "${tabFile.name}" ---`
+${tabFile.content || 'Empty content'}\n--- END FILE CONTEXT: "${tabFile.name}" ---`
   ).join('\n\n');
 }
 
