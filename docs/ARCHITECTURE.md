@@ -15,7 +15,7 @@ Verified by reading the repository. Not verified against live hosting.
 
 ## Analyzer
 - Fast Scan (Quick Review): synchronous or queued first pass.
-- Deep Scan (Forensic): durable job in `functions/api/_durable-analysis-jobs.ts` with checkpoints (`_job-checkpoints.ts`), budgets (`_job-budget-generate.ts`) and a queued-job expiry (`_queued-job-expiry.ts`, PR #221 lineage).
+- Deep Scan (Forensic): durable job in `functions/api/_durable-analysis-jobs.ts` with checkpoints (`_job-checkpoints.ts`), budgets (`_job-budget-generate.ts`) (queued-job expiry is open work in PR #221; not yet in this tree).
 - The UI switches between Quick and Deep reports through `activeReportMode`.
 
 ## Legal intelligence
