@@ -295,7 +295,7 @@ test.describe.serial("customer journey", () => {
     await expect(panel.getByRole("button", { name: "Parent view", exact: true })).toBeVisible({ timeout: 60_000 });
 
     // Parent view: plain points with their references, no quotation blocks.
-    await expect(panel.getByRole("heading", { name: "Outstanding requirements" })).toBeVisible();
+    await expect(panel.getByRole("heading", { name: "What is still needed" })).toBeVisible();
     await expect(panel.getByText("Produce the signed warrant and the date it was served on the Respondent")).toBeVisible();
     await expect(panel.locator("blockquote")).toHaveCount(0);
 

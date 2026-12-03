@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { renderParentReportHtml } from "./parentReportPdf";
 import { buildParentReportView, explainLegalTerms } from "./parentReportView";
 
 describe("explainLegalTerms", () => {
@@ -49,5 +50,37 @@ describe("buildParentReportView plain language", () => {
     const view = buildParentReportView(report);
     expect(view.findings[0].whyItMatters).toContain("hearsay (second-hand");
     expect(view.summary[1].body).toContain("hearsay (second-hand");
+  });
+});
+
+describe("Forensic Deep Scan presentation", () => {
+  const forensicReport = {
+    documentType: "Affidavit",
+    fileSummary: "The affidavit relies on hearsay from a neighbour.",
+    redFlags: [
+      {
+        id: "rf1",
+        category: "hearsay",
+        phraseDetected: "The neighbour said the child was hungry.",
+        explanation: "This is hearsay and the neighbour did not see it.",
+        locationInDocument: "Page 2, paragraph 5",
+      },
+      {
+        id: "rf2",
+        category: "procedural defect",
+        phraseDetected: "No warrant was produced.",
+        explanation: "The affidavit does not say what authority was used.",
+        locationInDocument: "Page 3, paragraph 6",
+      },
+    ],
+  };
+
+  it("lists every point once at a glance, before the details, in the forensic export only", () => {
+    const forensic = renderParentReportHtml(forensicReport, { documentTitle: "Synthetic", reportLabel: "Forensic Deep Scan", detail: "full" });
+    const quick = renderParentReportHtml(forensicReport, { documentTitle: "Synthetic", reportLabel: "Quick Review", detail: "quick" });
+    expect(forensic).toContain("<h2>At a glance</h2>");
+    expect(forensic.indexOf("At a glance")).toBeLessThan(forensic.indexOf("Points raised in this document"));
+    expect(forensic).toContain("Page 3, paragraph 6");
+    expect(quick).not.toContain("At a glance");
   });
 });

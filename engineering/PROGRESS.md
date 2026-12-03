@@ -254,3 +254,12 @@ Open authorizations (not requested or performed): migrations `create_navigator_c
   which SonarCloud counts even when the values differ. A legitimate fix needs an owner decision (see the readiness report).
 - Environment note: on Node 26, `npx vitest run` needs `NODE_OPTIONS=--no-experimental-webstorage`. The browser harness
   fails identically on unchanged `dc165f7` on this machine (Windows Edge path), so it is not caused by this change.
+
+## Parent report plain-language pass (PR #223, branch presentation/parent-report-plain-language)
+
+- Scope: presentation layer for Basic Review, Forensic Deep Scan and Final Case Assessment (screen, PDF, HTML). Frozen candidate 91c6d7f untouched.
+- Done: plain parent headings and labels; plain glosses for legal terms (quotations never changed); Final Case Assessment parent labels, title and disclaimer; Forensic Deep Scan "At a glance" list; safeguards kept (statute warning passed through, internal-match caveat, UNCONFIRMED quotations).
+- Prompt: targeted parent-facing output-style wording in `api/services/analyzerPrompts.ts` (Grade 6 to 8 target, short sentences, meaning of each finding, CAS claim / evidence / missing / parent action, rights before statute, no repetition). Statutory warnings, disclaimer, schema keys and token budgets unchanged.
+- Offline verification only: saved synthetic exports (`eval/parent-report-fixture/output`) with readability ceilings (quick 8.5, forensic 8.8, final 7.5 Flesch-Kincaid proxy, excluding quotations and citations).
+- NOT VERIFIED: the revised prompt's live output. No paid AI call was made (no spending authorized). The analyzer's output under the new wording, and whether it reaches Grade 6 to 8, must be checked on one real run when budget is approved.
+- Grade 6-8 target: not met by the offline proxy for Basic Review (about 8.4) and Forensic Deep Scan (about 8.8); the reduction depends on the live prompt output above.

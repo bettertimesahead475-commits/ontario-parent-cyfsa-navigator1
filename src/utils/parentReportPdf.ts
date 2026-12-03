@@ -121,6 +121,13 @@ export function renderParentReportHtml(report: Record<string, any>, options: Par
     ? `<h2>Questions for your lawyer</h2><ul>${view.questionsForCourt.map(questionHtml).join("")}</ul>`
     : "";
 
+  // Forensic Deep Scan only: a short list of every point before the detail, so the parent sees the whole picture first.
+  const glanceHtml = !quick && view.findings.length
+    ? `<h2>At a glance</h2><p class="small">Each point is listed once here, in priority order. The details follow.</p><ol>${view.findings
+        .map((f) => `<li><span class="label">${esc(f.heading)}</span>, at ${esc(f.evidenceDetail.location)}.</li>`)
+        .join("")}</ol>`
+    : "";
+
   const linksHtml = sections.length
     ? `<h2>Check the law yourself</h2><p class="small">Each section below is in the Child, Youth and Family Services Act, 2017. Read the current text on e-Laws before relying on it. The links open the official consolidation.</p><ul>${sections
         .map((s) => `<li>CYFSA s. ${esc(s)}: <a href="${STATUTE_ROOT_URL}" target="_blank" rel="noopener noreferrer">${STATUTE_ROOT_URL}</a></li>`)
@@ -141,6 +148,7 @@ export function renderParentReportHtml(report: Record<string, any>, options: Par
 ${redactedNote}
 <p class="notice">This report gives legal information to help you prepare. It is not legal advice. Check each point with a lawyer before relying on it.</p>
 ${summaryHtml}
+${glanceHtml}
 <h2>Points raised in this document</h2>
 ${findingsHtml}
 ${checksHtml}
