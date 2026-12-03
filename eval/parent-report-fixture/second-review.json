@@ -1,0 +1,16 @@
+{
+  "_note": "SYNTHETIC verifier output for offline tests. Shaped like the second-review response; no provider was called.",
+  "findings": [
+    { "id": "rf1", "verdict": "SUPPORTED", "recommendedSeverity": "Worth Raising With Counsel", "note": "Page 3 says no warrant was produced, and no authority is stated." },
+    { "id": "rf2", "verdict": "SUPPORTED", "recommendedSeverity": "Worth Raising With Counsel", "note": "Page 5 admits no written safety plan was requested." },
+    { "id": "rf3", "verdict": "SUPPORTED", "recommendedSeverity": "Affects Evidentiary Weight", "note": "Page 4 presents a belief, not an observation." },
+    { "id": "rf4", "verdict": "OVERSTATED", "recommendedSeverity": "Affects Evidentiary Weight", "note": "The worker reports the neighbour's statement; it is not the worker's own observation." },
+    { "id": "rf5", "verdict": "NEEDS_CONTEXT", "recommendedSeverity": "Worth Raising With Counsel", "note": "Whether the parent should have been invited depends on the Society's disclosure and notice records." },
+    { "id": "rf6", "verdict": "MISQUOTED", "recommendedSeverity": "Affects Evidentiary Weight", "note": "The quoted admission is not in the affidavit." },
+    { "id": "rf7", "verdict": "NEEDS_CONTEXT", "recommendedSeverity": "Affects Evidentiary Weight", "note": "The doctor's records are needed to judge the health statement." }
+  ],
+  "thresholds": [
+    { "thresholdChecked": "Child in Need of Protection grounds (CYFSA s. 74)", "verdict": "NEEDS_CONTEXT", "note": "The grounds depend on records not in the affidavit." }
+  ],
+  "overallAssessment": "Six of seven points stand on the affidavit's own wording. One quotation is not in the document and has been removed. Two points need records before they can be relied on."
+}

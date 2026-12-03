@@ -182,7 +182,7 @@ export default function DataDeletionPage() {
             <li><strong>Information required by law</strong>, or needed for an active security investigation, dispute, or court order, is kept for as long as that requirement applies.</li>
           </ul>
           <p>
-            We have not set fixed retention periods, and no automatic purge is enabled. Anything kept after a deletion request is limited to the reasons above, and we tell you what was kept when we confirm.
+            Original documents you add to a case are kept until you delete them. You can delete any case document at any time from the case workspace, and deletion removes the stored file, its extracted text and the points taken from it together. No automatic deletion of case documents is currently active. Before any automatic retention period is introduced, we will publish it, tell you in advance, and give you the chance to export your documents first. For other records we have not set fixed retention periods, and no automatic purge is enabled. Anything kept after a deletion request is limited to the reasons above, and we tell you what was kept when we confirm.
           </p>
         </section>
 

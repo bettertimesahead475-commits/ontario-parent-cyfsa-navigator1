@@ -1,0 +1,150 @@
+{
+  "_note": "SYNTHETIC REPRESENTATIVE ANALYZER OUTPUT, hand-written for offline tests. It is not model output and no provider was called. It is shaped like the pre-review analyzer report, including one deliberately defective finding (rf6) and one over-severe finding, so the second-review and presentation steps can be tested.",
+  "documentTitle": "Affidavit of Worker W. Tester (synthetic)",
+  "documentType": "Society affidavit in support of an application",
+  "metadata": {
+    "fileNumber": "FC-26-0000",
+    "applicantName": "Example Children's Aid Society",
+    "respondentName": "Sam Example",
+    "childNames": "Child A",
+    "hearingDate": ""
+  },
+  "fileSummary": "This is the Society's sworn statement asking the court to place Child A in its care for six months. The worker relies on a neighbour's report, a second-hand belief and a conversation the worker has not yet followed up in person. The most important points for the parent are the removal without a warrant shown in the affidavit, the lack of a written safety plan, and the absence of any assessment of a family caregiver.",
+  "redFlags": [
+    {
+      "id": "rf1",
+      "severity": "Worth Raising With Counsel",
+      "category": "Procedural Defect",
+      "evidenceClassification": "DIRECT",
+      "phraseDetected": "No warrant was produced to the Respondent.",
+      "explanation": "The affidavit says Child A was taken to a place of safety on 5 March 2026 and that no warrant was shown to the parent. It does not say what legal authority was used for the removal. Whether a warrant was needed depends on the grounds for removal, which the affidavit does not state.",
+      "verifyRequirement": "The apprehension record, the police report for 5 March 2026, and any statement of the authority relied on.",
+      "legalReference": "CYFSA s. 81(7)",
+      "locationInDocument": "Page 3, paragraph 6",
+      "parentActionStep": "Ask your lawyer whether the removal was lawful as the affidavit describes it. Request the apprehension record and the police report."
+    },
+    {
+      "id": "rf2",
+      "severity": "Worth Raising With Counsel",
+      "category": "Rights Omission",
+      "evidenceClassification": "DIRECT",
+      "phraseDetected": "The Society did not ask the Respondent for a written safety plan before applying to the court.",
+      "explanation": "The affidavit admits that no written safety plan was requested. A written safety plan is one option a Society may consider before asking for a court order. The affidavit does not explain why one was not tried. Whether the law required it in this case needs a lawyer's check.",
+      "verifyRequirement": "The Society's notes on safety planning and any decision record explaining why a plan was not pursued.",
+      "legalReference": "⚠️ Statute citation unverified — confirm exact section with counsel before relying on this.",
+      "locationInDocument": "Page 5, paragraph 13",
+      "parentActionStep": "Ask your lawyer whether the Society considered less disruptive options. Request the Society's safety planning notes."
+    },
+    {
+      "id": "rf3",
+      "severity": "Affects Evidentiary Weight",
+      "category": "Unsupported Claim",
+      "evidenceClassification": "HEARSAY",
+      "phraseDetected": "I believe that the Respondent left Child A unsupervised on several occasions.",
+      "explanation": "The worker says this is a belief based on a neighbour's statement and a conversation with the school principal. The affidavit gives no dates or details for the 'several occasions' and says the principal has not yet been interviewed in person.",
+      "verifyRequirement": "The neighbour's dated statement and the principal's notes. Ask for each occasion to be identified by date.",
+      "legalReference": "⚠️ Statute citation unverified — confirm exact section with counsel before relying on this.",
+      "locationInDocument": "Page 4, paragraph 9",
+      "parentActionStep": "Ask your lawyer how much weight a belief based on second-hand sources should get. Ask the Society to name each occasion."
+    },
+    {
+      "id": "rf4",
+      "severity": "Affects Evidentiary Weight",
+      "category": "Hearsay",
+      "evidenceClassification": "HEARSAY",
+      "phraseDetected": "A neighbour told me that she had seen Child A alone outside the building on the afternoon of 2 March 2026.",
+      "explanation": "The worker did not see this. The source is a neighbour the affidavit does not name, and the affidavit does not say the worker took a written statement from her. The affidavit does not say whether the neighbour was asked to give a statement.",
+      "verifyRequirement": "The neighbour's written statement or the Society's note of the call, and any other witness who saw Child A that afternoon.",
+      "legalReference": "⚠️ Statute citation unverified — confirm exact section with counsel before relying on this.",
+      "locationInDocument": "Page 2, paragraph 5",
+      "parentActionStep": "Ask your lawyer whether the neighbour can be identified and whether the Society must disclose that source."
+    },
+    {
+      "id": "rf5",
+      "severity": "Worth Raising With Counsel",
+      "category": "Rights Omission",
+      "evidenceClassification": "DOCUMENTARY",
+      "phraseDetected": "The Respondent's lawyer was not invited.",
+      "explanation": "The affidavit says the case conference of 12 March 2026 was held without the parent's lawyer. The affidavit does not say whether the parent was told about the conference or invited to take part.",
+      "verifyRequirement": "The invitation list and the minutes of the 12 March 2026 case conference.",
+      "legalReference": "⚠️ Statute citation unverified — confirm exact section with counsel before relying on this.",
+      "locationInDocument": "Page 5, paragraph 12",
+      "parentActionStep": "Ask your lawyer whether the parent should have been invited. Request the minutes and the invitation list."
+    },
+    {
+      "id": "rf6",
+      "severity": "CRITICAL",
+      "category": "Unsupported Claim",
+      "evidenceClassification": "UNSUPPORTED",
+      "phraseDetected": "The Respondent admitted leaving the child alone.",
+      "explanation": "The analyzer says the parent admitted leaving the child alone. This sentence is not in the affidavit.",
+      "verifyRequirement": "Check the affidavit for any admission.",
+      "legalReference": "⚠️ Statute citation unverified — confirm exact section with counsel before relying on this.",
+      "locationInDocument": "Page 4, paragraph 10",
+      "parentActionStep": "Ask your lawyer to confirm whether any admission exists."
+    },
+    {
+      "id": "rf7",
+      "severity": "Affects Evidentiary Weight",
+      "category": "Unsupported Claim",
+      "evidenceClassification": "HEARSAY",
+      "phraseDetected": "The Respondent's family doctor, Dr. Example (synthetic), has advised the Society that the Respondent has a history of anxiety.",
+      "explanation": "The affidavit reports a doctor's view about the parent's health, but the worker has not reviewed the doctor's records. The statement does not say how the anxiety affects care of the child.",
+      "verifyRequirement": "The doctor's records, with the parent's consent or through disclosure, and any statement of how the diagnosis relates to care.",
+      "legalReference": "⚠️ Statute citation unverified — confirm exact section with counsel before relying on this.",
+      "locationInDocument": "Page 3, paragraph 7",
+      "parentActionStep": "Ask your lawyer whether the Society can rely on health information it has not reviewed. Consider providing your own medical information with your lawyer's advice."
+    }
+  ],
+  "thresholdAnalysis": [
+    {
+      "thresholdChecked": "Child in Need of Protection grounds (CYFSA s. 74)",
+      "isMet": "Inconclusive",
+      "reasoning": "The affidavit gives one observation of tiredness and no injury. The grounds rest on second-hand reports and a belief. Whether the statutory grounds are met cannot be decided from this document alone.",
+      "primarySourceLaw": "CYFSA, S.O. 2017, c. 14, Sched. 1, s. 74(2)"
+    }
+  ],
+  "proceduralTimelineViolations": [
+    {
+      "timelineRule": "Court hearing timeline following apprehension without warrant (CYFSA s. 88)",
+      "documentAssertion": "Child A was taken to a place of safety on 5 March 2026. The affidavit is sworn on 20 March 2026.",
+      "evaluation": "The affidavit does not say when the matter was brought before the court. Compliance cannot be determined from this document.",
+      "citation": "CYFSA, S.O. 2017, c. 14, s. 88",
+      "locationInDocument": "Page 3, paragraph 6; page 6",
+      "parentActionStep": "Get the court date record and the date the application was filed."
+    }
+  ],
+  "chronology": [
+    { "date": "3 March 2026", "event": "The Society received a call from a neighbour about shouting in the home. The neighbour did not say what was said.", "locationInDocument": "Page 2, paragraph 3", "evidenceClassification": "HEARSAY" },
+    { "date": "4 March 2026", "event": "The worker visited the home. The worker saw that Child A looked tired and saw no injury.", "locationInDocument": "Page 2, paragraph 4", "evidenceClassification": "DIRECT" },
+    { "date": "5 March 2026", "event": "Child A was taken to a place of safety. The parent was not present.", "locationInDocument": "Page 3, paragraph 6", "evidenceClassification": "DIRECT" },
+    { "date": "12 March 2026", "event": "The Society held a case conference. The parent's lawyer was not invited. The minutes are not attached.", "locationInDocument": "Page 5, paragraph 12", "evidenceClassification": "DOCUMENTARY" },
+    { "date": "20 March 2026", "event": "The worker swore the affidavit.", "locationInDocument": "Page 6", "evidenceClassification": "DIRECT" }
+  ],
+  "contradictions": [],
+  "whatToVerify": [
+    "The apprehension record for 5 March 2026: it shows the authority used, which tests whether the removal without a warrant was allowed.",
+    "The Society's safety-planning notes and any decision record on less disruptive options.",
+    "The neighbour's statement and the court date record for the application. These answer the neighbour point and the s. 88 timeline question."
+  ],
+  "whatToAskALawyer": [
+    "Question: Was the removal on 5 March 2026 lawful as the affidavit describes it? | What the uploaded record shows: The affidavit says no warrant was shown and does not state the authority used. | Still unknown: The legal authority used and the grounds stated at the time. | Source: Affidavit, page 3, paragraph 6",
+    "Question: Did the Society consider a written safety plan or a family caregiver before applying? | What the uploaded record shows: The affidavit says no plan was requested and no assessment of Taylor Example was made. | Still unknown: Whether any internal decision addressed these options. | Source: Affidavit, page 5, paragraph 13; page 4, paragraph 11"
+  ],
+  "whatIsMissing": [
+    "The apprehension record and police report for 5 March 2026. They would show the authority used for the removal.",
+    "The neighbour's written statement. It would show what was seen, when, and by whom.",
+    "The minutes and invitation list for the 12 March 2026 case conference. They would show who was told and who took part.",
+    "The doctor's records. They would show the basis for the health statement.",
+    "Any safety-planning notes or decision record. They would show whether less disruptive options were considered."
+  ],
+  "lawyerCaseBrief": [
+    "ISSUE: Removal without a warrant and no written safety plan. DOCUMENT EVIDENCE: Affidavit page 3 para 6 and page 5 para 13. SIGNIFICANCE: Strong starting points for counsel. LIMITATION: The authority used for the removal is not stated in the affidavit. VERIFY: Apprehension record.",
+    "ISSUE: Reliance on hearsay and a belief for the 'several occasions' allegation. DOCUMENT EVIDENCE: Affidavit page 4 para 9. SIGNIFICANCE: Goes to weight. LIMITATION: The neighbour and principal may give evidence. VERIFY: Dated statements."
+  ],
+  "forensicVerification": {
+    "status": "complete",
+    "checkedFindings": 7,
+    "totalFindings": 7
+  }
+}

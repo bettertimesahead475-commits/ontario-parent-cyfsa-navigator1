@@ -280,6 +280,35 @@ describe("account → client → matter lifecycle", () => {
     const response = await request(app).get(`/api/matters/${id}`).set("Authorization", "Bearer A");
     expect(response.status).toBe(500); expect(response.body.code).toBe("MATTER_LOOKUP_FAILED");
   });
+  describe("parent case creation (POST /api/workspace/cases)", () => {
+    it("creates a case without any client identifier and files it under one reused 'My cases' client", async () => {
+      const first = await post("/api/workspace/cases", { title: "  CAS file 2026 " });
+      expect(first.status).toBe(201);
+      expect(first.body.matter).toMatchObject({ title: "CAS file 2026" });
+      const second = await post("/api/workspace/cases", { title: "Second file" });
+      expect(second.status).toBe(201);
+      const clients = db.tables.clients.filter(c => c.name === "My cases");
+      expect(clients).toHaveLength(1);
+      expect(first.body.matter.clientId).toBe(clients[0].id);
+      expect(second.body.matter.clientId).toBe(clients[0].id);
+    });
+
+    it("keeps each account's default client separate", async () => {
+      await post("/api/workspace/cases", { title: "A's case" }, "A");
+      await post("/api/workspace/cases", { title: "B's case" }, "B");
+      expect(db.tables.clients.filter(c => c.name === "My cases")).toHaveLength(2);
+    });
+
+    it.each([{}, { title: 12 }, []])("rejects a missing or non-text name %j", async body => {
+      expect((await post("/api/workspace/cases", body)).status).toBe(400);
+    });
+
+    it("requires sign-in", async () => {
+      const response = await request(app).post("/api/workspace/cases").send({ title: "x" });
+      expect(response.status).toBe(401);
+    });
+  });
+
   it("handles verifier rejection without an Express async exception or leaked detail", async () => {
     const response = await post("/api/account", {}, "throws");
     expect(response.status).toBe(500); expect(JSON.stringify(response.body)).not.toContain("secret");

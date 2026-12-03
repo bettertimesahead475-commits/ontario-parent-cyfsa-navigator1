@@ -112,6 +112,9 @@ export default function PrivacyNoticeTab() {
             7. Retention Policy, Governance & Privacy Requests
           </h2>
           <p>
+            Original documents you add to a case, and their extracted text and the case points taken from them, are kept until you delete them. No automatic deletion is currently active. You can delete any of them at any time from the case workspace, and deletion removes the stored file, the text and the points together. Before any automatic retention period is introduced, we will publish it, tell you in advance, and give you the chance to export your documents first.
+          </p>
+          <p>
             Professional-access records and security audit logs are retained under our current Stage 10 retention practices during initial platform operation. Automated background purge tools are not currently enabled. This retention model is subject to ongoing privacy governance and post-launch review.
           </p>
           <p>

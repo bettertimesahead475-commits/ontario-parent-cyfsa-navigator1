@@ -9,6 +9,10 @@
 
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { apiFetch, safeReadJson } from "../utils/api";
+import CaseItemsPanel from "./CaseItemsPanel";
+import CaseAssessmentPanel from "./CaseAssessmentPanel";
+import CaseSaveStatus from "./CaseSaveStatus";
+import { browserSyncStorage, writeSelectedCaseId } from "../utils/caseWorkspace/syncClient";
 import {
   CheckCircle2,
   Clock,
@@ -200,7 +204,9 @@ interface CaseActionWorkspaceProps {
 export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorkspaceProps) {
   const [matters, setMatters] = useState<{ id: string; title: string }[]>([]);
   const [matterId, setMatterId] = useState<string>(initialMatterId || "");
-  const [manualMatterInput, setManualMatterInput] = useState<string>("");
+  const [newCaseName, setNewCaseName] = useState<string>("");
+  const [creatingCase, setCreatingCase] = useState<boolean>(false);
+  const [caseCreateError, setCaseCreateError] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<"today" | "requirements" | "checklist" | "evidence" | "disputed" | "history">("today");
   const [requirements, setRequirements] = useState<CaseRequirement[]>([]);
@@ -267,6 +273,38 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
     }
   }, [matterId]);
 
+  // Parent case creation: the parent names the case; the server files it. No identifier is entered.
+  const handleCreateCase = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const name = newCaseName.trim();
+    if (!name) {
+      setCaseCreateError("Give your case a name.");
+      return;
+    }
+    setCreatingCase(true);
+    setCaseCreateError(null);
+    try {
+      const res = await apiFetch("/api/workspace/cases", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: name }),
+      });
+      const data = await safeReadJson(res);
+      if (!res.ok || !data?.matter?.id) {
+        setCaseCreateError("Your case could not be created. Please try again.");
+        return;
+      }
+      setMatters((prev) => [...prev, { id: data.matter.id, title: data.matter.title }]);
+      setMatterId(data.matter.id);
+      writeSelectedCaseId(browserSyncStorage, data.matter.id);
+      setNewCaseName("");
+    } catch {
+      setCaseCreateError("Your case could not be created. Please try again.");
+    } finally {
+      setCreatingCase(false);
+    }
+  };
+
   useEffect(() => {
     void fetchMatters();
   }, [fetchMatters]);
@@ -313,7 +351,7 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
   const handleCreateRequirement = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!matterId) {
-      setError("Please select or enter a valid Case Matter ID first.");
+      setError("Choose or create a case first.");
       return;
     }
     if (!newReqTitle.trim()) {
@@ -650,34 +688,51 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
 
             {/* Matter Switcher & Action Controls */}
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex items-center gap-2 bg-slate-100 p-1.5 rounded-xl border border-slate-200">
-                <label htmlFor="matter-selector" className="text-xs font-semibold text-slate-600 pl-2">
-                  Case Matter:
-                </label>
-                {matters.length > 0 ? (
-                  <select
-                    id="matter-selector"
-                    value={matterId}
-                    onChange={(e) => setMatterId(e.target.value)}
-                    className="bg-white border border-slate-300 text-xs rounded-lg px-2.5 py-1.5 font-medium focus:ring-2 focus:ring-brand-500 focus:outline-none"
-                  >
-                    {matters.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.title}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
+              <div className="flex flex-wrap items-center gap-2 bg-slate-100 p-1.5 rounded-xl border border-slate-200">
+                {matters.length > 0 && (
+                  <>
+                    <label htmlFor="matter-selector" className="text-xs font-semibold text-slate-600 pl-2">
+                      Your case:
+                    </label>
+                    <select
+                      id="matter-selector"
+                      value={matterId}
+                      onChange={(e) => { setMatterId(e.target.value); writeSelectedCaseId(browserSyncStorage, e.target.value); }}
+                      className="bg-white border border-slate-300 text-xs rounded-lg px-2.5 py-1.5 font-medium focus:ring-2 focus:ring-brand-500 focus:outline-none"
+                    >
+                      {matters.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.title}
+                        </option>
+                      ))}
+                    </select>
+                  </>
+                )}
+                <form onSubmit={handleCreateCase} className="flex flex-wrap items-center gap-2">
+                  <label htmlFor="new-case-name" className="sr-only">
+                    {matters.length > 0 ? "New case name" : "Name your case"}
+                  </label>
                   <input
+                    id="new-case-name"
                     type="text"
-                    placeholder="Enter Matter UUID"
-                    value={manualMatterInput || matterId}
-                    onChange={(e) => {
-                      setManualMatterInput(e.target.value);
-                      setMatterId(e.target.value.trim());
-                    }}
-                    className="bg-white border border-slate-300 text-xs rounded-lg px-2.5 py-1.5 font-mono focus:ring-2 focus:ring-brand-500 focus:outline-none w-48"
+                    maxLength={200}
+                    placeholder={matters.length > 0 ? "New case name" : "Name your case, e.g. CAS file 2026"}
+                    value={newCaseName}
+                    onChange={(e) => setNewCaseName(e.target.value)}
+                    className="bg-white border border-slate-300 text-xs rounded-lg px-2.5 py-1.5 focus:ring-2 focus:ring-brand-500 focus:outline-none w-56"
                   />
+                  <button
+                    type="submit"
+                    disabled={creatingCase || !newCaseName.trim()}
+                    className="min-h-[36px] px-3 py-1.5 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white font-semibold text-xs rounded-lg"
+                  >
+                    {creatingCase ? "Creating..." : matters.length > 0 ? "New case" : "Create case"}
+                  </button>
+                </form>
+                {caseCreateError && (
+                  <p role="alert" className="w-full text-xs text-red-700 pl-2">
+                    {caseCreateError}
+                  </p>
                 )}
               </div>
 
@@ -775,12 +830,15 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
 
       {/* Main Content Area */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 mt-4">
+        <CaseSaveStatus />
+        {matterId ? <div className="mb-6"><CaseItemsPanel matterId={matterId} /></div> : null}
+        {matterId ? <div className="mb-6"><CaseAssessmentPanel matterId={matterId} /></div> : null}
         {!matterId ? (
           <div className="p-12 text-center bg-white border border-slate-200 rounded-2xl shadow-xs">
             <Shield className="w-12 h-12 text-brand-500 mx-auto mb-3" />
-            <h2 className="text-lg font-bold text-slate-900">No Case Matter Selected</h2>
+            <h2 className="text-lg font-bold text-slate-900">No case open</h2>
             <p className="text-xs text-slate-600 max-w-md mx-auto mt-1">
-              Select an existing matter from the dropdown above or enter your Case Matter ID to open your workspace.
+              Name a new case above, or choose one of your cases, to open your workspace.
             </p>
           </div>
         ) : loading ? (

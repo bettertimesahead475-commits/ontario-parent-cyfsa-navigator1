@@ -19,6 +19,7 @@ export default function RedactionToggle({ enabled, onToggle }: RedactionTogglePr
         onClick={onToggle}
         role="switch"
         aria-checked={enabled}
+        aria-label="Hide names & case numbers"
         className={`relative w-10 h-5 rounded-full transition-colors shrink-0 ${
           enabled ? "bg-slate-900" : "bg-slate-300"
         }`}
@@ -35,7 +36,7 @@ export default function RedactionToggle({ enabled, onToggle }: RedactionTogglePr
           {enabled ? "Names & case numbers hidden" : "Hide names & case numbers"}
         </span>
       </div>
-      <span className="text-[10px] text-slate-400 ml-1">
+      <span className="text-[10px] text-slate-600 ml-1">
         (on-screen text is not changed; exports remove names, dates and free text, but some values may remain)
       </span>
     </div>

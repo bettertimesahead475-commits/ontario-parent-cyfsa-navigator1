@@ -16,21 +16,21 @@ describe("parent report flag as read from the build environment", () => {
     vi.resetModules();
   });
 
-  it("is off when the build variable is empty", async () => {
+  it("is on by default when the build variable is unset or empty", async () => {
     vi.stubEnv("VITE_PARENT_REPORT_UI", "");
     const { PARENT_REPORT_UI_ENABLED } = await import("./featureFlags");
-    expect(PARENT_REPORT_UI_ENABLED).toBe(false);
+    expect(PARENT_REPORT_UI_ENABLED).toBe(true);
   });
 
-  it("is off for any value other than exactly true", async () => {
-    vi.stubEnv("VITE_PARENT_REPORT_UI", "1");
-    const { PARENT_REPORT_UI_ENABLED } = await import("./featureFlags");
-    expect(PARENT_REPORT_UI_ENABLED).toBe(false);
-  });
-
-  it("is on only when the build variable is exactly true", async () => {
+  it("is on unless the build variable is exactly false", async () => {
     vi.stubEnv("VITE_PARENT_REPORT_UI", "true");
     const { PARENT_REPORT_UI_ENABLED } = await import("./featureFlags");
     expect(PARENT_REPORT_UI_ENABLED).toBe(true);
+  });
+
+  it("is off only when the build variable is exactly false", async () => {
+    vi.stubEnv("VITE_PARENT_REPORT_UI", "false");
+    const { PARENT_REPORT_UI_ENABLED } = await import("./featureFlags");
+    expect(PARENT_REPORT_UI_ENABLED).toBe(false);
   });
 });
