@@ -156,8 +156,20 @@ export async function uploadDocument(rest: Rest, store: ObjectStore, uid: string
   }
 
   const path = originalKey(account.id, matterId, sha);
-  await store.put(path, bytes, body.mimeType);
-  if (textBytes && textPath) await store.put(textPath, textBytes, 'text/plain; charset=utf-8');
+  // Track only the objects this request wrote. If the text upload fails after the original was written, remove the
+  // original too, so a retry is not blocked by the no-overwrite (x-upsert: false) rule on a deterministic path.
+  const written: string[] = [];
+  try {
+    await store.put(path, bytes, body.mimeType);
+    written.push(path);
+    if (textBytes && textPath) {
+      await store.put(textPath, textBytes, 'text/plain; charset=utf-8');
+      written.push(textPath);
+    }
+  } catch (error) {
+    await store.remove(written).catch(() => undefined);
+    throw error;
+  }
   try {
     const inserted = await rest('POST', 'navigator_case_documents?select=*', {
       matter_id: matterId, account_id: account.id, filename, mime_type: body.mimeType, size_bytes: bytes.length,
