@@ -1836,7 +1836,10 @@ export function classifyStatutoryCitation(
       authorityId: res.authorityId,
       authorityCategory: res.authorityCategory,
       entry: res.entry,
-      reason: `Verified against ${res.entry.verificationSourceType === "BUNDLED_CONSOLIDATION_VERBATIM" ? "official bundled consolidation" : "authoritative reference"} (${res.entry.statuteTitle}).`,
+      reason:
+        res.entry.verificationSourceType === "BUNDLED_CONSOLIDATION_UNCONFIRMED"
+          ? `Matched to the bundled consolidation text (${res.entry.statuteTitle}); wording not yet confirmed against the official e-Laws text.`
+          : `Verified against ${res.entry.verificationSourceType === "BUNDLED_CONSOLIDATION_VERBATIM" ? "official bundled consolidation" : "authoritative reference"} (${res.entry.statuteTitle}).`,
       sourceExists: res.sourceExists,
       temporalStatus: res.temporalStatus,
       propositionSupport: res.propositionSupport,
