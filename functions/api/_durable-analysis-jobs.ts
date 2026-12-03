@@ -1,6 +1,7 @@
 import { ANALYSIS_JOBS_BUCKET } from './_analysis-jobs';
 import { normalizeSupabaseKey, supabaseKeyHygiene } from './_supabase-key';
 import type { AnalyzerQueueMessage } from './_analyzer-queue-contract';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 export interface DurableJobEnv {
   STAGING_SUPABASE_URL?: string;
@@ -38,11 +39,11 @@ export class DurableJobStorageError extends Error {
 }
 
 function serviceConfig(env: DurableJobEnv): { base: string; key: string } {
-  const key = normalizeSupabaseKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY);
-  if (!env.STAGING_SUPABASE_URL || !key) {
+  const key = normalizeSupabaseKey(resolveSupabaseTarget(env).serviceRoleKey);
+  if (!resolveSupabaseTarget(env).url || !key) {
     throw new DurableJobStorageError('Durable job database is not configured.', false);
   }
-  const base = env.STAGING_SUPABASE_URL.replace(/\/$/, '');
+  const base = resolveSupabaseTarget(env).url.replace(/\/$/, '');
   return { base, key };
 }
 
@@ -134,7 +135,7 @@ export async function rpc<T>(env: DurableJobEnv, name: string, args: Record<stri
       tokenExpired,
       // Booleans only: whether the configured secret carried removable padding, and whether
       // invalid header bytes remain after trimming (which trimming cannot fix).
-      configuredKey: supabaseKeyHygiene(env.STAGING_SUPABASE_SERVICE_ROLE_KEY),
+      configuredKey: supabaseKeyHygiene(resolveSupabaseTarget(env).serviceRoleKey),
     }));
     throw new DurableJobStorageError('Durable job database rejected the request.', response.status >= 500 || response.status === 429, response.status);
   }

@@ -9,6 +9,7 @@
  */
 
 import { normalizeApiKey } from './_supabase-key';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 export interface StatusEnv {
   ANALYZER_ENABLED?: string;
@@ -66,8 +67,8 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: St
 export async function statusResponse(request: Request, env: StatusEnv, verifiedAdmin: boolean): Promise<Response> {
   const isAnalyzerEnabled = env.ANALYZER_ENABLED === 'true';
   const hasFirebase = formatStatus(env.FIREBASE_PROJECT_ID);
-  const hasSupabaseUrl = formatStatus(env.STAGING_SUPABASE_URL);
-  const hasSupabaseKey = providerKeyStatus(env.STAGING_SUPABASE_SERVICE_ROLE_KEY, 'supabase');
+  const hasSupabaseUrl = formatStatus(resolveSupabaseTarget(env).url);
+  const hasSupabaseKey = providerKeyStatus(resolveSupabaseTarget(env).serviceRoleKey, 'supabase');
   const hasAnthropicKey = providerKeyStatus(env.ANTHROPIC_API_KEY, 'anthropic');
   const hasGeminiKey = providerKeyStatus(env.GEMINI_API_KEY, 'gemini');
   const unusable = ([['STAGING_SUPABASE_SERVICE_ROLE_KEY', hasSupabaseKey], ['ANTHROPIC_API_KEY', hasAnthropicKey], ['GEMINI_API_KEY', hasGeminiKey]] as const)
