@@ -19,8 +19,6 @@ function FindingBlock({ finding }: { finding: ParentFindingView }) {
         <p>
           <strong>The law:</strong> {finding.whatTheLawSays}
         </p>
-        <p className="text-slate-600">{finding.whatCourtsHaveSaid}</p>
-        {finding.secondReview && <p className="rounded bg-amber-50 p-2 text-amber-900">{finding.secondReview}</p>}
         {finding.whatIsUnknown && (
           <p>
             <strong>Still unknown:</strong> {finding.whatIsUnknown}
@@ -34,7 +32,6 @@ function FindingBlock({ finding }: { finding: ParentFindingView }) {
         <div className="rounded bg-slate-50 p-2 text-xs text-slate-700">
           <p>Quote: {finding.evidenceDetail.quote || "No quote was given."}</p>
           <p>Location: {finding.evidenceDetail.location}</p>
-          <p>Citation: {finding.evidenceDetail.citationStatus}</p>
         </div>
       </div>
     </details>
@@ -72,6 +69,30 @@ function ParentReportPanel({ report }: Props) {
           <p className="mt-1 text-sm text-slate-800">{part.body}</p>
         </section>
       ))}
+      <p className="mt-3 rounded bg-slate-100 p-2 text-sm text-slate-800">
+        No verified court decision is attached to these points, so this report does not say what courts have decided. Each citation is marked when it is unverified.
+      </p>
+      {(view.thresholdChecks.length > 0 || view.timelineChecks.length > 0) && (
+        <section className="mt-6">
+          <h3 className="font-bold text-slate-900">Legal checks</h3>
+          <p className="mt-1 text-sm text-slate-700">Each check says what to look for in the file. The result is not decided here.</p>
+          <ul className="mt-1 list-disc space-y-2 pl-5 text-sm text-slate-800">
+            {[...view.thresholdChecks, ...view.timelineChecks].map((check, i) => (
+              <li key={i}>{check}</li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {view.chronology.length > 0 && (
+        <section className="mt-6">
+          <h3 className="font-bold text-slate-900">Key dates</h3>
+          <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-800">
+            {view.chronology.map((entry, i) => (
+              <li key={i}>{entry}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       <section className="mt-6">
         <h3 className="font-bold text-slate-900">Points raised in this document</h3>
         {view.findings.length === 0 ? (
@@ -89,7 +110,13 @@ function ParentReportPanel({ report }: Props) {
           <h3 className="font-bold text-slate-900">Questions for your lawyer</h3>
           <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-800">
             {view.questionsForCourt.map((q, i) => (
-              <li key={i}>{q}</li>
+              <li key={i}>
+                {q.split(" | ").map((part, j) => (
+                  <span key={j} className={j === 0 ? "font-semibold" : "block text-slate-700"}>
+                    {part}
+                  </span>
+                ))}
+              </li>
             ))}
           </ul>
         </section>

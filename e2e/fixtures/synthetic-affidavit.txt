@@ -1,0 +1,19 @@
+SYNTHETIC FIXTURE. All names, dates, file numbers and events are invented for offline testing. This is not a real record.
+All dates in this synthetic record are in 2026.
+
+ONTARIO COURT OF JUSTICE (synthetic)
+File No. FC-26-0001 (synthetic)
+
+Applicant: Example Children's Aid Society (synthetic)
+Respondent: Sam Example (synthetic parent)
+
+[Page 1]
+1. The applicant states the parent missed visits in March.
+
+2. No warrant was produced to the Respondent. The worker attended on 2026-03-02 and did not show a warrant.
+
+3. The parent missed the scheduled visits in March.
+
+4. The parent missed the scheduled visits on 2026-03-09.
+
+5. Outstanding requirement: the signed warrant and the date it was served are not in the record.

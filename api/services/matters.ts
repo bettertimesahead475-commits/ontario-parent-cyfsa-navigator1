@@ -15,7 +15,7 @@
 
 import { getSupabase } from "./access.js";
 import { findAccount, resolveAccount } from "./accounts.js";
-import { requireOwnedClient } from "./clients.js";
+import { createClient, requireOwnedClient } from "./clients.js";
 import { LifecycleError, requireText, requireUuid } from "./lifecycleErrors.js";
 
 export interface Matter {
@@ -46,6 +46,26 @@ function mapMatterRow(row: any): Matter {
  * The reviewed RPC still creates the matter and OWNER membership atomically.
  * Existing roles are read from accounts, never accepted from the browser.
  */
+
+/** Name of the one client a parent's cases are filed under. Parents never see or enter it. */
+export const PARENT_CASE_CLIENT_NAME = "My cases";
+
+/**
+ * Parent-facing case creation: no client identifier is requested from the browser. The account's
+ * single "My cases" client is reused when it exists and created otherwise; the matter is then
+ * created through the existing reviewed path (createMatter), which keeps ownership checks.
+ */
+export async function createParentCase(firebaseUid: string, email: string | null, title: string): Promise<Matter> {
+  const account = await resolveAccount(firebaseUid, email);
+  const db = getSupabase();
+  const { data, error } = await db.from("clients").select("id")
+    .eq("account_id", account.id).eq("name", PARENT_CASE_CLIENT_NAME);
+  if (error) throw new Error("Client lookup failed.");
+  const existing = Array.isArray(data) ? data[0] : data;
+  const clientId = existing?.id ?? (await createClient(firebaseUid, email, PARENT_CASE_CLIENT_NAME)).id;
+  return createMatter(firebaseUid, clientId, title, null, email);
+}
+
 export async function createMatter(
   firebaseUid: string,
   clientId: string,

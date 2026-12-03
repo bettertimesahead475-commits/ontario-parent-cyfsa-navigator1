@@ -2,7 +2,7 @@ import type { Express, Request, Response } from "express";
 import { verifyFirebaseToken } from "./services/firebaseAdmin.js";
 import { resolveAccount } from "./services/accounts.js";
 import { createClient } from "./services/clients.js";
-import { createMatter, getOwnedMatter } from "./services/matters.js";
+import { createMatter, createParentCase, getOwnedMatter } from "./services/matters.js";
 import { LifecycleError, requireUuid } from "./services/lifecycleErrors.js";
 
 type Identity = { uid: string; email: string | null };
@@ -59,6 +59,16 @@ export function registerLifecycleRoutes(app: Express): void {
       const matter = await createMatter(identity.uid, requireUuid(clientId, "clientId"), title,
         description == null ? null : description as string, identity.email);
       res.status(201).json({ matter });
+    }));
+
+  // Parent-facing: the case title is the only field. The filing client is chosen by the server.
+  app.post("/api/workspace/cases", authenticated("MATTER_CREATION_FAILED", "Case creation failed.",
+    async (req, res, identity) => {
+      const { title } = bodyOf(req);
+      if (typeof title !== "string") {
+        throw new LifecycleError(400, "INVALID_REQUEST", "A case name is required.");
+      }
+      res.status(201).json({ matter: await createParentCase(identity.uid, identity.email, title) });
     }));
 
   app.get("/api/matters/:matterId", authenticated("MATTER_LOOKUP_FAILED", "Matter lookup failed.",
