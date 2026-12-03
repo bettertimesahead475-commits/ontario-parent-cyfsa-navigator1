@@ -149,15 +149,20 @@ Retained as historical references only (not rollback targets for the current bas
 - Pages deployment `0cc59589-2be1-43d9-b41f-ff0c0c048792` (commit `82dfe65`), from the 2026-11-27 register.
 - Executor version `d030585d` (deployment `8887f1f5`), from the 2026-11-27 register.
 
-### 8.2 Effective queue routing (verified from repo configs)
+### 8.2 Effective queue routing (verified live bindings)
 
-1. Pages production (`cyfsa-navigator-git-staging`) produces analyzer jobs to queue `cyfsa-staging-analyzer-jobs`.
-2. Queue `cyfsa-staging-analyzer-jobs` is consumed by the **relay** `cyfsa-staging-analyzer-queue-consumer` (`fe359bd3`), with DLQ `cyfsa-staging-analyzer-dead-letter`.
-3. The relay forwards each job to the **executor** `cyfsa-analyzer-queue-consumer` (`965ad657`) through the `ANALYZER_EXECUTOR` service binding.
+Independently checked in Cloudflare production configuration (2026-12-03):
 
-So for live analyzer traffic, the rollback responsibility is **Pages (4af3de7a), the relay (fe359bd3) and the executor (965ad657)**. The production consumer (`7cca1a47`) is not on this path.
+1. Production branch: `migration/cloudflare-staging-20261029`.
+2. Pages `ANALYZER_JOBS_QUEUE` targets queue `cyfsa-staging-analyzer-jobs`.
+3. Queue `cyfsa-staging-analyzer-jobs` has one consumer subscription: Worker `cyfsa-staging-analyzer-queue-consumer` (relay, `fe359bd3`), DLQ `cyfsa-staging-analyzer-dead-letter`, batch size 1, max retries 5, max concurrency 2. Confirmed with `wrangler queues consumer list` (read-only).
+4. Relay `ANALYZER_EXECUTOR` targets Worker `cyfsa-analyzer-queue-consumer` (executor, `965ad657`).
+5. Executor `ANALYZER_JOBS_REQUEUE` targets queue `cyfsa-staging-analyzer-jobs`.
+6. Queue `cyfsa-analyzer-jobs` has **no consumers** (confirmed read-only). The production consumer `cyfsa-production-analyzer-queue-consumer` (`7cca1a47`) is therefore not subscribed to any queue and is not on the live analyzer path. Keep it unchanged.
 
-Verify in the Cloudflare dashboard before any deploy: the Pages production bindings list `cyfsa-staging-analyzer-jobs` as the only analyzer queue producer, and the queue `cyfsa-analyzer-jobs` has no producer. If either check differs, stop and record the difference here before changing anything.
+Live analyzer rollback responsibility: **Pages `4af3de7a`, relay `fe359bd3`, executor `965ad657`.**
+
+Pre-deploy gate (must hold before any production deployment is authorized): re-run `npx wrangler queues consumer list cyfsa-staging-analyzer-jobs` and confirm it still shows only the relay, and confirm `cyfsa-analyzer-jobs` still has no consumer. If either differs, stop and record the difference here.
 
 ### 8.3 Compatibility rules for the database
 
