@@ -293,13 +293,15 @@ export default function DocumentAnalyzerTab() {
     </div>
   );
 
+  // Findings sections start collapsed so the results page stays short. Their content stays in the report and
+  // expands on click; nothing is removed from the analysis.
   const [openReportSections, setOpenReportSections] = useState({
-    redFlags: true,
-    timeline: true,
-    thresholds: true,
-    verification: true,
-    missing: true,
-    questions: true
+    redFlags: false,
+    timeline: false,
+    thresholds: false,
+    verification: false,
+    missing: false,
+    questions: false
   });
   const [factCheckEnabled, setFactCheckEnabled] = useState(false);
 
