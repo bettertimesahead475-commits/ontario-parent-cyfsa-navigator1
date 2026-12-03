@@ -11,6 +11,6 @@ Status as of 2026-12-03. Verified means a test or check was run on the exact com
 | Fast/Deep scan views and collapsible findings (PR #64) | — | — | Quick/Deep switch already on integration. Collapse-by-default assigned to the analyzer thread |
 | Legal engine Phases 1–5 (Python) | — | — | Source not located (B-01) |
 | Cloudflare hosting audit and bindings | sibling thread | — | Not in this tracker |
-| Interactive assistant and seven reasoning modes | — | — | Not started |
+| Interactive assistant and seven reasoning modes | — | — | Owned by the "Legal intelligence engine integration" thread. This track keeps the docs and the shared case-data interfaces |
 | Official form registry live verification | — | — | Blocked on B-04 (approval) |
 | Architecture / test / deploy docs | PR #229 | 5295cb1 | Done (this file, ARCHITECTURE, TEST_RESULTS, DEPLOYMENT_AND_ROLLBACK, BLOCKERS, PROJECT_STATUS) |
