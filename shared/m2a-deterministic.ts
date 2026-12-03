@@ -1,4 +1,6 @@
-import { createHash } from 'crypto';
+// Pure-JS SHA-256: this module is bundled into Pages Functions, which have no Node built-ins (no nodejs_compat).
+import { sha256Hex } from './sha256';
+import { byCodeUnit } from "./codeUnitOrder";
 
 export type DatePrecision =
   | 'EXACT_DATETIME'
@@ -83,7 +85,7 @@ export function validateStructuredDate(date: StructuredDate): void {
     }
     const l = new Date(date.lowerBound).getTime();
     const u = new Date(date.upperBound).getTime();
-    if (isNaN(l) || isNaN(u)) {
+    if (Number.isNaN(l) || Number.isNaN(u)) {
       throw new Error('Bounds must be valid ISO strings');
     }
     if (l > u) {
@@ -104,7 +106,7 @@ function stableStringify(obj: any): string {
   if (Array.isArray(obj)) {
     return '[' + obj.map(stableStringify).join(',') + ']';
   }
-  const keys = Object.keys(obj).sort();
+  const keys = Object.keys(obj).sort(byCodeUnit);
   const parts = keys.map(k => JSON.stringify(k) + ':' + stableStringify(obj[k]));
   return '{' + parts.join(',') + '}';
 }
@@ -113,7 +115,7 @@ export function computeFingerprint(dependencies: { id: string; version: number |
   // Sort dependencies for deterministic order
   const sortedDeps = [...dependencies].sort((a, b) => a.id.localeCompare(b.id));
   const payload = stableStringify({ dependencies: sortedDeps, data });
-  return createHash('sha256').update(payload).digest('hex');
+  return sha256Hex(payload);
 }
 
 export type ProvenanceType = 'ASSERTS' | 'SUPPORTS' | 'DISPUTES' | 'MENTIONS' | 'DATES' | 'IDENTIFIES' | 'ATTRIBUTES' | 'DERIVED_FROM';

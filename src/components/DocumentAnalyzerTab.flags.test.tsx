@@ -73,22 +73,22 @@ async function renderAnalyzer() {
 }
 
 describe("parent report flag in the analyzer", () => {
-  it("is off when the build variable is not set: the parent report does not appear", async () => {
-    // Clear any local .env value so this case reflects an unset flag.
+  it("is on by default when the build variable is not set: the parent report appears", async () => {
+    // The parent-first report is the default view. Clear any local .env value so this reflects an unset flag.
     vi.stubEnv("VITE_PARENT_REPORT_UI", "");
     await renderAnalyzer();
-    expect(screen.queryByRole("heading", { name: "Parent report" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Parent report" })).toBeTruthy();
   });
 
-  it("is off for a value other than exactly 'true'", async () => {
+  it("stays on for any value other than exactly 'false'", async () => {
     vi.stubEnv("VITE_PARENT_REPORT_UI", "1");
     await renderAnalyzer();
-    expect(screen.queryByRole("heading", { name: "Parent report" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "Parent report" })).toBeTruthy();
   });
 
-  it("appears only when the build variable is exactly 'true'", async () => {
-    vi.stubEnv("VITE_PARENT_REPORT_UI", "true");
+  it("is hidden only when the build variable is exactly 'false'", async () => {
+    vi.stubEnv("VITE_PARENT_REPORT_UI", "false");
     await renderAnalyzer();
-    expect(await screen.findByRole("heading", { name: "Parent report" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Parent report" })).toBeNull();
   });
 });

@@ -75,23 +75,23 @@ describe("quotation wording in the parent view", () => {
 });
 
 describe("citation wording in the parent view", () => {
-  it("an internal reference match says it is not verified against official e-Laws and does not show applicability", () => {
+  it("an internal reference match says it is not yet checked against the official text and does not show applicability", () => {
     const f = viewFor({ legalReference: "CYFSA, s. 88", citationStatus: "INTERNAL_REFERENCE_MATCH" });
-    expect(f.evidenceDetail.citationStatus).toMatch(/internal reference text only/);
-    expect(f.evidenceDetail.citationStatus).toMatch(/not been checked against official e-Laws/);
-    expect(f.evidenceDetail.citationStatus).toMatch(/does not show that this section applies/);
+    expect(f.evidenceDetail.citationStatus).toMatch(/found this section in our reference text/);
+    expect(f.evidenceDetail.citationStatus).toMatch(/not yet checked it against the official text/);
+    expect(f.evidenceDetail.citationStatus).toMatch(/does not show that it applies to these facts/);
     expect(f.evidenceDetail.citationStatus).not.toMatch(/confirmed/i);
   });
 
   it("a Family Law Act citation is unverified, even when a stored status says otherwise", () => {
     const f = viewFor({ legalReference: "Family Law Act, s. 88", citationStatus: "CONFIRMED_REFERENCE" });
-    expect(f.evidenceDetail.citationStatus).toMatch(/Citation unverified/);
+    expect(f.evidenceDetail.citationStatus).toMatch(/Unverified:/);
     expect(f.evidenceDetail.citationStatus).not.toMatch(/internal reference/);
   });
 
   it("a citation with no recorded status is unverified", () => {
     const f = viewFor({ legalReference: "CYFSA s. 74(2)" });
-    expect(f.evidenceDetail.citationStatus).toMatch(/Citation unverified/);
+    expect(f.evidenceDetail.citationStatus).toMatch(/Unverified:/);
   });
 });
 

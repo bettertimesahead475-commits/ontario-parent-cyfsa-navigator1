@@ -4,8 +4,11 @@
  */
 
 import { useAppReset } from "../hooks/useAppReset";
+import { finishPrintWindow } from "../utils/printWindow";
 import React, { useState, useEffect } from "react";
 import { EMPTY_AFFIDAVIT } from "../data";
+import OfficialCourtFormsGuide from "./OfficialCourtFormsGuide";
+import OfficialCourtFormsGuideBatch2 from "./OfficialCourtFormsGuideBatch2";
 import { AffidavitDraft, CaseTimelineItem, EvidenceLogItem, IssueSummarySheet, ParentPrepWorksheet, Form33BAnswer, PlanOfCare } from "../types";
 import { Plus, Trash, Printer, ShieldAlert, CheckCircle, Scale, FileText, LayoutGrid, Calendar, BookOpen, Clock, Layers, Info, Mic, Square, Sparkles, Loader2, RefreshCw, AlertTriangle, Save, ArrowRight, Check, Lock, Heart, CloudUpload } from "lucide-react";
 import { apiFetch, safeReadJson } from "../utils/api";
@@ -464,8 +467,10 @@ export default function TemplatesTab() {
     let bodyContent = "";
 
     const sharedStyle = `
+      <link rel="preconnect" href="https://fonts.googleapis.com" />
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+      <link rel="stylesheet" data-print-fonts href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&amp;display=swap" />
       <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
         body {
           font-family: 'Inter', sans-serif;
           color: #1e293b;
@@ -602,6 +607,8 @@ export default function TemplatesTab() {
           border-top: 1px solid #e2e8f0;
           padding-top: 12px;
           page-break-inside: avoid;
+          break-before: avoid;
+          page-break-before: avoid;
         }
       </style>
     `;
@@ -660,7 +667,7 @@ export default function TemplatesTab() {
                 <td><strong>${escapeHtml(ev.date || "N/A")}</strong>${ev.time ? `<br/>${escapeHtml(ev.time)}` : ""}</td>
                 <td>
                   ${escapeHtml(ev.eventDescription || "No details entered.")}
-                  ${ev.unsupportedOrHearsayWarn ? `<br/><span style="color: #b45309; font-size: 10px; font-weight: bold;">⚠️ EDUCATIONAL ADVISORY: Contains possible hearsay statements or unverified claims. Consult lawyer to formulate.</span>` : ""}
+                  ${ev.unsupportedOrHearsayWarn ? `<br/><span style="color: #b45309; font-size: 10px; font-weight: bold;">EDUCATIONAL ADVISORY: Contains possible hearsay statements or unverified claims. Consult lawyer to formulate.</span>` : ""}
                 </td>
                 <td>${escapeHtml(ev.witnessesOrEvidence || "None itemized.")}</td>
               </tr>
@@ -905,7 +912,7 @@ export default function TemplatesTab() {
         <div class="court-header">
           <div class="court-title">Ontario Court of Justice (Family Branch)</div>
           <div class="jurisdiction">Province of Ontario, Canada • Family Law Rules</div>
-          <div class="draft-notice">⚠️ EDUCATIONAL PREPARATION DRAFT — NOT AN OFFICIAL FORM</div>
+          <div class="draft-notice">EDUCATIONAL PREPARATION DRAFT — NOT AN OFFICIAL FORM</div>
           <div style="margin-top: 8px; padding: 10px; background-color: #fef08a; border: 1px solid #eab308; border-radius: 6px; font-size: 11px; line-height: 1.4; color: #713f12; font-weight: normal;">
             <strong>CRITICAL:</strong> This educational draft must be filed as official <strong>FORM 33B.1: Answer and Plan of Care (Parties Other Than CAS)</strong>, not Form 33B. Form 33B is only for Children's Aid Society. Parents and respondents must file Form 33B.1. Confirm with your lawyer before filing.
           </div>
@@ -1018,28 +1025,23 @@ export default function TemplatesTab() {
           ${sharedStyle}
         </head>
         <body>
-          <button class="no-print-btn" onclick="window.print()">Print / Save as PDF</button>
+          <button class="no-print-btn" data-print-button>Print / Save as PDF</button>
           
           ${bodyContent}
 
           <div class="legal-notice">
             <strong>CRITICAL EDUCATIONAL FOOTNOTE NOTICE:</strong> This court-ready document represents a self-prepared draft workbook created strictly for child-protection education and parent legal counsel consultations. S.O. 2017, c. 14 compliant workspace. Do not execute or serve without professional screening by a licensed member of the Law Society of Ontario.
           </div>
-          <div style="text-align:center; font-size:9.5px; color:#cbd5e1; margin-top:10px;">
+          <div style="text-align:center; font-size:9.5px; color:#cbd5e1; margin-top:10px; break-before:avoid; page-break-before:avoid;">
             Generated via CYFSA Navigator PDF Export Suite. Primary statutes refreshed 2026.
           </div>
-
-          <script>
-            setTimeout(() => {
-              window.print();
-            }, 600);
-          </script>
         </body>
       </html>
     `;
 
     printWindow.document.write(htmlContent);
     printWindow.document.close();
+    finishPrintWindow(printWindow);
   };
 
   const handlePrint = () => {
@@ -1047,7 +1049,9 @@ export default function TemplatesTab() {
   };
 
   return (
-    <div className="space-y-8" id="templates-tab">
+    <div className="space-y-5" id="templates-tab">
+      <OfficialCourtFormsGuide />
+      <OfficialCourtFormsGuideBatch2 />
       {/* Handover Alert Banner */}
       {handoverDocName && (
         <div className="bg-emerald-50 border border-emerald-200 p-4.5 rounded-xl flex items-center justify-between gap-4 animate-fade-in text-left no-print shadow-3xs">

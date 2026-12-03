@@ -1,0 +1,39 @@
+{
+  "name": "cyfsa-analyzer-queue-consumer",
+  "main": "workers/staging-job-service-entrypoint.js",
+  "compatibility_date": "2026-11-04",
+  // No "limits.cpu_ms": the account is on the Workers Free plan, which rejects CPU limits (API code 100328, 2026-11-29).
+  // Upgrading to Workers Paid (owner decision) and restoring "cpu_ms": 30000 is the fix for exceededCpu kills.
+  "workers_dev": false,
+  "preview_urls": false,
+  "keep_vars": true,
+  "vars": {
+    "ANALYZER_JOBS_QUEUE_NAME": "cyfsa-staging-analyzer-jobs",
+    "ANALYZER_JOBS_DLQ_NAME": "cyfsa-staging-analyzer-dead-letter",
+    "ANALYZER_ENABLED": "true",
+    "FIREBASE_PROJECT_ID": "gen-lang-client-0105737183",
+    "STAGING_SUPABASE_URL": "https://nxfhvebzzobegubefcda.supabase.co/",
+    "ANTHROPIC_QUICK_MODEL": "claude-sonnet-5",
+    "ANTHROPIC_FORENSIC_MODEL": "claude-opus-5",
+    "QUICK_ANALYSIS_BUDGET_MS": "100000",
+    "FORENSIC_ANALYSIS_BUDGET_MS": "180000",
+    // Forensic output stays "standard": Stage 2 (2026-11-29, REAL) found compact missed one more issue per run than standard and
+    // produced one unverified quote; the split/light configuration missed the central allegation once. Not qualified for production.
+    "ANALYZER_JOB_CHECKPOINTS": "on",
+    "ANALYZER_MAX_JOB_CLAIMS": "4"
+  },
+  "queues": {
+    "producers": [
+      {
+        "binding": "ANALYZER_JOBS_REQUEUE",
+        "queue": "cyfsa-staging-analyzer-jobs"
+      }
+    ]
+  },
+  "observability": {
+    "enabled": true,
+    "traces": {
+      "enabled": true
+    }
+  }
+}
