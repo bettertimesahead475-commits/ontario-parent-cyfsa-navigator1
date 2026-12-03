@@ -254,6 +254,38 @@ function headingFor(flag: Loose, index: number): { heading: string; rank: number
   return HEADING_BY_CATEGORY[key] ?? { heading: `Point ${index + 1}`, rank: 3 };
 }
 
+/**
+ * Plain-language glosses for legal terms a parent may not know. Each gloss is a general explanation of the word,
+ * not a statement of law. The first use in each text gets the gloss; the wording of the record is never changed.
+ */
+const PLAIN_GLOSSARY: { pattern: RegExp; gloss: string }[] = [
+  { pattern: /\bhearsay\b/i, gloss: "a statement repeated by someone who did not see or hear the event themselves" },
+  { pattern: /\baffidavit\b/i, gloss: "a written statement that the person signs under oath or affirmation" },
+  { pattern: /\badjournment\b/i, gloss: "a postponement of a court date" },
+  { pattern: /\binterim\b/i, gloss: "temporary, until a final decision is made" },
+  { pattern: /\bdisclosure\b/i, gloss: "the sharing of records and documents between the parties" },
+  { pattern: /\badmissib/i, gloss: "whether a court may accept a piece of evidence" },
+  { pattern: /\bcorroborat/i, gloss: "to support with independent evidence" },
+  { pattern: /\bex parte\b/i, gloss: "a hearing where only one side is present" },
+  { pattern: /\bendorsement\b/i, gloss: "a short note the judge writes on a court document" },
+  { pattern: /\bCharter\b/, gloss: "the Canadian Charter of Rights and Freedoms" },
+  { pattern: /\bstatutory\b/i, gloss: "set out in a law" },
+];
+
+/** Adds a plain gloss after the first use of each glossed term. Text that already explains a term is left unchanged. */
+export function explainLegalTerms(value: string): string {
+  let out = value;
+  for (const { pattern, gloss } of PLAIN_GLOSSARY) {
+    const match = pattern.exec(out);
+    if (!match) continue;
+    const end = match.index + match[0].length;
+    // Already followed by a parenthesis, a dash, or "means": the text explains the term itself.
+    if (/^\s*(\(|—|–|means\b)/.test(out.slice(end, end + 12))) continue;
+    out = `${out.slice(0, end)} (${gloss})${out.slice(end)}`;
+  }
+  return out;
+}
+
 function findingView(flag: Loose, index: number): ParentFindingView {
   const quote = text(flag.phraseDetected);
   return {
@@ -263,13 +295,13 @@ function findingView(flag: Loose, index: number): ParentFindingView {
     severityLabel: "",
     whatHappened: quote ? quoteSentence(effectiveQuoteStatus(flag), quote) + warningSuffix(flag) : "The record quote for this point was not found.",
     // The analyzer's explanation says what the quoted passage means and why it matters, in plain words.
-    // It is shown as written; the parent still checks the quote and the location.
-    whyItMatters: text(flag.explanation) || CHECK_QUESTION,
-    whatTheLawSays: lawWithStatus(flag),
+    // It is shown as written, with plain glosses for legal terms; the parent still checks the quote and the location.
+    whyItMatters: explainLegalTerms(text(flag.explanation) || CHECK_QUESTION),
+    whatTheLawSays: explainLegalTerms(lawWithStatus(flag)),
     whatCourtsHaveSaid: CASE_LAW_LIMITATION,
-    whatIsUnknown: text(flag.verifyRequirement),
+    whatIsUnknown: explainLegalTerms(text(flag.verifyRequirement)),
     secondReview: secondReviewLine(flag),
-    whatYouCanDo: text(flag.parentActionStep),
+    whatYouCanDo: explainLegalTerms(text(flag.parentActionStep)),
     evidenceDetail: {
       quote,
       location: locationText(flag),
@@ -359,7 +391,8 @@ export function buildParentReportView(report: Loose): ParentReportView {
   ];
 
   return {
-    summary,
+    // Plain glosses go on the analyzer's own prose (what happened, rights raised). Lists of quoted claims are left as written.
+    summary: summary.map((section, i) => (i === 1 || i === 3 ? { ...section, body: explainLegalTerms(section.body) } : section)),
     // Rights, procedure and authority points first; weaker or second-hand points after. Order is stable within a rank.
     findings: redFlags
       .map((flag, i) => ({ flag, i, rank: headingFor(flag, i).rank }))
