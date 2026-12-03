@@ -171,6 +171,11 @@ const CYFSA_SEC_RE =
 const RULE_RE = /\bRule\s*(\d+(?:\(\d+\))?)/gi;
 const CASE_CIT_RE = /\b(\d{4}\s+(?:SCC|ONCA|ONSC|ONCJ)\s+\d+|\[\d{4}\]\s+\d+\s+S\.C\.R\.\s+\d+)\b/g;
 
+/** Sorts in code-point order, matching Python's sorted(). localeCompare would give a different order. */
+function sortByCodeUnit(values: Iterable<string>): string[] {
+  return [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+}
+
 /**
  * Mirrors CitationVerifier.check_user_or_draft_citations(). Returns sorted, de-duplicated
  * verified and unverified lists.
@@ -212,7 +217,7 @@ export function checkCitations(
   }
 
   return {
-    verified: [...new Set(verified)].sort(),
-    unverified: [...new Set(unverified)].sort(),
+    verified: sortByCodeUnit(new Set(verified)),
+    unverified: sortByCodeUnit(new Set(unverified)),
   };
 }

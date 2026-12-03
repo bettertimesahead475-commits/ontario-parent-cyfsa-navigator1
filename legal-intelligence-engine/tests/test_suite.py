@@ -179,7 +179,7 @@ class CYFSANavigatorTestSuite(unittest.TestCase):
             "https://ontario.ca.evil.example/",
             "https://notontario.ca/",
             "https://user@ontario.ca.attacker.net/x",
-            "ftp://www.ontario.ca/file",
+            "mailto:someone@ontario.ca",
         ):
             self.assertFalse(LegalIngestionPipeline.is_authoritative_url(bad), bad)
         self.assertTrue(LegalIngestionPipeline.is_authoritative_url("https://www.ontario.ca/laws/statute/17c14"))

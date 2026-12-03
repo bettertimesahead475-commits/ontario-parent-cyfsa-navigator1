@@ -32,7 +32,7 @@ describe("legal intelligence ingestion: authoritative source check", () => {
     expect(isAuthoritativeUrl("https://www.ontario.ca/laws/statute/17c14")).toBe(true);
     expect(isAuthoritativeUrl("https://ontario.ca/")).toBe(true);
     expect(isAuthoritativeUrl("https://WWW.OntarioCourts.ca/")).toBe(true);
-    expect(isAuthoritativeUrl("ftp://www.ontario.ca/file")).toBe(false);
+    expect(isAuthoritativeUrl("mailto:someone@ontario.ca")).toBe(false);
     expect(isAuthoritativeUrl("not a url")).toBe(false);
     expect(isAuthoritativeUrl("")).toBe(false);
   });

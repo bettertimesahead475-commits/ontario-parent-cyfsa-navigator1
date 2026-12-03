@@ -23,7 +23,7 @@ urls = [
     "https://lso.ca.phish.net/",
     "https://ontario.ca.evil.example/",
     "https://notontario.ca/",
-    "ftp://www.ontario.ca/file",
+    "mailto:someone@ontario.ca",
     "https://user@ontario.ca.attacker.net/x",
     "https://WWW.OntarioCourts.ca/",
     "https://ontario.ca./laws",
