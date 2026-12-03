@@ -1,26 +1,29 @@
 /**
- * Cloudflare staging-only Supabase reachability diagnostic.
+ * Cloudflare Supabase reachability diagnostic (staging by default).
  *
  * Deliberately checks the Supabase Auth health endpoint, NOT database access.
  * Never sends API keys, Firebase tokens, cookies, or user data.
  * A successful result is NOT evidence that Postgres/RLS/credits work.
- * Redeploy after configuring STAGING_SUPABASE_URL in Pages environment.
+ * The project is chosen by APP_ENVIRONMENT (see _supabase-target.ts).
+ * Redeploy after configuring the Supabase URL for the active environment.
  */
-interface Env {
-  STAGING_SUPABASE_URL?: string;
-}
-const EXPECTED_STAGING_HOST = 'nxfhvebzzobegubefcda.supabase.co';
+import { resolveSupabaseTarget, PRODUCTION_SUPABASE_ORIGIN, STAGING_SUPABASE_ORIGIN, type SupabaseTargetEnv } from './_supabase-target';
+
+type Env = SupabaseTargetEnv;
 const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+
 export const onRequestGet = async ({ env }: { env: Env }): Promise<Response> => {
-  if (!env.STAGING_SUPABASE_URL) {
+  const target = resolveSupabaseTarget(env);
+  if (!target.url) {
     return Response.json({ reachable: false, code: 'STAGING_SUPABASE_NOT_CONFIGURED', databaseVerified: false }, { status: 503, headers });
   }
+  const expectedHost = new URL(target.environment === 'production' ? PRODUCTION_SUPABASE_ORIGIN : STAGING_SUPABASE_ORIGIN).hostname;
   let base: URL;
   try {
-    base = new URL(env.STAGING_SUPABASE_URL);
-    if (base.protocol !== 'https:' || base.hostname !== EXPECTED_STAGING_HOST ||
+    base = new URL(target.url);
+    if (base.protocol !== 'https:' || base.hostname !== expectedHost ||
         base.pathname !== '/' || base.search || base.hash || base.username || base.password || base.port) {
-      throw new Error('Unexpected staging Supabase URL');
+      throw new Error('Unexpected Supabase URL for this environment');
     }
   } catch {
     return Response.json({ reachable: false, code: 'STAGING_SUPABASE_URL_REJECTED', databaseVerified: false }, { status: 503, headers });

@@ -6,6 +6,8 @@ export async function executeStagingJob(env: ConsumerEnv, body: unknown, attempt
   // The staging RPC entrypoint bypasses consumer.queue(), so it must enforce
   // the same fail-closed switch before any claim, credit change, or AI request.
   // The relay retries rejected deliveries without acknowledging them.
+  // This entrypoint is staging-only. It must never run in a production deployment, whatever the Supabase variables say.
+  if (env.APP_ENVIRONMENT === 'production') throw new Error('Staging analyzer execution is not permitted in production');
   if (env.ANALYZER_ENABLED !== 'true') throw new Error('Staging analyzer execution is disabled');
   if (new URL(env.STAGING_SUPABASE_URL || 'https://unconfigured.invalid').origin !== STAGING_DATABASE_ORIGIN) throw new Error('Staging database isolation check failed');
   if (!env.ANTHROPIC_API_KEY || !env.STAGING_SUPABASE_SERVICE_ROLE_KEY) throw new Error('Staging execution credentials missing');

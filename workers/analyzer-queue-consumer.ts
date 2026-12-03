@@ -1,4 +1,5 @@
 import { handleAnalyzeRequest, type AnalyzerEnv } from '../functions/api/analyze';
+import { withResolvedSupabaseTarget } from '../functions/api/_supabase-target';
 import {
   claimDurableJob,
   completeRecoveredJob,
@@ -448,18 +449,20 @@ async function processDeadLetter(message: QueueMessageLike, env: ConsumerEnv): P
 }
 
 const consumer = {
-  async queue(batch: QueueBatchLike, env: ConsumerEnv): Promise<void> {
-    const primary = env.ANALYZER_JOBS_QUEUE_NAME || 'cyfsa-analyzer-jobs';
-    const dlq = env.ANALYZER_JOBS_DLQ_NAME || 'cyfsa-analyzer-dead-letter';
+  async queue(batch: QueueBatchLike, rawEnv: ConsumerEnv): Promise<void> {
+    const primary = rawEnv.ANALYZER_JOBS_QUEUE_NAME || 'cyfsa-analyzer-jobs';
+    const dlq = rawEnv.ANALYZER_JOBS_DLQ_NAME || 'cyfsa-analyzer-dead-letter';
     if (batch.queue !== primary && batch.queue !== dlq) throw new Error('Unexpected analyzer queue');
     // An explicitly enabled deployment alone may claim jobs; preflight and missing flags must not claim jobs, recover reports, or mutate
     // credits, including on dead-letter deliveries. Leave messages for a later run.
-    if (env.ANALYZER_ENABLED !== 'true') {
+    if (rawEnv.ANALYZER_ENABLED !== 'true') {
       for (const message of batch.messages) message.retry({ delaySeconds: RETRY_MAX_SECONDS });
       return;
     }
+    // Per-environment Supabase binding: APP_ENVIRONMENT=production routes every downstream reader to the production project.
+    const env = withResolvedSupabaseTarget(rawEnv);
     for (const message of batch.messages) {
-      if (batch.queue === (env.ANALYZER_JOBS_DLQ_NAME || 'cyfsa-analyzer-dead-letter')) await processDeadLetter(message, env);
+      if (batch.queue === dlq) await processDeadLetter(message, env);
       else await processJob(message, env);
     }
   },
