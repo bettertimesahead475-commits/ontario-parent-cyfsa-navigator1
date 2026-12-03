@@ -4,7 +4,6 @@ from pathlib import Path
 from typing import Any, Dict
 
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 
 from src.deadlines.calculator import DeadlineCalculator
@@ -18,7 +17,6 @@ BASE_DIR = Path(__file__).resolve().parents[2]
 DB_PATH = BASE_DIR / "data" / "cyfsa_kb.sqlite3"
 INVENTORY_PATH = BASE_DIR / "data" / "legal_authority_inventory.json"
 CORPUS_PATH = BASE_DIR / "data" / "seed_corpus.json"
-WEB_INDEX = BASE_DIR / "web" / "index.html"
 
 store = LegalKnowledgeStore(DB_PATH)
 store.load_from_json(INVENTORY_PATH, CORPUS_PATH)
@@ -40,15 +38,6 @@ class LearningSubmission(BaseModel):
     proposed_text: str
     source_url: str
     effective_date: str
-
-
-@app.get("/", response_class=HTMLResponse)
-def index() -> FileResponse:
-    # Serve the bundled static prototype page as a file. It is never built from request
-    # data, and it is not part of the Navigator app.
-    if not WEB_INDEX.is_file():
-        raise HTTPException(status_code=404, detail="UI not found.")
-    return FileResponse(WEB_INDEX, media_type="text/html; charset=utf-8")
 
 
 @app.get("/api/health")
