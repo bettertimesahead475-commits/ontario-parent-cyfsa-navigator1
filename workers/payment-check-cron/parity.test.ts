@@ -21,7 +21,7 @@ interface Harness {
   mails: { subject: string; text: string }[];
   smtpConfigured: boolean;
   mailFails: boolean;
-  addLabel: ReturnType<typeof vi.fn>;
+  addLabel: (m: string, l: string) => Promise<void>;
   approvePayment: ReturnType<typeof vi.fn>;
   activateTrustBasedPayment: ReturnType<typeof vi.fn>;
 }
@@ -31,7 +31,7 @@ beforeEach(() => {
   h = {
     messages: [], bodies: {}, processed: new Set(), stale: [], staleAlerted: new Set(), inserted: [],
     staleInserted: [], mails: [], smtpConfigured: true, mailFails: false,
-    addLabel: vi.fn(async () => undefined),
+    addLabel: vi.fn(async (_m: string, _l: string) => undefined),
     approvePayment: vi.fn(), activateTrustBasedPayment: vi.fn(),
   };
 });
@@ -46,7 +46,7 @@ function ports(): ScanPorts {
     },
     listLabels: async () => [{ id: "label-1", name: "CYFSA-Navigator-Processed" }],
     createLabel: async () => "label-new",
-    addLabel: async (m: string, l: string) => { await h.addLabel(m, l); },
+    addLabel: (m: string, l: string) => h.addLabel(m, l),
   };
   const db: PaymentDbPort = {
     isMessageProcessed: async (id) => h.processed.has(id),
