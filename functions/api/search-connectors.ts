@@ -5,11 +5,11 @@
  * anonymous), the query is capped at 2000 characters, and the response is the model text plus the fixed disclaimer.
  * The system instruction is copied verbatim; api/search-connectors.test.ts checks it against api/_server.ts.
  *
- * Not ported yet: the Express per-IP aiCostLimiter (20 calls / 15 min). Pages has no shared limiter wired here. Until one is
- * added, this route relies on the paid-session gate alone. Tracked as a follow-up in the PR.
+ * Rate limit: Express aiCostLimiter (20 calls / 15 min per IP), checked before the session gate as in Express.
  */
 import { requirePortSession, isPortSessionError, type PortAuthEnv, type PortAuthDeps } from './_express-port-auth';
 import { generateGemini, type GeminiEnv } from './_gemini';
+import { rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse, AI_COST_RATE_LIMIT } from './_rate-limit';
 
 export type SearchConnectorsEnv = PortAuthEnv & GeminiEnv & { GEMINI_CONCEPT_MODEL?: string };
 
@@ -33,6 +33,7 @@ For any other section number, including s.70, s.81, and CLRA s.8(1), say the gen
 
 export interface SearchConnectorsDeps extends PortAuthDeps {
   generate?: (env: GeminiEnv, model: string, body: Record<string, unknown>) => Promise<{ text: string }>;
+  now?: () => number;
 }
 
 const json = (body: unknown, status = 200) =>
@@ -40,6 +41,8 @@ const json = (body: unknown, status = 200) =>
 
 export async function handleSearchConnectors(request: Request, env: SearchConnectorsEnv, deps: SearchConnectorsDeps = {}): Promise<Response> {
   const fetcher = deps.fetcher || fetch;
+  const retry = rateLimitRetryAfter('aiCost', rateLimitSubject(request), AI_COST_RATE_LIMIT, deps.now ? deps.now() : Date.now());
+  if (retry) return rateLimitedResponse(retry);
   const session = await requirePortSession(request, env, {}, { ...deps, fetcher });
   if (isPortSessionError(session)) return session;
 

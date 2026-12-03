@@ -13,7 +13,9 @@ import { SESSION_REQUIRED_MESSAGE, CASE_ACCESS_REQUIRED_MESSAGE } from '../funct
 
 // The Express source keeps escaped quotes as \\" inside its template literals. The runtime string holds \" once, so
 // undo one layer of escaping before comparing.
-const expressSource = readFileSync(resolve(__dirname, './_server.ts'), 'utf8').replace(/\\\\/g, '\\');
+const expressSource = readFileSync(resolve(__dirname, './_server.ts'), 'utf8')
+  .replace(/\\\\/g, '\\')
+  .replace(/\\`/g, '`');
 const SESSION_ID = '0f8e6f0e-1111-4a4b-9c3d-123456789abc';
 const SESSION_HEADER = { 'x-ps-session': SESSION_ID };
 

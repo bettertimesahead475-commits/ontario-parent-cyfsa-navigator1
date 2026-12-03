@@ -11,7 +11,9 @@
 import { verifyFirebaseRequest } from './_auth-check';
 import { readVerifiedPaidSession, type SupabaseStagingConfig } from './_supabase-paid-session';
 import { extractSessionId } from './analyze';
+import { normalizeApiKey } from './_supabase-key';
 import { isCaseAccessTier } from '../../api/services/tierTypes';
+import { AnalyzerError, formatAnalyzerErrorResponse } from '../../api/services/analyzerErrors';
 
 export const SESSION_REQUIRED_MESSAGE =
   'This feature requires an active paid plan. Activate your access code (or upgrade) on the Membership page.';
@@ -89,3 +91,85 @@ export async function requirePortSession(
 }
 
 export const isPortSessionError = (value: VerifiedPortSession | Response): value is Response => value instanceof Response;
+
+/** Same error mapping as the Express handleAIError: the shared analyzer taxonomy, plus isRateLimit on rate limits. */
+export function aiErrorResponse(error: unknown): Response {
+  const formatted = formatAnalyzerErrorResponse(error);
+  return Response.json(
+    {
+      code: formatted.code,
+      error: formatted.error,
+      retryable: formatted.retryable,
+      ...(formatted.code === 'AI_RATE_LIMITED' ? { isRateLimit: true } : {}),
+    },
+    { status: formatted.statusCode, headers: noStore },
+  );
+}
+
+export { AnalyzerError };
+
+/**
+ * Express allowFreeToolUse, ported. Order and outcomes match the Express function:
+ *  1. A verified Firebase identity with a paid session bound to it is allowed (paid users never use the free table).
+ *  2. No verified identity: 401 SIGN_IN_REQUIRED.
+ *  3. Otherwise one free use per tool per email (or uid when there is no email). The insert is unique on (email, tool).
+ *     A conflict falls through to the paid-session gate. A store error falls through when a session header is present
+ *     and fails closed with 503 otherwise.
+ */
+export async function allowFreeToolUse(
+  request: Request,
+  env: PortAuthEnv,
+  tool: 'extract-evidence',
+  deps: PortAuthDeps & { consumeFreeUse?: (key: string, tool: string) => Promise<'granted' | 'used'> } = {},
+): Promise<{ ok: true } | Response> {
+  const fetcher = deps.fetcher || fetch;
+  const auth = await (deps.authenticate || verifyFirebaseRequest)(request, env as never);
+  if (auth.status === 'unavailable') {
+    return errorResponse(503, { code: 'USAGE_SERVICE_TEMPORARILY_UNAVAILABLE', error: ACCESS_CHECK_UNAVAILABLE_MESSAGE, retryable: true });
+  }
+  const sessionId = extractSessionId(request.headers.get('x-ps-session'));
+  if (auth.status === 'verified' && sessionId) {
+    const paid = await (deps.readPaidSession || readVerifiedPaidSession)(env, auth.uid, sessionId, fetcher);
+    if (paid.status === 'unavailable') {
+      return errorResponse(503, { code: 'USAGE_SERVICE_TEMPORARILY_UNAVAILABLE', error: ACCESS_CHECK_UNAVAILABLE_MESSAGE, retryable: true });
+    }
+    if (paid.status === 'verified') return { ok: true };
+  }
+  if (auth.status !== 'verified') {
+    return errorResponse(401, { error: 'Please sign in to use this tool.', code: 'SIGN_IN_REQUIRED' });
+  }
+  try {
+    const key = (auth.email || auth.uid).toLowerCase().trim();
+    const outcome = await (deps.consumeFreeUse || ((k: string, t: string) => consumeFreeToolUse(env, k, t, fetcher)))(key, tool);
+    if (outcome === 'granted') return { ok: true };
+  } catch {
+    // Fail closed: with no session header there is nothing else to check. With one, the paid gate below decides.
+    if (!sessionId) return errorResponse(503, { code: 'USAGE_SERVICE_TEMPORARILY_UNAVAILABLE', error: ACCESS_CHECK_UNAVAILABLE_MESSAGE, retryable: true });
+  }
+  const gated = await requirePortSession(request, env, {}, { ...deps, fetcher, authenticate: async () => auth });
+  return isPortSessionError(gated) ? gated : { ok: true };
+}
+
+/**
+ * Inserts the free use row. 'used' means the unique (email, tool) row already exists. Any other failure throws so the
+ * caller fails closed. PostgREST reports a unique violation as 409 with code 23505.
+ */
+export async function consumeFreeToolUse(
+  env: PortAuthEnv,
+  email: string,
+  tool: string,
+  fetcher: typeof fetch = fetch,
+): Promise<'granted' | 'used'> {
+  const key = env.STAGING_SUPABASE_SERVICE_ROLE_KEY ? normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) : null;
+  if (!env.STAGING_SUPABASE_URL || !key) throw new Error('free tool store not configured');
+  const res = await fetcher(new URL('/rest/v1/free_tool_usage', env.STAGING_SUPABASE_URL).toString(), {
+    method: 'POST',
+    headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+    body: JSON.stringify({ email, tool }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(8000),
+  });
+  if (res.ok) return 'granted';
+  if (res.status === 409) return 'used';
+  throw new Error('free tool store unavailable');
+}
