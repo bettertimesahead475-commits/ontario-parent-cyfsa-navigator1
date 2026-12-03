@@ -74,6 +74,7 @@ import {
 import { getUserKey } from "../utils/storage";
 import { normalizeAnalysisReport } from "../utils/analysisReport";
 import { ReportSections } from "./ReportSections";
+import { FoldableSection } from "./FoldableSection";
 import { REPORT_SECTIONS_UI_ENABLED, COURT_PREP_UI_ENABLED, PARENT_QA_UI_ENABLED, PARENT_REPORT_UI_ENABLED } from "../config/featureFlags";
 import { renderParentReportHtml } from "../utils/parentReportPdf";
 import { BUNDLED_STATUTE_ENTRIES, STATUTE_ROOT_URL, statuteDetailsFor } from "../utils/statuteReference";
@@ -268,40 +269,10 @@ export default function DocumentAnalyzerTab() {
   })();
 
   // Foldable Section component
-  const FoldableSection = ({ title, icon, count, isOpen, onToggle, children }: any) => (
-    <div className="border border-slate-300 rounded-xl overflow-hidden mb-5 bg-white shadow-sm">
-      <button
-        onClick={onToggle}
-        className="w-full p-5 bg-slate-50 flex items-center justify-between hover:bg-slate-100 transition-colors text-left"
-      >
-        <h5 className="font-display font-bold text-gray-900 text-sm md:text-base tracking-wide flex items-center gap-2 text-slate-800">
-          {icon} {title} {count !== undefined && `(${count})`}
-        </h5>
-        {isOpen ? <ChevronDown className="w-4 h-4 text-slate-500" /> : <ChevronRight className="w-4 h-4 text-slate-500" />}
-      </button>
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-          >
-            <div className="p-5 md:p-6 text-[15px] md:text-base leading-7 text-slate-800 space-y-4">{children}</div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
 
-  // Findings sections start collapsed so the results page stays short. Their content stays in the report and
-  // expands on click; nothing is removed from the analysis.
+  // Findings start collapsed so the results page stays short. The content stays in the page and expands on click.
   const [openReportSections, setOpenReportSections] = useState({
     redFlags: false,
-    timeline: false,
-    thresholds: false,
-    verification: false,
-    missing: false,
-    questions: false
   });
   const [factCheckEnabled, setFactCheckEnabled] = useState(false);
 
