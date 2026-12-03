@@ -5,6 +5,7 @@ describe('Cloudflare Staging Health & Readiness Endpoint (/api/_status)', () => 
   it('returns minimal public status without leaking infrastructure details', async () => {
     const request = new Request('https://staging.example/api/_status', { method: 'GET' });
     const env: StatusEnv = {
+      APP_ENVIRONMENT: 'staging',
       ANALYZER_ENABLED: 'false',
       STAGING_SUPABASE_URL: 'https://nxfhvebzzobegubefcda.supabase.co',
       STAGING_SUPABASE_SERVICE_ROLE_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIiwic3ludGhldGljIjp0cnVlfQ.c3ludGhldGljLXNpZ25hdHVyZS1mb3ItdGVzdHM',
@@ -28,6 +29,13 @@ describe('Cloudflare Staging Health & Readiness Endpoint (/api/_status)', () => 
     expect(JSON.stringify(json)).not.toContain('secret');
   });
 
+  it('reports unconfigured, not staging, when APP_ENVIRONMENT is unset', async () => {
+    const request = new Request('https://example.test/api/_status', { method: 'GET' });
+    const response = await onRequestGet({ request, env: {} });
+    const json = await response.json();
+    expect(json.environment).toBe('unconfigured');
+  });
+
   it('returns structured diagnostic matrix for authorized admin requests', async () => {
     const adminSecret = 'admin-secret-token-xyz';
     const request = new Request('https://staging.example/api/_status', {
@@ -38,6 +46,7 @@ describe('Cloudflare Staging Health & Readiness Endpoint (/api/_status)', () => 
     });
 
     const env: StatusEnv = {
+      APP_ENVIRONMENT: 'staging',
       ADMIN_SECRET: adminSecret,
       ANALYZER_ENABLED: 'true',
       FIREBASE_PROJECT_ID: 'gen-lang-client-0105737183',
