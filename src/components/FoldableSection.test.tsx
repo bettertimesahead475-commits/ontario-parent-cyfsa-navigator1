@@ -43,6 +43,21 @@ describe("FoldableSection", () => {
     expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
+  it("shows the summary line only while collapsed", () => {
+    const { container, rerender } = render(
+      <FoldableSection title="Missing elements" summary="3 missing element(s) to check" isOpen={false} onToggle={() => {}}>
+        <p>{BODY}</p>
+      </FoldableSection>
+    );
+    expect(container.textContent).toContain("3 missing element(s) to check");
+    rerender(
+      <FoldableSection title="Missing elements" summary="3 missing element(s) to check" isOpen={true} onToggle={() => {}}>
+        <p>{BODY}</p>
+      </FoldableSection>
+    );
+    expect(container.querySelector("button")?.textContent).not.toContain("3 missing element(s) to check");
+  });
+
   it("print stylesheet reveals collapsed bodies", () => {
     const css = readFileSync(resolve(__dirname, "../index.css"), "utf8");
     expect(css).toMatch(/@media print\s*\{[\s\S]*\.foldable-body\[hidden\]\s*\{\s*display:\s*block !important;/);
