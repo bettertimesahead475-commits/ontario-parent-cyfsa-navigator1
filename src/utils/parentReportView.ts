@@ -51,7 +51,7 @@ export interface ParentReportView {
 
 const CASE_LAW_LIMITATION =
   "No verified court decision has been attached to this point yet, so this report does not say what courts have decided on it.";
-const UNVERIFIED_CITATION = "Citation unverified. Confirm the exact section with a lawyer before relying on it.";
+const UNVERIFIED_CITATION = "Unverified: we could not confirm this section. Ask a lawyer to check it before you rely on it.";
 
 type Loose = Record<string, any>;
 
@@ -73,7 +73,7 @@ function list(value: unknown): string[] {
 }
 
 const INTERNAL_MATCH_LINE =
-  "Matches the analyzer's internal reference text only. It has not been checked against official e-Laws, and it does not show that this section applies to these facts.";
+  "We found this section in our reference text. We have not yet checked it against the official text, so this does not show that it applies to these facts.";
 
 function citationStatus(flag: Loose): string {
   const status = effectiveCitationStatus(flag);
@@ -94,7 +94,7 @@ const CHECK_QUESTION = "Does the document support this point? Check the quoted w
 function secondReviewLine(item: Loose): string {
   const review = item.forensicVerification;
   return review && typeof review === "object"
-    ? "This point went through an independent second review. Ask your lawyer what that review found."
+    ? "An independent second reviewer checked this point. Ask your lawyer what they found."
     : "This point has not been second-reviewed.";
 }
 
@@ -242,10 +242,10 @@ function locationText(flag: Loose): string {
 
 /** Plain-language headings. Rights and procedure points come first, so the parent sees them before weaker points. */
 const HEADING_BY_CATEGORY: Record<string, { heading: string; rank: number }> = {
-  "procedural defect": { heading: "Possible procedural problem", rank: 0 },
+  "procedural defect": { heading: "Possible problem with the process", rank: 0 },
   "rights omission": { heading: "Possible rights concern", rank: 0 },
-  "authority overreach": { heading: "Possible step beyond the Society's authority", rank: 0 },
-  "unsupported claim": { heading: "Allegation that may not be supported", rank: 1 },
+  "authority overreach": { heading: "Possible step beyond the Society's power", rank: 0 },
+  "unsupported claim": { heading: "A claim that may not be backed up", rank: 1 },
   hearsay: { heading: "Second-hand information", rank: 2 },
 };
 
@@ -259,15 +259,15 @@ function headingFor(flag: Loose, index: number): { heading: string; rank: number
  * not a statement of law. The first use in each text gets the gloss; the wording of the record is never changed.
  */
 const PLAIN_GLOSSARY: { pattern: RegExp; gloss: string }[] = [
-  { pattern: /\bhearsay\b/i, gloss: "a statement repeated by someone who did not see or hear the event themselves" },
-  { pattern: /\baffidavit\b/i, gloss: "a written statement that the person signs under oath or affirmation" },
+  { pattern: /\bhearsay\b/i, gloss: "second-hand: told by someone who did not see it" },
+  { pattern: /\baffidavit\b/i, gloss: "a written statement signed under oath" },
   { pattern: /\badjournment\b/i, gloss: "a postponement of a court date" },
-  { pattern: /\binterim\b/i, gloss: "temporary, until a final decision is made" },
-  { pattern: /\bdisclosure\b/i, gloss: "the sharing of records and documents between the parties" },
-  { pattern: /\badmissib/i, gloss: "whether a court may accept a piece of evidence" },
-  { pattern: /\bcorroborat/i, gloss: "to support with independent evidence" },
-  { pattern: /\bex parte\b/i, gloss: "a hearing where only one side is present" },
-  { pattern: /\bendorsement\b/i, gloss: "a short note the judge writes on a court document" },
+  { pattern: /\binterim\b/i, gloss: "temporary, until a final decision" },
+  { pattern: /\bdisclosure\b/i, gloss: "sharing of records between the parties" },
+  { pattern: /\badmissib/i, gloss: "whether a court may accept evidence" },
+  { pattern: /\bcorroborat/i, gloss: "to back up with independent proof" },
+  { pattern: /\bex parte\b/i, gloss: "a hearing with only one side present" },
+  { pattern: /\bendorsement\b/i, gloss: "a short note a judge writes on a court form" },
   { pattern: /\bCharter\b/, gloss: "the Canadian Charter of Rights and Freedoms" },
   { pattern: /\bstatutory\b/i, gloss: "set out in a law" },
 ];
@@ -318,7 +318,7 @@ function rightsSummary(redFlags: Loose[], charter: string[]): string {
   const raised = redFlags
     .map((flag, i) => ({ flag, rank: headingFor(flag, i).rank, heading: headingFor(flag, i).heading }))
     .filter((x) => x.rank === 0)
-    .map((x) => `${x.heading} at ${text(x.flag.locationInDocument) || "a location not given"}. See the points below.`);
+    .map((x) => `${x.heading} (${text(x.flag.locationInDocument) || "location not given"}). See below.`);
   return [...raised, ...charter.map((issue) => `Raised for a lawyer to check, not a finding: ${issue}`)].join(" ");
 }
 
@@ -362,7 +362,7 @@ export function buildParentReportView(report: Loose): ParentReportView {
           : "This report shows what the document says and what is still unclear. It does not decide who is right.",
     },
     {
-      heading: "4. What rights or legal protections may apply?",
+      heading: "4. What rights might apply to you?",
       // Fast Analysis does not run the rights section, and normalization turns that absence into an empty list.
       // An empty list therefore means "not checked here", not "no rights issues".
       // These are issues the analysis raised for a lawyer to check. They are not findings that a right was breached.
@@ -370,7 +370,7 @@ export function buildParentReportView(report: Loose): ParentReportView {
         || "No rights issues are listed in this report. A full analysis is needed before anyone can say whether rights apply.",
     },
     {
-      heading: "5. Is anything missing or concerning?",
+      heading: "5. What is missing or worrying?",
       // Legal checks are listed separately below the summary, so this paragraph holds only what is missing or conflicting.
       body: [notice, ...gaps, ...missing, ...contradictions].filter(Boolean).length
         ? [notice, ...gaps, ...missing, ...contradictions].filter(Boolean).join(" ")
@@ -383,7 +383,7 @@ export function buildParentReportView(report: Loose): ParentReportView {
         : "Gather the records this document refers to, and keep them in date order.",
     },
     {
-      heading: "7. What should you check before your next court date?",
+      heading: "7. What to check before your next court date",
       body: questions.length
         ? "Take the questions listed at the end of this report to your lawyer or duty counsel. Each one shows what the document says and what is still unknown."
         : "Write down your questions for your lawyer or duty counsel before the date.",

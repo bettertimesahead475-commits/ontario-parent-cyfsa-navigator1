@@ -58,7 +58,7 @@ describe("synthetic affidavit fixture", () => {
     expect(view.findings).toHaveLength(6);
     const headings = view.findings.map((f) => f.heading);
     expect(headings.slice(0, 3)).toEqual([
-      "Possible procedural problem",
+      "Possible problem with the process",
       "Possible rights concern",
       "Possible rights concern",
     ]);
@@ -90,7 +90,7 @@ describe("synthetic affidavit fixture", () => {
   it("the rights summary names the rights points instead of saying none were raised", () => {
     const view = buildParentReportView(verifiedReport());
     const rights = view.summary.find((p) => p.heading.startsWith("4."))!;
-    expect(rights.body).toMatch(/Possible procedural problem/);
+    expect(rights.body).toMatch(/Possible problem with the process/);
     expect(rights.body).not.toMatch(/No rights issues are listed/);
   });
 
@@ -103,7 +103,7 @@ describe("synthetic affidavit fixture", () => {
   it("writes the parent-facing HTML the customer receives", () => {
     const report = verifiedReport();
     const body = renderToStaticMarkup(React.createElement(ParentReportSection, { report, enabled: true }));
-    expect(body).toContain("Possible procedural problem");
+    expect(body).toContain("Possible problem with the process");
     expect(body).toContain("The record says");
     const outDir = resolve(dir, "output");
     mkdirSync(outDir, { recursive: true });

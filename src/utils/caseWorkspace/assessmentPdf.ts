@@ -8,7 +8,9 @@
  */
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
-import { ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, type CaseAssessmentView } from "./assessmentExport";
+import {
+  ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, PARENT_ASSESSMENT_DISCLAIMER, PARENT_ASSESSMENT_TITLE, PARENT_CASE_ASSESSMENT_LABELS, type CaseAssessmentView,
+} from "./assessmentExport";
 
 const PAGE_W = 595;
 const PAGE_H = 842;
@@ -81,7 +83,7 @@ export async function renderCaseAssessmentPdf(
 ): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
   doc.registerFontkit(fontkit);
-  doc.setTitle(kind === "parent" ? "Case assessment: parent view" : "Case assessment: professional brief");
+  doc.setTitle(kind === "parent" ? PARENT_ASSESSMENT_TITLE : "Case assessment: professional brief");
   doc.setProducer("CYFSA Navigator");
   doc.setLanguage("en-CA");
   const font = await doc.embedFont(fonts.regular, { subset: true });
@@ -107,7 +109,7 @@ export async function renderCaseAssessmentPdf(
     y -= after;
   };
 
-  write(kind === "parent" ? "Case assessment: parent view" : "Case assessment: professional brief", 16, bold, 0, 8);
+  write(kind === "parent" ? PARENT_ASSESSMENT_TITLE : "Case assessment: professional brief", 16, bold, 0, 8);
   write(`Saved ${view.createdAt}. Sources reviewed: ${view.sourceCount}.`, 10);
   if (view.documentsWithoutText.length) write(`Not included (no readable text): ${view.documentsWithoutText.join(", ")}.`, 10);
   if (view.unpaginated.length) write(`Page numbers unavailable for: ${view.unpaginated.join(", ")}. Shown as page 1.`, 10);
@@ -115,7 +117,7 @@ export async function renderCaseAssessmentPdf(
 
   if (kind === "parent") {
     for (const section of view.parent.sections) {
-      write(CASE_ASSESSMENT_LABELS[section.category], 12, bold, 0, 4);
+      write(PARENT_CASE_ASSESSMENT_LABELS[section.category], 12, bold, 0, 4);
       for (const e of section.entries) {
         write(`- ${e.text} (${e.basis})`, 10, font, 10, 1);
         write(e.references.join("; "), 8, font, 22, 6);
@@ -138,7 +140,7 @@ export async function renderCaseAssessmentPdf(
   }
 
   y -= 8;
-  write(ASSESSMENT_DISCLAIMER, 9);
+  write(kind === "parent" ? PARENT_ASSESSMENT_DISCLAIMER : ASSESSMENT_DISCLAIMER, 9);
 
   // Every page carries the same footer: the report's own page numbers, so a printed copy can be checked page by page.
   // These numbers refer to this PDF, not to the source documents' page numbers, which are cited in the body.

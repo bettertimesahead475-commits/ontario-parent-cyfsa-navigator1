@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ASSESSMENT_DISCLAIMER, renderCaseAssessmentHtml, type CaseAssessmentView } from "./assessmentExport";
+import { ASSESSMENT_DISCLAIMER, PARENT_ASSESSMENT_DISCLAIMER, renderCaseAssessmentHtml, type CaseAssessmentView } from "./assessmentExport";
 
 const VIEW: CaseAssessmentView = {
   createdAt: "2026-12-01T10:00:00.000Z",
@@ -36,7 +36,8 @@ describe("renderCaseAssessmentHtml", () => {
     expect(html).toContain("Sources reviewed: 2.");
     expect(html).toContain("Not included (no readable text): Scanned letter.pdf.");
     expect(html).toContain("Page numbers unavailable for: Synthetic letter.txt. Shown as page 1.");
-    expect(html).toContain(ASSESSMENT_DISCLAIMER);
+    expect(html).toContain(PARENT_ASSESSMENT_DISCLAIMER);
+    expect(renderCaseAssessmentHtml(VIEW, "professional")).toContain(ASSESSMENT_DISCLAIMER);
   });
 
   it("gives the professional brief its quotation and source references, escaped", () => {

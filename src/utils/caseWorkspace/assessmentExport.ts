@@ -38,6 +38,34 @@ export const CASE_ASSESSMENT_LABELS: Record<CategoryKey, string> = {
 export const ASSESSMENT_DISCLAIMER =
   "Educational preparation for counsel. Findings remain preliminary and require source review.";
 
+/** Plain-language section names for the parent view. The professional brief keeps CASE_ASSESSMENT_LABELS. */
+export const PARENT_CASE_ASSESSMENT_LABELS: Record<CategoryKey, string> = {
+  rights_concerns: "Possible rights concerns",
+  procedural_concerns: "Possible problems with the process",
+  contradictions: "Places where documents disagree",
+  date_conflicts: "Dates that do not match",
+  changed_allegations: "Claims that changed over time",
+  unsupported_claims: "Claims with no stated proof",
+  court_orders: "Court orders",
+  outstanding_requirements: "What is still needed",
+  missing_evidence: "Records that are missing",
+  supporting_evidence: "Evidence that supports the claims",
+  evidence_to_address: "Evidence you may need to respond to",
+  allegations: "Claims made against you",
+  disputed_statements: "Statements that are disputed",
+  verified_facts: "Facts the documents state",
+  judicial_findings: "What a judge has decided",
+  legal_concerns: "Possible legal issues to check",
+  counsel_questions: "Questions for your lawyer",
+  next_steps: "Next steps",
+};
+
+export const PARENT_ASSESSMENT_TITLE = "Your case summary";
+
+/** Parent-facing disclaimer. Same meaning as ASSESSMENT_DISCLAIMER, in everyday words. */
+export const PARENT_ASSESSMENT_DISCLAIMER =
+  "This is general information to help you prepare. It is not legal advice. The points are preliminary, so check each one with your lawyer.";
+
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
 
 function header(view: CaseAssessmentView, title: string): string {
@@ -51,10 +79,10 @@ ${notes.map(n => `<p>${escapeHtml(n)}</p>`).join("\n")}`;
 
 function parentHtml(view: CaseAssessmentView): string {
   const body = view.parent.sections.map(section => `<section>
-<h2>${escapeHtml(CASE_ASSESSMENT_LABELS[section.category])}</h2>
+<h2>${escapeHtml(PARENT_CASE_ASSESSMENT_LABELS[section.category])}</h2>
 <ul>${section.entries.map(e => `<li>${escapeHtml(e.text)} <em>${escapeHtml(e.basis)}</em> <span>${e.references.map(escapeHtml).join("; ")}</span></li>`).join("")}</ul>
 </section>`).join("\n");
-  return header(view, "Case assessment: parent view") + "\n" + body;
+  return header(view, PARENT_ASSESSMENT_TITLE) + "\n" + body;
 }
 
 function professionalHtml(view: CaseAssessmentView): string {
@@ -89,7 +117,7 @@ footer { margin-top: 2rem; font-size: 0.9rem; }
 </head>
 <body>
 ${content}
-<footer><p>${escapeHtml(ASSESSMENT_DISCLAIMER)}</p></footer>
+<footer><p>${escapeHtml(kind === "parent" ? PARENT_ASSESSMENT_DISCLAIMER : ASSESSMENT_DISCLAIMER)}</p></footer>
 </body>
 </html>`;
 }

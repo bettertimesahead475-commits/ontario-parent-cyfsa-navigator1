@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { apiFetch } from "../utils/api";
 import {
-  ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, renderCaseAssessmentHtml, type CaseAssessmentView,
+  ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, PARENT_CASE_ASSESSMENT_LABELS, renderCaseAssessmentHtml, type CaseAssessmentView,
 } from "../utils/caseWorkspace/assessmentExport";
 import { loadPdfFonts, renderCaseAssessmentPdf } from "../utils/caseWorkspace/assessmentPdf";
 
@@ -130,7 +130,7 @@ export default function CaseAssessmentPanel({ matterId }: { matterId: string }) 
           </div>
           {mode === "parent" ? view.parent.sections.map(section => (
             <section key={section.category}>
-              <h3 className="font-bold">{CASE_ASSESSMENT_LABELS[section.category]}</h3>
+              <h3 className="font-bold">{PARENT_CASE_ASSESSMENT_LABELS[section.category]}</h3>
               <ul className="list-disc pl-5">
                 {section.entries.map((e, i) => (
                   <li key={i}>{e.text} <em className="text-sm">{e.basis}</em> <span className="text-sm">{e.references.join("; ")}</span></li>

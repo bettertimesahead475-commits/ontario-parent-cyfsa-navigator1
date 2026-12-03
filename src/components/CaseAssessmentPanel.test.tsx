@@ -71,7 +71,7 @@ describe("CaseAssessmentPanel", () => {
     expect(init?.method).toBe("POST");
     expect(JSON.parse(String(init?.body)).requestId).toMatch(/^[0-9a-f-]{36}$/);
     expect(screen.getByText("Synthetic affidavit.txt, page 1, paragraph 2")).toBeTruthy();
-    expect(screen.getByText("Rights concerns")).toBeTruthy();
+    expect(screen.getByText("Possible rights concerns")).toBeTruthy();
   });
 
   it("shows the server's plain message when the paid request is refused, and does not show a result", async () => {

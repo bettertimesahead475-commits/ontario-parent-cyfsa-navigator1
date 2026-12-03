@@ -34,10 +34,10 @@ describe("buildParentReportView", () => {
       "1. What is this document?",
       "2. What happened?",
       "3. What does this mean for you?",
-      "4. What rights or legal protections may apply?",
-      "5. Is anything missing or concerning?",
+      "4. What rights might apply to you?",
+      "5. What is missing or worrying?",
       "6. What can you do to prepare?",
-      "7. What should you check before your next court date?",
+      "7. What to check before your next court date",
     ]);
   });
 
@@ -54,7 +54,7 @@ describe("buildParentReportView", () => {
 
   it("shows unverified citations as unverified in the expandable detail", () => {
     const view = buildParentReportView(REPORT);
-    expect(view.findings[0].evidenceDetail.citationStatus).toMatch(/Citation unverified/);
+    expect(view.findings[0].evidenceDetail.citationStatus).toMatch(/Unverified:/);
   });
 
   it("does not describe a court order as a judgment on the facts", () => {
@@ -200,7 +200,7 @@ describe("buildParentReportView - accuracy of parent-facing claims", () => {
       ...REPORT,
       redFlags: [{ ...REPORT.redFlags[0], forensicVerification: { verdict: "UNSUPPORTED", note: "The quoted finding does not appear in the reasons.", verifiedBy: "Second review" } }],
     });
-    expect(view.findings[0].secondReview).toMatch(/went through an independent second review/);
+    expect(view.findings[0].secondReview).toMatch(/An independent second reviewer checked this point/);
     expect(view.findings[0].secondReview).not.toMatch(/did not find|does not appear|UNSUPPORTED/);
   });
 
@@ -222,7 +222,7 @@ describe("buildParentReportView - accuracy of parent-facing claims", () => {
     });
     expect(view.thresholdChecks[0]).not.toMatch(/Result:|Met\b|The record describes/);
     expect(view.thresholdChecks[0]).toMatch(/Question to check/);
-    expect(view.thresholdChecks[0]).toMatch(/went through an independent second review/);
+    expect(view.thresholdChecks[0]).toMatch(/An independent second reviewer checked this point/);
     expect(view.thresholdChecks[0]).not.toMatch(/overstated|concern, not a confirmed risk/);
   });
 

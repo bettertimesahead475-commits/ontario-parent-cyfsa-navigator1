@@ -30,7 +30,7 @@ describe("parent-facing PDF", () => {
 
   it("puts rights and procedure points before weaker points", () => {
     const html = renderParentReportHtml(verified(), options);
-    expect(html.indexOf("Possible procedural problem")).toBeLessThan(html.indexOf("Second-hand information"));
+    expect(html.indexOf("Possible problem with the process")).toBeLessThan(html.indexOf("Second-hand information"));
   });
 
   it("links each cited CYFSA section to the official consolidation", () => {
@@ -64,7 +64,7 @@ describe("parent-facing PDF", () => {
   it("a Quick Review gives the top points in full and lists every other point, dropping none", () => {
     const view = renderParentReportHtml(verified(), { ...options, reportLabel: "Quick Review", detail: "quick" });
     expect(view).toContain("Also raised (in brief)");
-    for (const heading of ["Possible procedural problem", "Possible rights concern", "Allegation that may not be supported", "Second-hand information"]) {
+    for (const heading of ["Possible problem with the process", "Possible rights concern", "A claim that may not be backed up", "Second-hand information"]) {
       expect(view).toContain(heading);
     }
     const full = renderParentReportHtml(verified(), options);

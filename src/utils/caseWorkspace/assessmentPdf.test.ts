@@ -53,7 +53,7 @@ describe("case assessment PDF", () => {
     expect(new TextDecoder().decode(bytes.slice(0, 5))).toBe("%PDF-");
     const loaded = await PDFDocument.load(bytes);
     expect(loaded.getPageCount()).toBeGreaterThanOrEqual(1);
-    expect(loaded.getTitle()).toBe("Case assessment: parent view");
+    expect(loaded.getTitle()).toBe("Your case summary");
   });
 
   it("gives the professional brief its own title", async () => {

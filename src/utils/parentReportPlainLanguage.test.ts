@@ -4,7 +4,7 @@ import { buildParentReportView, explainLegalTerms } from "./parentReportView";
 describe("explainLegalTerms", () => {
   it("adds a plain gloss after the first use of a legal term", () => {
     expect(explainLegalTerms("This is hearsay evidence.")).toBe(
-      "This is hearsay (a statement repeated by someone who did not see or hear the event themselves) evidence.",
+      "This is hearsay (second-hand: told by someone who did not see it) evidence.",
     );
   });
 
@@ -47,7 +47,7 @@ describe("buildParentReportView plain language", () => {
 
   it("explains legal terms in the analyzer's prose for the parent", () => {
     const view = buildParentReportView(report);
-    expect(view.findings[0].whyItMatters).toContain("hearsay (a statement repeated");
-    expect(view.summary[1].body).toContain("hearsay (a statement repeated");
+    expect(view.findings[0].whyItMatters).toContain("hearsay (second-hand");
+    expect(view.summary[1].body).toContain("hearsay (second-hand");
   });
 });
