@@ -7,11 +7,11 @@ class MemoryStorage {
   removeItem(k: string) { this.data.delete(k); }
 }
 
-function installBrowser(pathname = '/pricing', search = '') {
+function installBrowser(pathname = '/pricing', search = '', hostname = 'cyfsanavigator.com') {
   const localStorage = new MemoryStorage();
   const sendBeacon = vi.fn(() => true);
   const fetchSpy = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
-  vi.stubGlobal('window', { localStorage, location: { pathname, search } });
+  vi.stubGlobal('window', { localStorage, location: { pathname, search, hostname } });
   vi.stubGlobal('navigator', { sendBeacon });
   vi.stubGlobal('fetch', fetchSpy);
   return { localStorage, sendBeacon, fetchSpy };
@@ -146,6 +146,31 @@ describe('analytics failure never reaches the user flow', () => {
     expect(sendBeacon).not.toHaveBeenCalled();
     reloaded.setInternalAnalyticsExcluded(false);
     reloaded.trackEvent('page_view');
+    expect(sendBeacon).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('non-production hosts are never counted', () => {
+  beforeEach(() => { vi.resetModules(); });
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+
+  it.each(['localhost', '127.0.0.1', 'cyfsa-navigator-git-staging.pages.dev', 'preview-123.cyfsa-navigator-git-staging.pages.dev'])('sends nothing from %s', async (host) => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    const { localStorage, sendBeacon } = installBrowser('/', '?utm_source=facebook', host);
+    const mod = await import('../../src/lib/analytics');
+    localStorage.setItem('cyfsa_analytics_consent', 'granted');
+    mod.captureFirstTouch('?utm_source=facebook');
+    mod.trackEvent('page_view');
+    expect(localStorage.getItem('cyfsa_first_touch')).toBeNull();
+    expect(sendBeacon).not.toHaveBeenCalled();
+  });
+
+  it('still counts the production host', async () => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    const { sendBeacon } = installBrowser('/', '', 'cyfsanavigator.com');
+    const mod = await import('../../src/lib/analytics');
+    mod.setAnalyticsConsent(true);
+    mod.trackEvent('page_view');
     expect(sendBeacon).toHaveBeenCalledTimes(1);
   });
 });
