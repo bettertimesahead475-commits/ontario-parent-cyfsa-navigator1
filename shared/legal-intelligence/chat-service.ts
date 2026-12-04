@@ -74,10 +74,14 @@ export interface CaseFinding {
   readonly analysisMode: 'basic' | 'deep' | null;
   readonly documentId: string | null;
   readonly pageNumber: number | null;
+  /** Paragraph and character positions from the extraction pipeline, when it recorded them. Never inferred. */
+  readonly paragraphNumber?: number | null;
+  readonly startOffset?: number | null;
+  readonly endOffset?: number | null;
   readonly quote: string | null;
   readonly eventDate: string | null;
   /** Where the finding was stored: the analyzer's point list, or the saved final case assessment. */
-  readonly origin: 'analysis_item' | 'final_assessment';
+  readonly origin: 'analysis_item' | 'final_assessment' | 'lawyer_case_brief';
 }
 
 export interface CaseSnapshot {
@@ -360,6 +364,9 @@ export async function handleLegalChat(
               analysis_mode: f.analysisMode,
               document_id: f.documentId,
               page_number: f.pageNumber,
+              paragraph_number: f.paragraphNumber ?? null,
+              start_offset: f.startOffset ?? null,
+              end_offset: f.endOffset ?? null,
               quote: f.quote,
               event_date: f.eventDate,
               origin: f.origin,

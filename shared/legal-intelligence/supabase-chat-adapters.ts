@@ -147,7 +147,7 @@ export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReade
       const items = requireRows(
         await rest(
           'GET',
-          `navigator_case_items?select=id,kind,title,description,quote,verification,page_number,analysis_mode,document_id,parent_note,event_date&${scope}&order=created_at.asc&limit=${MAX_CASE_FINDINGS}`,
+          `navigator_case_items?select=id,kind,title,description,quote,verification,page_number,paragraph_number,start_offset,end_offset,analysis_mode,document_id,parent_note,event_date&${scope}&order=created_at.asc&limit=${MAX_CASE_FINDINGS}`,
         ),
       );
       const analyzerFindings: CaseFinding[] = items.map((row) => ({
@@ -157,6 +157,9 @@ export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReade
         analysisMode: analysisModeOf(row.analysis_mode),
         documentId: typeof row.document_id === 'string' ? row.document_id : null,
         pageNumber: typeof row.page_number === 'number' ? row.page_number : null,
+        paragraphNumber: typeof row.paragraph_number === 'number' ? row.paragraph_number : null,
+        startOffset: typeof row.start_offset === 'number' ? row.start_offset : null,
+        endOffset: typeof row.end_offset === 'number' ? row.end_offset : null,
         quote: typeof row.quote === 'string' ? row.quote : null,
         eventDate: typeof row.event_date === 'string' ? row.event_date : null,
         origin: 'analysis_item',
@@ -170,8 +173,31 @@ export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReade
           `navigator_case_assessments?select=report&matter_id=eq.${encodeURIComponent(matterId)}&account_id=eq.${encodeURIComponent(accountId)}&status=in.(completed,generated)&order=updated_at.desc&limit=1`,
         ),
       );
-      const report = assessments[0]?.report as { sections?: unknown } | null | undefined;
+      const report = assessments[0]?.report as { sections?: unknown; lawyerCaseBrief?: unknown } | null | undefined;
       if (report?.sections) analyzerFindings.push(...flattenAssessment(report.sections, MAX_CASE_FINDINGS));
+
+      // Lawyer Case Brief: professional material. The assistant reads it only when the caller owns the matter (the
+      // firebase_uid filter above) AND holds an active REVIEWER membership on it. Any other case, including a
+      // lookup that returns no row, leaves the brief out. A failed lookup throws, so the route fails closed.
+      if (Array.isArray(report?.lawyerCaseBrief) && report.lawyerCaseBrief.length > 0) {
+        const reviewer = requireRows(await rest('GET', `navigator_matter_members?select=role&${scope}&role=eq.REVIEWER&limit=2`));
+        if (reviewer.length === 1) {
+          const briefLines = report.lawyerCaseBrief.filter((x): x is string => typeof x === 'string').slice(0, 50);
+          briefLines.forEach((text, i) => {
+            analyzerFindings.push({
+              id: `lawyer-brief-${i + 1}`,
+              summary: `[Lawyer Case Brief] ${text}`.slice(0, MAX_SUMMARY_CHARS),
+              label: 'AI_INTERPRETATION',
+              analysisMode: null,
+              documentId: null,
+              pageNumber: null,
+              quote: null,
+              eventDate: null,
+              origin: 'lawyer_case_brief',
+            });
+          });
+        }
+      }
 
       return { id: matterId, ownerId: owner, documentText, analyzerFindings };
     },
