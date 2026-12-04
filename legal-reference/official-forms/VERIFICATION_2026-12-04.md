@@ -38,3 +38,15 @@ Titles, version dates and filenames match `api/services/officialFormSourceManife
 
 - `functions/api/official-forms/[[path]].ts`: read-only registry routes (list, verified current version, template metadata). Storage location is never returned.
 - R2 template binding is not added to `wrangler.pages.jsonc`. The Pages config test parses that file as strict JSON, so a comment breaks it. The binding stays unconfigured until the owner creates a bucket. No bucket is created or bound.
+
+## Re-verification, same day (later fetch)
+
+- Index: all five rows re-read. Titles, version dates, effective dates and filenames match `officialFormSourceManifest.ts` and the stored files. No discrepancies.
+- Files: all ten PDF and DOCX files re-downloaded and compared with the stored copies. All identical by SHA-256.
+- Field maps, checked against the DOCX bytes by an independent count of `ffData` controls (ordinal, name and type):
+  - 8B: 115 controls, 115 mapped across the three passes, 0 mismatches.
+  - 14A: 13 controls, 13 mapped, 0 mismatches.
+  - 33C: 46 controls, 46 mapped, 0 mismatches.
+  - 35.1A: 68 controls, 68 mapped, 0 mismatches.
+- Limit: this checks structure (which control is which, and its type). It does not re-verify the semantic meaning assigned to each control. That needs professional review.
+- 33B.1: structural placeholder only, as above.
