@@ -8,6 +8,7 @@
 import { requirePortSession, isPortSessionError, type PortAuthEnv, type PortAuthDeps } from './_express-port-auth';
 import { createCloudflareGenerateFn, type ModelAdapterEnv } from './_analyzer-model-adapter';
 import { parseJsonLenient } from '../../api/services/analyzerSections';
+import { extractFencedBlock } from '../../shared/linearText';
 import { AnalyzerError, formatAnalyzerErrorResponse } from '../../api/services/analyzerErrors';
 import type { GenerateFn } from '../../api/services/analyzerSections';
 
@@ -76,9 +77,9 @@ export interface CaseTimelineDeps extends PortAuthDeps {
 export function extractTimelineJson(text: string): unknown {
   const trimmed = text.trim();
   try { return parseJsonLenient(trimmed); } catch { /* next strategy */ }
-  const fenced = /```(?:json)?\s*([\s\S]*?)\s*```/.exec(trimmed);
-  if (fenced) {
-    try { return parseJsonLenient(fenced[1].trim()); } catch { /* next strategy */ }
+  const fenced = extractFencedBlock(trimmed, { trimTrailingWhitespace: true });
+  if (fenced !== null) {
+    try { return parseJsonLenient(fenced.trim()); } catch { /* next strategy */ }
   }
   const start = trimmed.indexOf('{');
   const end = trimmed.lastIndexOf('}');

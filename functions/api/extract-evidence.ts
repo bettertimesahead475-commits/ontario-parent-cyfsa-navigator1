@@ -10,6 +10,7 @@
 import { allowFreeToolUse, aiErrorResponse, type PortAuthEnv, type PortAuthDeps } from './_express-port-auth';
 import { createCloudflareGenerateFn, type ModelAdapterEnv } from './_analyzer-model-adapter';
 import { parseJsonLenient } from '../../api/services/analyzerSections';
+import { extractFencedBlock } from '../../shared/linearText';
 import { AnalyzerError } from '../../api/services/analyzerErrors';
 import type { GenerateFn } from '../../api/services/analyzerSections';
 
@@ -58,9 +59,9 @@ export interface ExtractEvidenceDeps extends PortAuthDeps {
 function extractJson(text: string): unknown {
   const trimmed = text.trim();
   try { return parseJsonLenient(trimmed); } catch { /* next */ }
-  const fenced = /```(?:json)?\s*([\s\S]*?)\s*```/.exec(trimmed);
-  if (fenced) {
-    try { return parseJsonLenient(fenced[1].trim()); } catch { /* next */ }
+  const fenced = extractFencedBlock(trimmed, { trimTrailingWhitespace: true });
+  if (fenced !== null) {
+    try { return parseJsonLenient(fenced.trim()); } catch { /* next */ }
   }
   const start = trimmed.indexOf('{');
   const end = trimmed.lastIndexOf('}');
