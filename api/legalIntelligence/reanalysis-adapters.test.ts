@@ -95,8 +95,12 @@ describe('isMatterReviewer (Lawyer Case Brief gate, caller-is-reviewer)', () => 
     const rest: AdapterRest = async (_m, path) => {
       paths.push(path);
       if (path.startsWith('navigator_matters?')) {
-        const m = matters.find((x) => path.includes(`id=eq.${x.id}`));
-        return m ? [m] : [];
+        const id = /(?:^|[?&])id=eq\.([^&]+)/.exec(path)?.[1];
+        const accountId = /(?:^|[?&])account_id=eq\.([^&]+)/.exec(path)?.[1];
+        const uid = /accounts\.firebase_uid=eq\.([^&]+)/.exec(path)?.[1];
+        return matters.filter((x) =>
+          x.id === id && (accountId === undefined || x.account_id === accountId) &&
+          (uid === undefined || x.accounts.firebase_uid === uid)).map((x) => ({ id: x.id, account_id: x.account_id, accounts: x.accounts }));
       }
       if (path.startsWith('navigator_matter_members?')) {
         const matterId = /matter_id=eq\.([^&]+)/.exec(path)?.[1];

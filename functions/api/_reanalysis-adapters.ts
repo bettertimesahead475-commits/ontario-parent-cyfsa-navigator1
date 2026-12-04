@@ -4,11 +4,11 @@
  *
  * - accountIdFor: the caller's active account, from firebase_uid (as the case routes do).
  * - loadDocument: a case document with its owner account, deleted flag and text, read from the private object store.
- * - isMatterReviewer: the Lawyer Case Brief gate, applied to the caller. The caller must own the matter, and the
- *   caller's own account must hold an active REVIEWER membership on it. A reviewer on another account does not count.
+ * - isMatterReviewer: the Lawyer Case Brief gate, via the shared isCallerMatterReviewer check.
  * - reanalysisModel: the existing forensic analyzer's generate function, pinned to ANALYZER_MODELS.FORENSIC.
  */
 import type { ReanalysisDocument } from '../../shared/legal-intelligence/case-analysis';
+import { isCallerMatterReviewer } from '../../shared/legal-intelligence/supabase-chat-adapters';
 import { ANALYZER_MODELS } from '../../api/services/analyzerModels';
 import { ANALYZER_SYSTEM_PROMPT } from '../../api/services/analyzerPrompts';
 import type { GenerateFn } from '../../api/services/analyzerSections';
@@ -60,20 +60,14 @@ export async function loadDocument(rest: AdapterRest, objects: ObjectStore, docu
 }
 
 /**
- * The Lawyer Case Brief gate, applied to the caller. The caller must own the matter: the matter's account must be the
- * caller's own account (matched by firebase_uid). The caller's own account must then hold an active REVIEWER
- * membership on that matter. A REVIEWER membership on another account does not count, so an owner is not unlocked
- * just because a lawyer is attached to the matter.
+ * The Lawyer Case Brief gate, applied to the caller. The same shared check as the assistant's brief read, so the two
+ * paths cannot drift apart (isCallerMatterReviewer in shared/legal-intelligence/supabase-chat-adapters.ts).
  */
 export async function isMatterReviewer(rest: AdapterRest, uid: string, doc: LoadedDocument): Promise<boolean> {
-  const owners = rowsOf(await rest('GET',
-    `navigator_matters?select=id,account_id,accounts(firebase_uid)&id=eq.${doc.matterId}&limit=2`));
-  if (owners.length !== 1) return false;
-  const callerAccountId = owners[0].account_id;
-  if (owners[0].accounts?.firebase_uid !== uid || callerAccountId !== doc.ownerAccountId) return false;
-  const reviewers = rowsOf(await rest('GET',
-    `navigator_matter_members?select=role&matter_id=eq.${doc.matterId}&account_id=eq.${callerAccountId}&role=eq.REVIEWER&limit=2`));
-  return reviewers.length === 1;
+  return isCallerMatterReviewer(
+    (_method, path) => rest('GET', path),
+    { uid, matterId: doc.matterId, accountId: doc.ownerAccountId },
+  );
 }
 
 /**

@@ -14,12 +14,22 @@ function fakeRest(opts: Opts = {}) {
   const report = opts.report ?? { lawyerCaseBrief: ['Issue: notice timing. Verify against the order.'] };
   const rest: RestCall = async (_method, path) => {
     calls.push(path);
-    if (path.startsWith('navigator_matters?')) return matters;
+    if (path.startsWith('navigator_matters?')) {
+      // Honour the filters the query names, so an owner or account mismatch cannot pass by accident.
+      const uid = /accounts\.firebase_uid=eq\.([^&]+)/.exec(path)?.[1];
+      const accountId = /(?:^|[?&])account_id=eq\.([^&]+)/.exec(path)?.[1];
+      return matters.filter((m) => (uid === undefined || m.accounts.firebase_uid === uid) && (accountId === undefined || m.account_id === accountId));
+    }
     if (path.startsWith('navigator_case_items')) return [];
     if (path.startsWith('navigator_case_assessments')) return [{ report }];
     if (path.startsWith('navigator_matter_members')) {
       if (opts.memberLookupFails) throw new Error('upstream down');
-      return opts.members ?? [];
+      // Honour the account and role filters, so only the caller's own REVIEWER row counts.
+      const accountId = /account_id=eq\.([^&]+)/.exec(path)?.[1];
+      const role = /role=eq\.([^&]+)/.exec(path)?.[1];
+      return (opts.members ?? []).filter((m: any) =>
+        (accountId === undefined || m.account_id === undefined || m.account_id === accountId) &&
+        (role === undefined || m.role === role));
     }
     return [];
   };
@@ -39,6 +49,11 @@ describe('Lawyer Case Brief access for the legal assistant', () => {
     const memberCall = calls.find((p) => p.startsWith('navigator_matter_members'));
     expect(memberCall).toContain('role=eq.REVIEWER');
     expect(memberCall).toContain(`account_id=eq.${ACCOUNT}`);
+  });
+
+  it('leaves the brief out when the only REVIEWER is on another account, even on the same matter', async () => {
+    const { rest } = fakeRest({ members: [{ role: 'REVIEWER', account_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa' }] });
+    expect(briefOf(await createSupabaseCaseProvider(rest).getCase(MATTER, OWNER))).toEqual([]);
   });
 
   it('leaves the brief out when the owner has no REVIEWER membership', async () => {

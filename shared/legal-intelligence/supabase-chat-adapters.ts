@@ -31,6 +31,36 @@ function requireRows(value: unknown): Array<Record<string, any>> {
   return value as Array<Record<string, any>>;
 }
 
+/**
+ * Professional entitlement for one matter, checked for the named caller. The caller's uid must own the matter, which
+ * is checked by the verified firebase_uid in the query, and that same account must hold exactly one active REVIEWER
+ * membership on the matter. A failed or ambiguous lookup throws or returns false, so the caller fails closed.
+ * A reviewer on another account never counts.
+ */
+export async function isCallerMatterReviewer(
+  rest: RestCall,
+  input: { uid: string; matterId: string; accountId: string },
+): Promise<boolean> {
+  if (!UUID.test(input.matterId) || !UUID.test(input.accountId) || !input.uid) return false;
+  const matter = `id=eq.${encodeURIComponent(input.matterId)}&account_id=eq.${encodeURIComponent(input.accountId)}`;
+  const owned = requireRows(
+    await rest(
+      'GET',
+      `navigator_matters?select=id,accounts!inner(firebase_uid)&${matter}&accounts.firebase_uid=eq.${encodeURIComponent(input.uid)}&limit=2`,
+    ),
+  );
+  if (owned.length !== 1) return false;
+  const reviewers = requireRows(
+    await rest(
+      'GET',
+      `navigator_matter_members?select=role&matter_id=eq.${encodeURIComponent(input.matterId)}` +
+        `&account_id=eq.${encodeURIComponent(input.accountId)}&role=eq.REVIEWER&limit=2`,
+    ),
+  );
+  return reviewers.length === 1;
+}
+
+
 function sessionFrom(row: Record<string, any>): ChatSessionRecord {
   return { id: String(row.id), userId: String(row.user_id), caseId: row.case_id ? String(row.case_id) : null };
 }
@@ -176,12 +206,10 @@ export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReade
       const report = assessments[0]?.report as { sections?: unknown; lawyerCaseBrief?: unknown } | null | undefined;
       if (report?.sections) analyzerFindings.push(...flattenAssessment(report.sections, MAX_CASE_FINDINGS));
 
-      // Lawyer Case Brief: professional material. The assistant reads it only when the caller owns the matter (the
-      // firebase_uid filter above) AND holds an active REVIEWER membership on it. Any other case, including a
-      // lookup that returns no row, leaves the brief out. A failed lookup throws, so the route fails closed.
+      // Lawyer Case Brief: professional material. The assistant reads it only when the named caller owns the matter AND
+      // that account holds an active REVIEWER membership on it (isCallerMatterReviewer). A failed lookup throws.
       if (Array.isArray(report?.lawyerCaseBrief) && report.lawyerCaseBrief.length > 0) {
-        const reviewer = requireRows(await rest('GET', `navigator_matter_members?select=role&${scope}&role=eq.REVIEWER&limit=2`));
-        if (reviewer.length === 1) {
+        if (await isCallerMatterReviewer(rest, { uid: auth.uid, matterId, accountId })) {
           const briefLines = report.lawyerCaseBrief.filter((x): x is string => typeof x === 'string').slice(0, 50);
           briefLines.forEach((text, i) => {
             analyzerFindings.push({
