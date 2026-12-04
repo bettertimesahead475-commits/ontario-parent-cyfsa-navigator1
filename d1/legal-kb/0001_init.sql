@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS sections (
   tier TEXT NOT NULL,
   hierarchy_level INTEGER NOT NULL,
   effective_date TEXT NOT NULL,
+  -- Version key used by the unique index below. For consolidated text it holds the consolidation snapshot date.
+  consolidation_date TEXT NOT NULL,
+  -- The verified legislative effective date of this provision. NULL until a human verifies it against the source.
+  verified_effective_date TEXT,
+  -- Historical applicability notes (for example, amendments that applied to earlier periods). NULL until verified.
+  historical_applicability TEXT,
   superseded_date TEXT,
   source_url TEXT NOT NULL,
   text TEXT NOT NULL,
