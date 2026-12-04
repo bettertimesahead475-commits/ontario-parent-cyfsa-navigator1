@@ -42,6 +42,38 @@ dashboard before relying on a live change. Disabling the limits is a deliberate 
 - Account identity: `functions/api/_auth-check.ts` (`verifyFirebaseRequest`), the same check the paid routes use.
 - The OPA path does not use paid-session or usage-ledger tables. It is free by design, so it has no entitlement to check.
 
+## Paid users are never throttled
+
+A request with a **verified** paid session (the session row is found and bound to the verified Firebase account) skips both
+limits. Paid access is never throttled by the OPA limits. Anything less than a verified paid session stays limited: a denied
+or unavailable session lookup, a session header without a verified identity, and no session at all. A failed lookup
+therefore cannot be used to skip the limits.
+
+## Bypass checks (automated, `api/opa-coach-bypass.test.ts`)
+
+| Attempt | Result |
+|---|---|
+| Spoof `X-Forwarded-For` or `X-Real-IP` to reset the IP budget | Blocked. The limiter keys on `cf-connecting-ip` only, which the Cloudflare edge sets. |
+| Switch IP between calls to reset the per-account budget | Blocked. The account budget is keyed by uid, not IP. |
+| Rotate many accounts from one IP | Blocked by the IP limit. |
+| Send a forged or invalid token | Treated as anonymous. Counted against the IP only. |
+| Firebase identity service unavailable | Falls back to the IP limit. Not unlimited. |
+| Session header with no verified identity | Not entitlement. Stays limited. |
+| Session denied, or session lookup unavailable | Stays limited. |
+| Change `focus` casing or spacing to reach a different path | Goes to the paid path and gets 401 or 402. It does not reach the free response. |
+| Verified paid user past both limits | Served. Not throttled. |
+| Paid user on a shared IP with anonymous users exhausting it | Served. Not throttled. |
+
+## Known gaps (not closed by tests)
+
+1. **Per-isolate counters.** Each Cloudflare isolate has its own counters, so the limit is not global. Requests spread across
+   many isolates or colos can exceed the documented numbers. This is the main residual risk. A shared counter (Durable Object
+   or D1) would close it, and is a separate, approved change.
+2. **No `cf-connecting-ip`.** Anonymous requests without that header share one bucket (`ip:unknown`). That is safe against
+   spoofing but would throttle everyone together outside Cloudflare. Cloudflare sets the header in production.
+3. **Multiple files on the free path.** The OPA path does not check case access for several files, as in Express. Retrieval
+   still uses only the top six files, so model cost per request is bounded. File size is not capped on this path.
+
 ## Behaviour to know
 
 - A signed-in account and an anonymous request from the same IP both count against the IP limit.

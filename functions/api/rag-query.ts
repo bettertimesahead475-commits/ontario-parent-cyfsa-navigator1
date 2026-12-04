@@ -16,6 +16,8 @@ import { createCloudflareGenerateFn, type ModelAdapterEnv } from './_analyzer-mo
 import { rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse } from './_rate-limit';
 import { opaCoachLimits, type OpaCoachEnv } from './_opa-coach-limits';
 import { verifyFirebaseRequest } from './_auth-check';
+import { readVerifiedPaidSession } from './_supabase-paid-session';
+import { extractSessionId } from './analyze';
 import { isCaseAccessTier } from '../../api/services/tierTypes';
 import type { GenerateFn } from '../../api/services/analyzerSections';
 
@@ -177,16 +179,27 @@ export async function handleRagQuery(request: Request, env: RagQueryEnv, deps: R
     }
   } else {
     // Free OPA Coach: configurable per-IP and per-account limits (engineering/OPA_COACH_RATE_LIMITS.md).
+    // A caller with a verified paid session (entitled) is never limited here: paid access must not be throttled.
+    // Anything short of a verified paid session (denied, unavailable, no session header) stays limited, so a failed
+    // entitlement lookup cannot be used to skip the limits.
     const limits = opaCoachLimits(env);
     if (limits.enabled) {
-      const now = deps.now ? deps.now() : Date.now();
-      const ipRetry = rateLimitRetryAfter('opaIp', rateLimitSubject(request), limits.ip, now);
-      if (ipRetry) return rateLimitedResponse(ipRetry);
-      // A signed-in account gets its own budget. An anonymous or unverifiable caller is limited by IP only.
       const auth = await (deps.authenticate || verifyFirebaseRequest)(request, env as never);
-      if (auth.status === 'verified') {
-        const uidRetry = rateLimitRetryAfter('opaUid', rateLimitSubject(request, auth.uid), limits.uid, now);
-        if (uidRetry) return rateLimitedResponse(uidRetry);
+      const sessionId = extractSessionId(request.headers.get('x-ps-session'));
+      let entitled = false;
+      if (auth.status === 'verified' && sessionId) {
+        const paid = await (deps.readPaidSession || readVerifiedPaidSession)(env, auth.uid, sessionId, fetcher);
+        entitled = paid.status === 'verified';
+      }
+      if (!entitled) {
+        const now = deps.now ? deps.now() : Date.now();
+        const ipRetry = rateLimitRetryAfter('opaIp', rateLimitSubject(request), limits.ip, now);
+        if (ipRetry) return rateLimitedResponse(ipRetry);
+        // A verified account gets its own budget. An anonymous or unverifiable caller is limited by IP only.
+        if (auth.status === 'verified') {
+          const uidRetry = rateLimitRetryAfter('opaUid', rateLimitSubject(request, auth.uid), limits.uid, now);
+          if (uidRetry) return rateLimitedResponse(uidRetry);
+        }
       }
     }
   }
