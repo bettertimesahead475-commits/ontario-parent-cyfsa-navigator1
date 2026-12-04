@@ -146,3 +146,111 @@ describe("AdminConsole approval message with transactional email", () => {
     expect(await screen.findByText(/Send it now: it is shown only once/)).toBeTruthy();
   });
 });
+
+describe("AdminConsole trust e-Transfer section", () => {
+  beforeEach(() => { apiFetch.mockReset(); sessionStorage.clear(); localStorage.clear(); });
+
+  const trustPayload = {
+    summary: {
+      verifiedRevenueCad: 19.99, verifiedOrderCount: 1, pendingVerificationCad: 49.99, pendingVerificationOrderCount: 1,
+      unconfirmedPendingOrderCount: 2, suspendedOrderCount: 0, refundedOrderCount: 0, refundedCad: 0,
+      accessCodesIssued: 2, accessCodesRedeemed: 1,
+    },
+    openConfirmations: [{ referenceNumber: "PS-BBBB2", plan: "Pro", amountCad: 49.99, confirmedAt: "2026-12-04T10:00:00Z" }],
+  };
+
+  function trustSetup(trustResult: unknown = trustPayload) {
+    const posts: Array<{ url: string; body: any }> = [];
+    apiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/session")) return json(200, { admin: true, email: "owner@example.com" });
+      if (url.endsWith("/trust-interac") && (!init || !init.method || init.method === "GET")) return json(200, trustResult);
+      if (url.endsWith("/trust-interac") && init?.method === "POST") {
+        posts.push({ url, body: JSON.parse(String(init.body)) });
+        return json(200, { success: true });
+      }
+      if (url.endsWith("/monitoring/status")) return json(200, { healthy: true, checkedAt: "2026-12-04T00:00:00Z", status: {}, database: { reachable: true, latencyMs: 1 }, stuckJobs: [], recentFailures: [] });
+      if (url.endsWith("/usage")) return json(200, { jobsLast24h: 0, byMode: {}, failuresByCode: {} });
+      if (url.endsWith("/revenue")) return json(200, { totals: {}, byMonth: [], byPlan: [] });
+      return json(404, {});
+    });
+    return posts;
+  }
+
+  it("renders verified revenue and pending verification as separate figures", async () => {
+    trustSetup();
+    render(<AdminConsole />);
+    fireEvent.click((await screen.findAllByRole("button", { name: "Trust e-Transfer" }))[0]);
+    expect(await screen.findByText("Verified revenue (CAD)")).toBeTruthy();
+    expect(screen.getAllByText("$19.99").length).toBeGreaterThan(0);
+    expect(screen.getByText("Pending verification (CAD, not revenue)")).toBeTruthy();
+    expect(screen.getAllByText("$49.99").length).toBeGreaterThan(0);
+    expect(screen.getByText("PS-BBBB2")).toBeTruthy();
+    expect(screen.getByText(/Pending money is not revenue/)).toBeTruthy();
+  });
+
+  it("suspends an order only after confirmation and a reason, and sends them to the server", async () => {
+    const posts = trustSetup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce("suspected duplicate");
+    try {
+      render(<AdminConsole />);
+      fireEvent.click((await screen.findAllByRole("button", { name: "Trust e-Transfer" }))[0]);
+      fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining("Suspend PS-BBBB2?"));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0].body).toEqual({ action: "suspend", referenceNumber: "PS-BBBB2", reason: "suspected duplicate" });
+    } finally {
+      confirm.mockRestore();
+      prompt.mockRestore();
+    }
+  });
+
+  it("sends nothing when the owner cancels the confirmation", async () => {
+    const posts = trustSetup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    const prompt = vi.spyOn(window, "prompt");
+    try {
+      render(<AdminConsole />);
+      fireEvent.click((await screen.findAllByRole("button", { name: "Trust e-Transfer" }))[0]);
+      fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+      expect(confirm).toHaveBeenCalled();
+      expect(prompt).not.toHaveBeenCalled();
+      expect(posts).toHaveLength(0);
+    } finally {
+      confirm.mockRestore();
+      prompt.mockRestore();
+    }
+  });
+
+  it("refuses to send an action without a reason of at least 3 characters", async () => {
+    const posts = trustSetup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce("no");
+    try {
+      render(<AdminConsole />);
+      fireEvent.click((await screen.findAllByRole("button", { name: "Trust e-Transfer" }))[0]);
+      fireEvent.click(await screen.findByRole("button", { name: "Suspend" }));
+      expect(await screen.findByText("A reason of at least 3 characters is required.")).toBeTruthy();
+      expect(posts).toHaveLength(0);
+    } finally {
+      confirm.mockRestore();
+      prompt.mockRestore();
+    }
+  });
+
+  it("unsuspends by reference, with confirmation and a reason", async () => {
+    const posts = trustSetup();
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const prompt = vi.spyOn(window, "prompt").mockReturnValueOnce("ps-cccc3").mockReturnValueOnce("reconciled deposit");
+    try {
+      render(<AdminConsole />);
+      fireEvent.click((await screen.findAllByRole("button", { name: "Trust e-Transfer" }))[0]);
+      fireEvent.click(await screen.findByRole("button", { name: "Unsuspend an order…" }));
+      await waitFor(() => expect(posts).toHaveLength(1));
+      expect(posts[0].body).toEqual({ action: "unsuspend", referenceNumber: "PS-CCCC3", reason: "reconciled deposit" });
+    } finally {
+      confirm.mockRestore();
+      prompt.mockRestore();
+    }
+  });
+});

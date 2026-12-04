@@ -14,6 +14,7 @@ export const NATIVE_API_ROUTES: Record<string, readonly string[]> = {
   '/api/activate-code': ['POST'],
   '/api/admin/analyzer-provider-check': ['ALL'],
   '/api/admin/gemini-models': ['GET'],
+  '/api/admin/trust-interac': ['ALL'],
   '/api/analyze': ['POST'],
   '/api/analyzer-usage': ['GET'],
   '/api/case-timeline': ['POST'],
@@ -35,6 +36,7 @@ export const NATIVE_API_ROUTES: Record<string, readonly string[]> = {
   '/api/transcribe-audio': ['POST'],
   '/api/transcribe': ['POST'],
   '/api/v2/legal-chat': ['ALL'],
+  '/api/trust-interac-confirm': ['POST'],
   '/api/workspace/cases': ['POST'],
 };
 
