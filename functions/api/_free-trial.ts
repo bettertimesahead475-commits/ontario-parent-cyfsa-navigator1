@@ -19,6 +19,7 @@
  */
 import type { CreditRpc } from './_paid-credit-reservation';
 import { normalizeApiKey } from './_supabase-key';
+import { resolveSupabaseTarget, type SupabaseTargetEnv } from './_supabase-target';
 import { reserveFreeScan } from './_free-credit-reservation';
 import { finalizeFreeScan, releaseFreeScan } from './_free-credit-lifecycle';
 
@@ -47,7 +48,7 @@ export function freeAttemptKey(reservationId: string | null | undefined, uid: st
   return `fat:${freeCounterKey(reservationId, uid)}`;
 }
 
-export interface FreeTrialEnv {
+export interface FreeTrialEnv extends SupabaseTargetEnv {
   STAGING_SUPABASE_URL?: string;
   STAGING_SUPABASE_SERVICE_ROLE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
@@ -293,14 +294,15 @@ export async function reserveFreeTrial(req: FreeTrialRequest): Promise<FreeTrial
 }
 
 /** analyses_used for one counter row, 0 when the row does not exist yet, null when it cannot be read. */
-export async function readCounter(env: { STAGING_SUPABASE_URL?: string; STAGING_SUPABASE_SERVICE_ROLE_KEY?: string }, key: string, fetcher: typeof fetch = fetch): Promise<number | null> {
-  if (!env.STAGING_SUPABASE_URL || !env.STAGING_SUPABASE_SERVICE_ROLE_KEY) return null;
+export async function readCounter(env: SupabaseTargetEnv, key: string, fetcher: typeof fetch = fetch): Promise<number | null> {
+  const target = resolveSupabaseTarget(env);
+  if (!target.url || !target.serviceRoleKey) return null;
   try {
-    const url = new URL('/rest/v1/free_usage', env.STAGING_SUPABASE_URL);
+    const url = new URL('/rest/v1/free_usage', target.url);
     url.searchParams.set('uid', `eq.${key}`);
     url.searchParams.set('select', 'analyses_used');
     const res = await fetcher(url.toString(), {
-      headers: { apikey: (normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? ''), Authorization: `Bearer ${(normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '')}`, Accept: 'application/json' },
+      headers: { apikey: (normalizeApiKey(target.serviceRoleKey) ?? ''), Authorization: `Bearer ${(normalizeApiKey(target.serviceRoleKey) ?? '')}`, Accept: 'application/json' },
       signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) return null;
