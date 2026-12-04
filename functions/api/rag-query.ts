@@ -2,8 +2,9 @@
  * Cloudflare Pages Functions - Case Assistant chat (POST /api/rag-query).
  *
  * Port of the Express route in api/_server.ts. Behaviour kept:
- * - focus "family-advocate" is the free OPA Coach and needs no session. It is now also limited per IP by the AI cost
- *   bucket (Express had only the global limiter here). This is the one intended tightening; see the PR.
+ * - focus "family-advocate" is the free OPA Coach and needs no session. It is limited per IP and, for signed-in
+ *   accounts, per account, using the configurable limits in _opa-coach-limits.ts. Express had only the global
+ *   limiter here. This is the one intended tightening; see engineering/OPA_COACH_RATE_LIMITS.md.
  * - Any other focus needs a paid session. More than one file needs a case-access tier (same message as Express).
  * - Retrieval, top-6 selection, citations, and the response shape are the same.
  *
@@ -12,11 +13,13 @@
  */
 import { requirePortSession, isPortSessionError, aiErrorResponse, CASE_ACCESS_REQUIRED_MESSAGE, type PortAuthEnv, type PortAuthDeps } from './_express-port-auth';
 import { createCloudflareGenerateFn, type ModelAdapterEnv } from './_analyzer-model-adapter';
-import { rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse, AI_COST_RATE_LIMIT } from './_rate-limit';
+import { rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse } from './_rate-limit';
+import { opaCoachLimits, type OpaCoachEnv } from './_opa-coach-limits';
+import { verifyFirebaseRequest } from './_auth-check';
 import { isCaseAccessTier } from '../../api/services/tierTypes';
 import type { GenerateFn } from '../../api/services/analyzerSections';
 
-export type RagQueryEnv = PortAuthEnv & ModelAdapterEnv;
+export type RagQueryEnv = PortAuthEnv & ModelAdapterEnv & OpaCoachEnv;
 
 export const RAG_QUERY_DISCLAIMER =
   'This response is generated for informational/educational purposes only. It does not constitute legal advice or representation. Please consult a lawyer licensed by the Law Society of Ontario, or contact Legal Aid Ontario, before relying on it.';
@@ -173,9 +176,19 @@ export async function handleRagQuery(request: Request, env: RagQueryEnv, deps: R
       );
     }
   } else {
-    // Free OPA Coach. Limited per IP like the other billed AI routes (see module comment).
-    const retry = rateLimitRetryAfter('aiCost', rateLimitSubject(request), AI_COST_RATE_LIMIT, deps.now ? deps.now() : Date.now());
-    if (retry) return rateLimitedResponse(retry);
+    // Free OPA Coach: configurable per-IP and per-account limits (engineering/OPA_COACH_RATE_LIMITS.md).
+    const limits = opaCoachLimits(env);
+    if (limits.enabled) {
+      const now = deps.now ? deps.now() : Date.now();
+      const ipRetry = rateLimitRetryAfter('opaIp', rateLimitSubject(request), limits.ip, now);
+      if (ipRetry) return rateLimitedResponse(ipRetry);
+      // A signed-in account gets its own budget. An anonymous or unverifiable caller is limited by IP only.
+      const auth = await (deps.authenticate || verifyFirebaseRequest)(request, env as never);
+      if (auth.status === 'verified') {
+        const uidRetry = rateLimitRetryAfter('opaUid', rateLimitSubject(request, auth.uid), limits.uid, now);
+        if (uidRetry) return rateLimitedResponse(uidRetry);
+      }
+    }
   }
 
   try {

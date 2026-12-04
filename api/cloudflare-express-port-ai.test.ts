@@ -11,6 +11,7 @@ import {
 } from '../functions/api/rag-query';
 import { handleExtractEvidence, buildEvidenceSystemInstruction, buildEvidencePromptText } from '../functions/api/extract-evidence';
 import { handleSearchConnectors } from '../functions/api/search-connectors';
+import { opaCoachLimits } from '../functions/api/_opa-coach-limits';
 import { SESSION_REQUIRED_MESSAGE } from '../functions/api/_express-port-auth';
 
 const expressSource = readFileSync(resolve(__dirname, './_server.ts'), 'utf8')
@@ -120,15 +121,58 @@ describe('rag-query: gates', () => {
     expect((await res.json()).error).toBe('Missing query parameter.');
   });
 
-  it('the ungated path is limited per IP: the 21st call in the window is refused with 429', async () => {
+  it('the ungated path is limited per IP: the call past the configured IP limit is refused with 429', async () => {
     const ip = freshIp();
-    const ok = () => handleRagQuery(post({ query: 'q', focus: 'family-advocate' }, { 'cf-connecting-ip': ip }), {}, {
+    const env = { OPA_COACH_IP_LIMIT: '20' };
+    const ok = () => handleRagQuery(post({ query: 'q', focus: 'family-advocate' }, { 'cf-connecting-ip': ip }), env, {
+      authenticate: denied as never,
       generate: async () => ({ text: 'a', model: 'm', durationMs: 1 } as never),
     });
     for (let i = 0; i < 20; i++) expect((await ok()).status).toBe(200);
     const refused = await ok();
     expect(refused.status).toBe(429);
     expect(refused.headers.get('Retry-After')).toBeTruthy();
+  });
+
+  it('signed-in accounts get their own budget: one account is refused, a different account on the same IP is not', async () => {
+    const ip = freshIp();
+    const env = { OPA_COACH_UID_LIMIT: '3', OPA_COACH_IP_LIMIT: '100' };
+    const asUser = (uid: string) => async () => ({ status: 'verified' as const, uid, email: null, emailVerified: true });
+    const call = (uid: string) => handleRagQuery(post({ query: 'q', focus: 'family-advocate' }, { 'cf-connecting-ip': ip }), env, {
+      authenticate: asUser(uid) as never,
+      generate: async () => ({ text: 'a', model: 'm', durationMs: 1 } as never),
+    });
+    for (let i = 0; i < 3; i++) expect((await call('uid-a')).status).toBe(200);
+    expect((await call('uid-a')).status).toBe(429);
+    expect((await call('uid-b')).status).toBe(200);
+  });
+
+  it('OPA_COACH_RATE_LIMIT_ENABLED=false turns the free-path limits off', async () => {
+    const ip = freshIp();
+    const env = { OPA_COACH_RATE_LIMIT_ENABLED: 'false', OPA_COACH_IP_LIMIT: '2' };
+    for (let i = 0; i < 5; i++) {
+      const res = await handleRagQuery(post({ query: 'q', focus: 'family-advocate' }, { 'cf-connecting-ip': ip }), env, {
+        authenticate: denied as never,
+        generate: async () => ({ text: 'a', model: 'm', durationMs: 1 } as never),
+      });
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it('an invalid limit value falls back to the documented default instead of disabling the limit', () => {
+    expect(opaCoachLimits({ OPA_COACH_IP_LIMIT: '0' }).ip.limit).toBe(60);
+    expect(opaCoachLimits({ OPA_COACH_IP_LIMIT: 'lots' }).ip.limit).toBe(60);
+    expect(opaCoachLimits({ OPA_COACH_UID_LIMIT: '-5' }).uid.limit).toBe(30);
+    expect(opaCoachLimits({ OPA_COACH_UID_LIMIT: '7.5' }).uid.limit).toBe(30);
+    expect(opaCoachLimits({ OPA_COACH_WINDOW_MINUTES: '0' }).ip.windowMs).toBe(15 * 60_000);
+    expect(opaCoachLimits({}).enabled).toBe(true);
+    expect(opaCoachLimits({ OPA_COACH_RATE_LIMIT_ENABLED: 'maybe' }).enabled).toBe(true);
+  });
+
+  it('the window setting is applied to both limits', () => {
+    const limits = opaCoachLimits({ OPA_COACH_WINDOW_MINUTES: '5', OPA_COACH_UID_LIMIT: '4', OPA_COACH_IP_LIMIT: '9' });
+    expect(limits.uid).toEqual({ limit: 4, windowMs: 5 * 60_000 });
+    expect(limits.ip).toEqual({ limit: 9, windowMs: 5 * 60_000 });
   });
 });
 
