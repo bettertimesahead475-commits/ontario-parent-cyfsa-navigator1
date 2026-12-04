@@ -49,11 +49,11 @@ describe('browser analytics client', () => {
     const { sendBeacon } = installBrowser('/document-analyzer', '?file=affidavit.pdf');
     const mod = await import('../../src/lib/analytics');
     mod.setAnalyticsConsent(true);
-    mod.trackEvent('free_analysis_started');
+    mod.trackEvent('analysis_completed');
     expect(sendBeacon).toHaveBeenCalledTimes(1);
     const blob = (sendBeacon.mock.calls[0] as unknown as [string, Blob])[1];
     const body = JSON.parse(await blob.text());
-    expect(body).toEqual({ event: 'free_analysis_started', path: '/document-analyzer' });
+    expect(body).toEqual({ event: 'analysis_completed', path: '/document-analyzer' });
   });
 
   it('keeps first-touch attribution and attaches it to later events', async () => {

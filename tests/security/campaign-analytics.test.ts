@@ -29,7 +29,7 @@ describe('campaign analytics privacy guard', () => {
 
   it('accepts campaign attribution made of slugs', () => {
     const out = sanitizeAnalyticsEvent({
-      event: 'free_analysis_started',
+      event: 'analysis_completed',
       path: '/document-analyzer',
       attribution: { utm_source: 'tiktok', utm_medium: 'social', utm_campaign: 'fall-awareness', utm_content: 'video-2' },
     });
@@ -103,6 +103,14 @@ describe('campaign analytics privacy guard', () => {
     expect(mergeFirstTouch(undefined, { utm_source: 'instagram' })).toEqual({ utm_source: 'instagram' });
   });
 
+  it('accepts a tier only on analysis_completed and only as free or paid', () => {
+    expect(sanitizeAnalyticsEvent({ event: 'analysis_completed', path: '/document-analyzer', tier: 'free' })?.tier).toBe('free');
+    expect(sanitizeAnalyticsEvent({ event: 'analysis_completed', path: '/document-analyzer', tier: 'paid' })?.tier).toBe('paid');
+    expect(sanitizeAnalyticsEvent({ event: 'analysis_completed', path: '/document-analyzer', tier: 'enterprise' })).toBeNull();
+    expect(sanitizeAnalyticsEvent({ event: 'page_view', path: '/', tier: 'free' })).toBeNull();
+    expect(toStorageRecord(sanitizeAnalyticsEvent({ event: 'analysis_completed', path: '/document-analyzer', tier: 'paid' })!).blobs[6]).toBe('paid');
+  });
+
   it('exposes purchase value as a bounded integer and only for purchases', () => {
     const out = sanitizeAnalyticsEvent({ event: 'purchase_completed', path: '/pricing', valueCents: 1999 });
     expect(out?.valueCents).toBe(1999);
@@ -116,7 +124,7 @@ describe('POST /api/analytics-event', () => {
     const res = await onRequestPost({ request: postRequest({ event: 'page_view', path: '/rights', attribution: { utm_source: 'youtube' } }), env: { CAMPAIGN_ANALYTICS: { writeDataPoint } } });
     expect(res.status).toBe(204);
     expect(writeDataPoint).toHaveBeenCalledWith({
-      blobs: ['page_view', '/rights', 'youtube', '', '', ''],
+      blobs: ['page_view', '/rights', 'youtube', '', '', '', ''],
       doubles: [1, 0],
       indexes: ['page_view'],
     });

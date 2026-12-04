@@ -18,8 +18,7 @@
 
 export const ANALYTICS_EVENTS = [
   'page_view',
-  'free_analysis_started',
-  'free_analysis_completed',
+  'analysis_completed',
   'signup_completed',
   'purchase_completed',
 ] as const;
@@ -55,6 +54,10 @@ export const ANALYTICS_PATHS = [
 ] as const;
 export type AnalyticsPath = (typeof ANALYTICS_PATHS)[number];
 
+/** Account tier at the time of an analysis, from the entitlement already loaded by the client. */
+export const ANALYTICS_TIERS = ['free', 'paid'] as const;
+export type AnalyticsTier = (typeof ANALYTICS_TIERS)[number];
+
 export const ATTRIBUTION_KEYS = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_content'] as const;
 export type AttributionKey = (typeof ATTRIBUTION_KEYS)[number];
 export type Attribution = Partial<Record<AttributionKey, string>>;
@@ -72,9 +75,10 @@ export interface AnalyticsEvent {
   path: AnalyticsPath;
   attribution?: Attribution;
   valueCents?: number;
+  tier?: AnalyticsTier;
 }
 
-const ALLOWED_TOP_KEYS = new Set(['event', 'path', 'attribution', 'valueCents']);
+const ALLOWED_TOP_KEYS = new Set(['event', 'path', 'attribution', 'valueCents', 'tier']);
 const ALLOWED_ATTRIBUTION_KEYS = new Set<string>(ATTRIBUTION_KEYS);
 
 // Defence in depth: even if a future caller adds a field, these names must never
@@ -171,6 +175,12 @@ export function sanitizeAnalyticsEvent(input: unknown): AnalyticsEvent | null {
     if (Object.keys(attr).length > 0) event.attribution = attr;
   }
 
+  if (raw.tier !== undefined) {
+    if (raw.event !== 'analysis_completed') return null;
+    if (!(ANALYTICS_TIERS as readonly unknown[]).includes(raw.tier)) return null;
+    event.tier = raw.tier as AnalyticsTier;
+  }
+
   if (raw.valueCents !== undefined) {
     const v = raw.valueCents;
     if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > MAX_VALUE_CENTS) return null;
@@ -191,6 +201,7 @@ export function toStorageRecord(event: AnalyticsEvent): { blobs: string[]; doubl
       event.attribution?.utm_medium ?? '',
       event.attribution?.utm_campaign ?? '',
       event.attribution?.utm_content ?? '',
+      event.tier ?? '',
     ],
     doubles: [1, event.valueCents ?? 0],
     indexes: [event.event],
