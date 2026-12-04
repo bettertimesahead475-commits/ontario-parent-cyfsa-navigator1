@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { SECTION_HEADER, SECTION_HEADER_ELAWS, SUBSECTION_MARKER, PARAGRAPH_MARKER, CLAUSE_MARKER, CLAUSE_FIRST_ITEM_MARKER } from "./legalCorpusIngestion.js";
+import { SECTION_HEADER, SECTION_HEADER_ELAWS, SECTION_HEADER_ELAWS_SPACED, SUBSECTION_MARKER, PARAGRAPH_MARKER, CLAUSE_MARKER, CLAUSE_FIRST_ITEM_MARKER } from "./legalCorpusIngestion.js";
 import {
   classifyRetrievalHostname,
   approvedRetrievalHostnames,
@@ -372,6 +372,7 @@ describe("statute line-marker patterns (S8786 rewrite)", () => {
     }
     expect(SECTION_HEADER.exec("74. Child in need of protection")?.slice(1)).toEqual(["74", "Child in need of protection"]);
     expect(SECTION_HEADER_ELAWS.exec("**74 **(1)  In this Part")?.slice(1)).toEqual(["74", "1", "In this Part"]);
+    expect(SECTION_HEADER_ELAWS_SPACED.exec("**172 (**1)  A peace officer may take a child")?.slice(1)).toEqual(["172", "1", "A peace officer may take a child"]);
     expect(SUBSECTION_MARKER.exec("(2)")?.slice(1)).toEqual(["2", ""]);
   });
 

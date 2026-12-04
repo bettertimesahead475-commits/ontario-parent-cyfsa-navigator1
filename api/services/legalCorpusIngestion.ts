@@ -240,6 +240,8 @@ export const SECTION_HEADER = /^(\d+[a-zA-Z]?)\.\s+(\S.*|(?=\s).)$/;
 // `74. Heading` shape the M2-B synthetic fixture used. Both forms are recognized; neither
 // replaces the other, so M2-B's own fixtures/tests are unaffected.
 export const SECTION_HEADER_ELAWS = /^\*\*(\d+[a-zA-Z]?)\s*\*\*\s*(?:\((\d{1,3})\)\s*)?((?:\S.*)?)$/;
+/** Some e-Laws sections print the bold marker inside the subsection, e.g. `**172 (**1)  A peace officer ...`. */
+export const SECTION_HEADER_ELAWS_SPACED = /^\*\*(\d+[a-zA-Z]?)\s+\(\*\*(\d{1,3})\)\s*((?:\S.*)?)$/;
 export const SUBSECTION_MARKER = /^\((\d{1,3})\)\s*((?:\S.*)?)$/;
 export const PARAGRAPH_MARKER = /^\(([a-z])\)\s*((?:\S.*)?)$/;
 export const CLAUSE_MARKER = /^\(([ivxlcdm]{2,})\)\s*((?:\S.*)?)$/i;
@@ -291,7 +293,7 @@ export function parseStatuteExcerpt(rawText: string): ParseResult {
       ensure(sectionCitation, null);
       append(sectionCitation, m[2]);
       sawAnyMarker = true;
-    } else if ((m = line.match(SECTION_HEADER_ELAWS))) {
+    } else if ((m = line.match(SECTION_HEADER_ELAWS) ?? line.match(SECTION_HEADER_ELAWS_SPACED))) {
       sectionCitation = normalizeSectionLabel(m[1]);
       paragraphCitation = null;
       ensure(sectionCitation, null);
