@@ -25,9 +25,20 @@ import {
   type ReasoningInputs,
 } from './engine';
 import { validateCaseAccess } from './evidence';
+import {
+  buildAssistantUserMessage,
+  guardNarrative,
+  LEGAL_ASSISTANT_SYSTEM_PROMPT,
+  MAX_MODEL_OUTPUT_TOKENS,
+  type LegalModel,
+  type NarrativeGuard,
+} from './llm-port';
 
 export const LEGAL_CHAT_FLAG = 'LEGAL_CHAT_ENABLED';
 export const LEGAL_CHAT_FEATURE = 'legal_chat_engine_v1';
+export const LEGAL_CHAT_MODEL_FEATURE = 'legal_chat_llm_v1';
+const MODEL_TIMEOUT_MS = 20_000;
+const DOCUMENT_EXCERPT_CHARS = 6_000;
 export const MAX_QUERY_CHARS = 4000;
 export const MAX_CLIENT_DOCUMENT_CHARS = 20000;
 export const MAX_TITLE_CHARS = 60;
@@ -44,11 +55,27 @@ export interface AuthContext {
   readonly uid: string;
 }
 
+/**
+ * How a stored finding may be used. Only ORIGINAL_EVIDENCE is a verbatim quote from a stored document.
+ * The others are context. None of them is a judicial finding, and the assistant never presents one as fact.
+ */
+export type FindingLabel = 'ORIGINAL_EVIDENCE' | 'ALLEGATION' | 'AI_INTERPRETATION' | 'PARENT_NOTE';
+
+export interface CaseFinding {
+  readonly id: string;
+  readonly summary: string;
+  readonly label: FindingLabel;
+  readonly analysisMode: 'basic' | 'deep' | null;
+  readonly documentId: string | null;
+  readonly pageNumber: number | null;
+  readonly quote: string | null;
+}
+
 export interface CaseSnapshot {
   readonly id: string;
   readonly ownerId: string;
   readonly documentText: string | null;
-  readonly analyzerFindings: ReadonlyArray<{ readonly id: string; readonly summary: string }>;
+  readonly analyzerFindings: ReadonlyArray<CaseFinding>;
 }
 
 /** Read-only access to case data. Implementations must not write. */
@@ -90,7 +117,15 @@ export interface LegalChatDeps {
   today: string;
   cases: ReadOnlyCaseProvider;
   store: ChatbotStore;
+  /** Optional. Absent means the deterministic engine answer only. */
+  model?: LegalModel;
 }
+
+export type NarrativeResult =
+  | { status: 'not_requested' }
+  | { status: 'model_unavailable' }
+  | { status: 'ok'; text: string; verified_citations: string[] }
+  | { status: 'withheld_unverified_citations'; unverified_citations: string[] };
 
 export interface LegalChatResult {
   status: number;
@@ -226,6 +261,32 @@ export async function handleLegalChat(
     return { status: 500, body: { error: 'ENGINE_ERROR' } };
   }
 
+  // Optional model narrative. Its failure is reported in the response and never fails the turn.
+  let narrative: NarrativeResult = { status: 'not_requested' };
+  let modelUsage: { inputTokens: number; outputTokens: number } | null = null;
+  if (deps.model) {
+    const sections = response.citations.map((c) => ({ section_number: c.section_number, title: c.title, citation: c.relevance_explanation }));
+    const findingsForModel = analyzerFindings.map((f) => ({ label: f.label, summary: f.summary }));
+    const user = buildAssistantUserMessage({
+      query: v.query,
+      activeMode: response.active_mode,
+      sections,
+      findings: findingsForModel,
+      documentExcerpt: documentText ? documentText.slice(0, DOCUMENT_EXCERPT_CHARS) : null,
+    });
+    try {
+      const out = await deps.model({ system: LEGAL_ASSISTANT_SYSTEM_PROMPT, user, maxTokens: MAX_MODEL_OUTPUT_TOKENS, timeoutMs: MODEL_TIMEOUT_MS });
+      modelUsage = { inputTokens: out.inputTokens, outputTokens: out.outputTokens };
+      const guard: NarrativeGuard = guardNarrative(out.text, deps.rows, deps.authorityCitations);
+      narrative =
+        guard.status === 'ok'
+          ? { status: 'ok', text: guard.text, verified_citations: guard.verifiedCitations }
+          : { status: 'withheld_unverified_citations', unverified_citations: guard.unverifiedCitations };
+    } catch {
+      narrative = { status: 'model_unavailable' };
+    }
+  }
+
   // Persist after the engine succeeds. A store failure is reported, not hidden, and is isolated from analyzer code.
   try {
     if (!session) {
@@ -244,15 +305,15 @@ export async function handleLegalChat(
       userId: auth.uid,
       role: 'assistant',
       mode: response.active_mode,
-      content: JSON.stringify(response),
+      content: JSON.stringify({ analysis: response, narrative }),
       promptInjectionDetected: false,
     });
     await deps.store.recordUsage({
       userId: auth.uid,
       sessionId: session.id,
-      feature: LEGAL_CHAT_FEATURE,
-      inputTokens: 0,
-      outputTokens: 0,
+      feature: modelUsage ? LEGAL_CHAT_MODEL_FEATURE : LEGAL_CHAT_FEATURE,
+      inputTokens: modelUsage?.inputTokens ?? 0,
+      outputTokens: modelUsage?.outputTokens ?? 0,
     });
   } catch {
     return { status: 503, body: { error: 'CHATBOT_STORE_UNAVAILABLE' } };
@@ -263,11 +324,20 @@ export async function handleLegalChat(
     body: {
       session_id: session.id,
       analysis: response,
+      narrative,
       disclaimer: LEGAL_DISCLAIMER,
       case_context: caseId
         ? {
             case_id: caseId,
-            analyzer_findings: analyzerFindings.map((f) => ({ id: f.id, summary: f.summary, label: 'AI_INTERPRETATION' })),
+            analyzer_findings: analyzerFindings.map((f) => ({
+              id: f.id,
+              summary: f.summary,
+              label: f.label,
+              analysis_mode: f.analysisMode,
+              document_id: f.documentId,
+              page_number: f.pageNumber,
+              quote: f.quote,
+            })),
           }
         : null,
     },

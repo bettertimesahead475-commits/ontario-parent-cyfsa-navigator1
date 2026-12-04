@@ -12,15 +12,20 @@
 import { verifyFirebaseRequest } from '../_auth-check';
 import { handleLegalChat, isLegalChatEnabled, type LegalChatDeps } from '../../../shared/legal-intelligence/chat-service';
 import { createSupabaseCaseProvider, createSupabaseChatbotStore } from '../../../shared/legal-intelligence/supabase-chat-adapters';
+import { legalModelFromGenerate } from '../../../shared/legal-intelligence/llm-port';
 import { createRest, type CaseEnv } from '../_parent-cases';
+import { supabaseObjectStore } from '../_case-documents';
+import { createCloudflareGenerateFn, type ModelAdapterEnv } from '../_analyzer-model-adapter';
 
 const DEFAULT_HEADERS = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
 };
 
-interface Env extends CaseEnv {
+interface Env extends CaseEnv, ModelAdapterEnv {
   LEGAL_CHAT_ENABLED?: string;
+  /** Set to "true" to add the model narrative. Off by default; costs money when on. */
+  LEGAL_CHAT_LLM_ENABLED?: string;
   /** Set to "true" only after Chris confirms the Supabase target is staging and the chatbot tables are applied there. */
   LEGAL_CHAT_STORE_CONFIRMED?: string;
 }
@@ -40,12 +45,15 @@ function legalChatDeps(env: Env, fetcher: typeof fetch): LegalChatDeps | null {
   } catch {
     return null;
   }
+  const model =
+    env.LEGAL_CHAT_LLM_ENABLED === 'true' ? legalModelFromGenerate(createCloudflareGenerateFn(env, fetcher)) : undefined;
   return {
     rows: kb.rows,
     authorityCitations: kb.authorityCitations,
     today: new Date().toISOString().slice(0, 10),
-    cases: createSupabaseCaseProvider(rest),
+    cases: createSupabaseCaseProvider(rest, supabaseObjectStore(env, fetcher)),
     store: createSupabaseChatbotStore(rest),
+    model,
   };
 }
 

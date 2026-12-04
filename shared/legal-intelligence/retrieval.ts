@@ -167,7 +167,7 @@ export function verifySections(
 }
 
 const CYFSA_SEC_RE =
-  /\b(?:CYFSA|Child,\s*Youth\s*and\s*Family\s*Services\s*Act)\s*(?:,?\s*s\.?|section)\s*(\d+(?:\.\d+)?(?:\(\d+\))?)/gi;
+  /\b(?:CYFSA|Child,\s*Youth\s*and\s*Family\s*Services\s*Act)\s*(?:(?:,\s*)?s\.?|section)\s*(\d+(?:\.\d+)?(?:\(\d+\))?)/gi;
 const RULE_RE = /\bRule\s*(\d+(?:\(\d+\))?)/gi;
 const CASE_CIT_RE = /\b(\d{4}\s+(?:SCC|ONCA|ONSC|ONCJ)\s+\d+|\[\d{4}\]\s+\d+\s+S\.C\.R\.\s+\d+)\b/g;
 

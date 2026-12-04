@@ -4,6 +4,13 @@
 // unverified material out of the authoritative KB.
 // Behaviour is pinned by fixtures/ingestion.golden.json, exported from the Python engine.
 
+/** Removes trailing dots with a linear scan. A regex such as /\.+$/ backtracks on long runs of dots. */
+function stripTrailingDots(value: string): string {
+  let end = value.length;
+  while (end > 0 && value.charCodeAt(end - 1) === 46) end--;
+  return value.slice(0, end);
+}
+
 export const ALLOWED_OFFICIAL_DOMAINS: readonly string[] = [
   "ontario.ca",
   "laws-lois.justice.gc.ca",
@@ -34,7 +41,7 @@ export function isAuthoritativeUrl(url: string): boolean {
     return false;
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
-  const host = parsed.hostname.toLowerCase().replace(/\.+$/, "");
+  const host = stripTrailingDots(parsed.hostname.toLowerCase());
   if (!host) return false;
   return ALLOWED_OFFICIAL_DOMAINS.some((d) => host === d || host.endsWith("." + d));
 }

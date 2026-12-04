@@ -34,8 +34,11 @@ CREATE TABLE IF NOT EXISTS sections (
   corpus_version TEXT NOT NULL
 );
 
--- Unique: the database enforces one section per content hash, so a racing duplicate promotion fails atomically.
-CREATE UNIQUE INDEX IF NOT EXISTS sections_content_hash_uq ON sections (content_hash);
+-- Identity of a provision at one legislative version: the same authority, section number and effective date.
+-- Identical wording is allowed across different provisions, authorities and versions (for example a repealed
+-- section that kept its text). A racing duplicate of the same version fails here, atomically.
+CREATE UNIQUE INDEX IF NOT EXISTS sections_provision_version_uq ON sections (authority_id, section_number, effective_date);
+CREATE INDEX IF NOT EXISTS sections_content_hash_idx ON sections (content_hash);
 
 CREATE TABLE IF NOT EXISTS learning_queue (
   queue_id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -158,7 +158,8 @@ export interface PromoteInput {
 
 export type PromoteResult =
   | { status: 'promoted'; section_id: string }
-  | { status: 'rejected_duplicate'; duplicate_of: string };
+  | { status: 'rejected_duplicate'; duplicate_of: string }
+  | { status: 'version_conflict'; existing_section_id: string };
 
 /** Hex SHA-256, the same digest the Python engine stores in content_hash. */
 export async function sha256Hex(text: string): Promise<string> {
@@ -166,18 +167,20 @@ export async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-/** True when D1 rejected the insert because another section already has the same content hash. */
-function isContentHashConflict(error: unknown): boolean {
+/** True when D1 rejected an insert because this provision and version already exists. */
+function isProvisionVersionConflict(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
-  return /UNIQUE constraint failed: sections\.content_hash/.test(message);
+  return /UNIQUE constraint failed: sections\.authority_id/.test(message);
 }
 
 /**
- * Promotes a human-reviewed queue item into sections. Call only from a reviewer-authenticated route.
+ * Duplicate meaning is provision identity, not wording. Identical text is allowed across different
+ * provisions, authorities and historical versions. A duplicate is the same provision at the same
+ * effective date with the same content hash, which is either a repeated ingestion or a racing promotion.
+ * The same provision and effective date with different wording is a version conflict that needs review.
  *
- * The unique index on sections.content_hash makes the duplicate rule atomic: a racing promotion of the
- * same text fails inside the batch, the batch rolls back, and the item is then marked rejected_duplicate.
- * The up-front check is a fast path that skips the write for the common case.
+ * Concurrency: the unique index on (authority_id, section_number, effective_date) makes the write atomic.
+ * A conflicting insert rolls back the whole batch, then the winner is read to classify the outcome.
  */
 export async function promoteVerifiedSection(db: D1Like, input: PromoteInput): Promise<PromoteResult> {
   const reviewer = requireText(input.reviewer, 'reviewer', 200);
@@ -189,16 +192,31 @@ export async function promoteVerifiedSection(db: D1Like, input: PromoteInput): P
   if (!isAuthoritativeUrl(item.source_url)) throw new Error('Cannot promote item without an authoritative source URL.');
 
   const contentHash = await sha256Hex(item.proposed_text);
-  const markDuplicate = async (duplicateOf: string): Promise<PromoteResult> => {
+  const lookupVersion = () =>
+    db
+      .prepare(
+        `SELECT section_id, content_hash FROM sections
+          WHERE authority_id = ? AND section_number = ? AND effective_date = ? LIMIT 1`,
+      )
+      .bind(input.authorityId, item.section_number, item.effective_date)
+      .first<{ section_id: string; content_hash: string }>();
+
+  const finish = async (status: 'rejected_duplicate' | 'conflict_requires_review', note: string) => {
     await db
-      .prepare("UPDATE learning_queue SET status = 'rejected_duplicate', review_notes = ? WHERE queue_id = ?")
-      .bind(`Duplicate of ${duplicateOf} reviewed by ${reviewer}`, input.queueId)
+      .prepare('UPDATE learning_queue SET status = ?, review_notes = ? WHERE queue_id = ?')
+      .bind(status, note, input.queueId)
       .run();
-    return { status: 'rejected_duplicate', duplicate_of: duplicateOf };
   };
 
-  const dup = await db.prepare('SELECT section_id FROM sections WHERE content_hash = ? LIMIT 1').bind(contentHash).first<{ section_id: string }>();
-  if (dup) return markDuplicate(String(dup.section_id));
+  const existing = await lookupVersion();
+  if (existing) {
+    if (existing.content_hash === contentHash) {
+      await finish('rejected_duplicate', `Duplicate of ${existing.section_id} reviewed by ${reviewer}`);
+      return { status: 'rejected_duplicate', duplicate_of: String(existing.section_id) };
+    }
+    await finish('conflict_requires_review', `Same provision and effective date as ${existing.section_id} with different wording; reviewer ${reviewer}`);
+    return { status: 'version_conflict', existing_section_id: String(existing.section_id) };
+  }
 
   const statements: D1PreparedLike[] = [];
   if (input.supersedesSectionId) {
@@ -235,10 +253,16 @@ export async function promoteVerifiedSection(db: D1Like, input: PromoteInput): P
   try {
     await db.batch(statements);
   } catch (error) {
-    if (!isContentHashConflict(error)) throw error;
-    // Another promotion stored the same text between the check and the insert. The batch rolled back.
-    const winner = await db.prepare('SELECT section_id FROM sections WHERE content_hash = ? LIMIT 1').bind(contentHash).first<{ section_id: string }>();
-    return markDuplicate(winner ? String(winner.section_id) : 'an existing section');
+    if (!isProvisionVersionConflict(error)) throw error;
+    // Another promotion took this provision and version between the check and the insert. The batch rolled back.
+    const winner = await lookupVersion();
+    if (winner && winner.content_hash === contentHash) {
+      await finish('rejected_duplicate', `Duplicate of ${winner.section_id} reviewed by ${reviewer}`);
+      return { status: 'rejected_duplicate', duplicate_of: String(winner.section_id) };
+    }
+    const winnerId = winner ? String(winner.section_id) : 'an existing section';
+    await finish('conflict_requires_review', `Same provision and effective date as ${winnerId} with different wording; reviewer ${reviewer}`);
+    return { status: 'version_conflict', existing_section_id: winnerId };
   }
   return { status: 'promoted', section_id: input.sectionId };
 }

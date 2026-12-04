@@ -12,7 +12,7 @@ class CitationVerifier:
     and flags unverified or potentially fabricated references."""
 
     # Patterns for Ontario child protection citations
-    CYFSA_SEC_RE = re.compile(r"\b(?:CYFSA|Child,\s*Youth\s*and\s*Family\s*Services\s*Act)\s*(?:,?\s*s\.?|section)\s*(\d+(?:\.\d+)?(?:\(\d+\))?)", re.IGNORECASE)
+    CYFSA_SEC_RE = re.compile(r"\b(?:CYFSA|Child,\s*Youth\s*and\s*Family\s*Services\s*Act)\s*(?:(?:,\s*)?s\.?|section)\s*(\d+(?:\.\d+)?(?:\(\d+\))?)", re.IGNORECASE)
     RULE_RE = re.compile(r"\bRule\s*(\d+(?:\(\d+\))?)", re.IGNORECASE)
     CASE_CIT_RE = re.compile(r"\b(\d{4}\s+(?:SCC|ONCA|ONSC|ONCJ)\s+\d+|\[\d{4}\]\s+\d+\s+S\.C\.R\.\s+\d+)\b")
 

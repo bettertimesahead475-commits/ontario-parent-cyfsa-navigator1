@@ -197,7 +197,7 @@
       const payload = {
         trigger_event: document.getElementById('trigEvent').value,
         trigger_date: document.getElementById('trigDate').value,
-        child_age_years: ageVal ? parseFloat(ageVal) : null,
+        child_age_years: ageVal ? Number.parseFloat(ageVal) : null,
         is_apprehension: document.getElementById('trigEvent').value === 'apprehension'
       };
       const res = await fetch('/api/deadlines', {

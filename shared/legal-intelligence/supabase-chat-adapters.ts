@@ -6,13 +6,19 @@
  *
  * - createSupabaseChatbotStore: chatbot_sessions, chatbot_messages, chatbot_usage_metrics.
  *   These tables are in supabase/migrations_pending_approval/ and are NOT applied anywhere yet.
- * - createSupabaseCaseProvider: read-only. The query itself filters by the verified Firebase uid,
- *   so another account's matter is never returned. The service repeats the owner check.
- *
- * Case document text is stored in object storage (text_storage_path), not in the database. This
- * adapter therefore returns documentText null and no analyzer findings until a storage reader exists.
+ * - createSupabaseCaseProvider: read-only. The matter query filters by the verified Firebase uid, so another
+ *   account's matter is never returned. The service repeats the owner check. Extracted document text is read
+ *   from the existing private object store (text_storage_path); analyzer findings come from navigator_case_items.
  */
-import type { AuthContext, CaseSnapshot, ChatbotStore, ChatSessionRecord, ReadOnlyCaseProvider } from './chat-service';
+import type {
+  AuthContext,
+  CaseFinding,
+  CaseSnapshot,
+  ChatbotStore,
+  ChatSessionRecord,
+  FindingLabel,
+  ReadOnlyCaseProvider,
+} from './chat-service';
 
 export type RestMethod = 'GET' | 'POST' | 'PATCH' | 'DELETE';
 export type RestCall = (method: RestMethod, pathWithQuery: string, body?: unknown, prefer?: string) => Promise<any>;
@@ -64,22 +70,96 @@ export function createSupabaseChatbotStore(rest: RestCall): ChatbotStore {
   };
 }
 
-export function createSupabaseCaseProvider(rest: RestCall): ReadOnlyCaseProvider {
+/** Read-only object access. supabaseObjectStore(...).get in functions/api/_case-documents.ts satisfies this. */
+export interface ObjectReader {
+  get(key: string): Promise<Response | null>;
+}
+
+export const MAX_CASE_TEXT_CHARS = 200_000;
+export const MAX_CASE_DOCUMENTS = 50;
+export const MAX_CASE_FINDINGS = 200;
+const MAX_SUMMARY_CHARS = 500;
+
+/**
+ * Labels a stored analyzer finding. The label says how the assistant may use it:
+ *  - a parent's own note is PARENT_NOTE;
+ *  - a finding recorded as an allegation is ALLEGATION, even if its quote is verbatim;
+ *  - only a quote that was verified against the document is ORIGINAL_EVIDENCE;
+ *  - everything else is an analyzer assertion, AI_INTERPRETATION.
+ * Judicial findings are not stored in navigator_case_items and cannot be produced here.
+ */
+export function labelFinding(row: { kind?: unknown; verification?: unknown; parent_note?: unknown }): FindingLabel {
+  if (typeof row.parent_note === 'string' && row.parent_note.trim()) return 'PARENT_NOTE';
+  if (row.kind === 'ALLEGATION') return 'ALLEGATION';
+  if (row.verification === 'VERBATIM_IN_DOCUMENT') return 'ORIGINAL_EVIDENCE';
+  return 'AI_INTERPRETATION';
+}
+
+function analysisModeOf(value: unknown): 'basic' | 'deep' | null {
+  return value === 'basic' || value === 'deep' ? value : null;
+}
+
+/**
+ * Case reader: owner-filtered matter lookup, then the case's own documents (extracted text from
+ * object storage, capped) and its analyzer findings with labels. Nothing is written.
+ * The objects argument is optional. Without it, documentText is null and only findings are returned.
+ */
+export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReader): ReadOnlyCaseProvider {
   return {
     async getCase(caseId: string, auth: AuthContext): Promise<CaseSnapshot | null> {
       if (!UUID.test(caseId) || !auth.uid) return null;
       // Embedded join to accounts, filtered by the verified uid in the same query.
-      const rows = requireRows(
+      const matters = requireRows(
         await rest(
           'GET',
-          `navigator_matters?select=id,accounts!inner(firebase_uid)&id=eq.${encodeURIComponent(caseId)}` +
+          `navigator_matters?select=id,account_id,accounts!inner(firebase_uid)&id=eq.${encodeURIComponent(caseId)}` +
             `&accounts.firebase_uid=eq.${encodeURIComponent(auth.uid)}&limit=1`,
         ),
       );
-      if (rows.length !== 1) return null;
-      const owner = rows[0].accounts?.firebase_uid;
-      if (typeof owner !== 'string') return null;
-      return { id: String(rows[0].id), ownerId: owner, documentText: null, analyzerFindings: [] };
+      if (matters.length !== 1) return null;
+      const owner = matters[0].accounts?.firebase_uid;
+      const accountId = matters[0].account_id;
+      if (typeof owner !== 'string' || typeof accountId !== 'string' || !UUID.test(accountId)) return null;
+      const matterId = String(matters[0].id);
+      const scope = `matter_id=eq.${encodeURIComponent(matterId)}&account_id=eq.${encodeURIComponent(accountId)}`;
+
+      let documentText: string | null = null;
+      if (objects) {
+        const docs = requireRows(
+          await rest('GET', `navigator_case_documents?select=id,filename,text_storage_path&${scope}&deleted_at=is.null&order=created_at.asc&limit=${MAX_CASE_DOCUMENTS}`),
+        );
+        const parts: string[] = [];
+        let used = 0;
+        for (const doc of docs) {
+          if (typeof doc.text_storage_path !== 'string' || !doc.text_storage_path) continue;
+          const res = await objects.get(doc.text_storage_path);
+          if (!res) continue;
+          const text = await res.text();
+          const block = `[Document: ${String(doc.filename).slice(0, 200)}]\n${text}`;
+          if (used + block.length > MAX_CASE_TEXT_CHARS) break;
+          parts.push(block);
+          used += block.length;
+        }
+        documentText = parts.length ? parts.join('\n\n') : null;
+      }
+
+      const items = requireRows(
+        await rest(
+          'GET',
+          `navigator_case_items?select=id,kind,title,description,quote,verification,page_number,analysis_mode,document_id,parent_note&${scope}&order=created_at.asc&limit=${MAX_CASE_FINDINGS}`,
+        ),
+      );
+      const analyzerFindings: CaseFinding[] = items.map((row) => ({
+        id: String(row.id),
+        summary: `${String(row.title ?? '')}: ${String(row.description ?? '')}`.slice(0, MAX_SUMMARY_CHARS),
+        label: labelFinding(row),
+        analysisMode: analysisModeOf(row.analysis_mode),
+        documentId: typeof row.document_id === 'string' ? row.document_id : null,
+        pageNumber: typeof row.page_number === 'number' ? row.page_number : null,
+        quote: typeof row.quote === 'string' ? row.quote : null,
+      }));
+
+      return { id: matterId, ownerId: owner, documentText, analyzerFindings };
     },
   };
 }

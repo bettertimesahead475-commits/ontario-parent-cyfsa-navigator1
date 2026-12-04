@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createSupabaseCaseProvider, createSupabaseChatbotStore, type RestCall } from '../../shared/legal-intelligence/supabase-chat-adapters';
+import { createSupabaseCaseProvider, createSupabaseChatbotStore, labelFinding, type RestCall } from '../../shared/legal-intelligence/supabase-chat-adapters';
 import { handleLegalChat } from '../../shared/legal-intelligence/chat-service';
 import golden from '../../shared/legal-intelligence/fixtures/retrieval.golden.json';
 import type { SectionRow } from '../../shared/legal-intelligence/retrieval';
@@ -59,23 +59,75 @@ describe('createSupabaseChatbotStore', () => {
 });
 
 describe('createSupabaseCaseProvider', () => {
-  it('filters by the verified uid inside the query', async () => {
-    const { rest, calls } = fakeRest([[{ id: CASE, accounts: { firebase_uid: 'uid-a' } }]]);
-    const c = await createSupabaseCaseProvider(rest).getCase(CASE, { uid: 'uid-a' });
-    expect(c).toEqual({ id: CASE, ownerId: 'uid-a', documentText: null, analyzerFindings: [] });
+  const ACCOUNT = '55555555-5555-4555-8555-555555555555';
+  const matter = { id: CASE, account_id: ACCOUNT, accounts: { firebase_uid: 'uid-a' } };
+  const doc = (id: string, name: string, path: string | null) => ({ id, filename: name, text_storage_path: path });
+  const item = (over: Record<string, unknown>) => ({
+    id: 'i-1', kind: 'EVENT', title: 'Visit', description: 'Worker visited', quote: null, verification: 'ANALYZER_ASSERTION',
+    page_number: null, analysis_mode: 'basic', document_id: null, parent_note: null, ...over,
+  });
+
+  it('filters the matter by the verified uid inside the query', async () => {
+    const { rest, calls } = fakeRest([[matter], []]);
+    await createSupabaseCaseProvider(rest).getCase(CASE, { uid: 'uid-a' });
     expect(calls[0].path).toContain('accounts.firebase_uid=eq.uid-a');
     expect(calls[0].path).toContain(`id=eq.${CASE}`);
   });
 
-  it('returns null when no row is owned by the caller', async () => {
-    const { rest } = fakeRest([[]]);
+  it('returns null when no matter is owned by the caller, and reads nothing else', async () => {
+    const { rest, calls } = fakeRest([[]]);
     expect(await createSupabaseCaseProvider(rest).getCase(CASE, { uid: 'uid-b' })).toBeNull();
+    expect(calls).toHaveLength(1);
   });
 
   it('returns null for a malformed case id without querying', async () => {
     const { rest, calls } = fakeRest();
     expect(await createSupabaseCaseProvider(rest).getCase('bad', { uid: 'uid-a' })).toBeNull();
     expect(calls).toHaveLength(0);
+  });
+
+  it('reads document text only for the owner account and matter, skipping deleted or missing objects', async () => {
+    const { rest, calls } = fakeRest([[matter], [doc('d1', 'affidavit.pdf', 'k/1.txt'), doc('d2', 'gone.pdf', 'k/2.txt'), doc('d3', 'none.txt', null)], []]);
+    const objects = {
+      get: async (key: string) => (key === 'k/1.txt' ? new Response('Worker said the notice was late.') : null),
+    };
+    const c = await createSupabaseCaseProvider(rest, objects).getCase(CASE, { uid: 'uid-a' });
+    expect(c?.documentText).toBe('[Document: affidavit.pdf]\nWorker said the notice was late.');
+    expect(calls[1].path).toContain(`account_id=eq.${ACCOUNT}`);
+    expect(calls[1].path).toContain('deleted_at=is.null');
+  });
+
+  it('caps the total document text', async () => {
+    const big = 'x'.repeat(150_000);
+    const { rest } = fakeRest([[matter], [doc('d1', 'a.txt', 'k/a'), doc('d2', 'b.txt', 'k/b')], []]);
+    const objects = { get: async () => new Response(big) };
+    const c = await createSupabaseCaseProvider(rest, objects).getCase(CASE, { uid: 'uid-a' });
+    expect(c?.documentText?.length).toBeLessThanOrEqual(200_000);
+    expect(c?.documentText).toContain('[Document: a.txt]');
+    expect(c?.documentText).not.toContain('[Document: b.txt]');
+  });
+
+  it('labels findings by provenance: allegations, verified quotes, parent notes and analyzer assertions', async () => {
+    const rows = [
+      item({ id: 'a', kind: 'ALLEGATION', verification: 'VERBATIM_IN_DOCUMENT', quote: 'the parent hit the child', page_number: 3, document_id: 'd1' }),
+      item({ id: 'b', kind: 'EVENT', verification: 'VERBATIM_IN_DOCUMENT', quote: 'Visit on 5 Jan', page_number: 1, document_id: 'd1', analysis_mode: 'deep' }),
+      item({ id: 'c', kind: 'LEGAL_CHECK', verification: 'ANALYZER_ASSERTION' }),
+      item({ id: 'd', kind: 'EVENT', verification: 'VERBATIM_IN_DOCUMENT', parent_note: 'The date was wrong' }),
+    ];
+    const { rest } = fakeRest([[matter], rows]);
+    const c = await createSupabaseCaseProvider(rest).getCase(CASE, { uid: 'uid-a' });
+    expect(c?.analyzerFindings.map((f) => [f.id, f.label])).toEqual([
+      ['a', 'ALLEGATION'],
+      ['b', 'ORIGINAL_EVIDENCE'],
+      ['c', 'AI_INTERPRETATION'],
+      ['d', 'PARENT_NOTE'],
+    ]);
+    expect(c?.analyzerFindings[1]).toMatchObject({ analysisMode: 'deep', pageNumber: 1, documentId: 'd1', quote: 'Visit on 5 Jan' });
+  });
+
+  it('never labels a stored finding as a judicial finding', () => {
+    expect(labelFinding({ kind: 'EVENT', verification: 'VERBATIM_IN_DOCUMENT' })).not.toBe('JUDICIAL_FINDING');
+    expect(labelFinding({ kind: 'COURT_FILE_NUMBER', verification: 'ANALYZER_ASSERTION' })).toBe('AI_INTERPRETATION');
   });
 });
 

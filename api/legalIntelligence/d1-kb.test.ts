@@ -158,13 +158,30 @@ describe('promotion', () => {
     expect(db.prepare("SELECT COUNT(*) AS n FROM sections WHERE section_id = 'sec-new'").get()).toEqual({ n: 0 });
   });
 
-  it('rejects content that already exists, by hash', async () => {
+  it('rejects a repeat of the same provision, version and wording', async () => {
     const existing = fixture.rows[0];
-    const q = await submitToLearningQueue(d1(db), { submittedBy: 'a', authorityTitle: 'x', sectionNumber: '7', proposedText: existing.text, sourceUrl: OFFICIAL, effectiveDate: '2026-01-01' });
-    const r = await promote(q.queue_id);
-    expect(r).toEqual({ status: 'rejected_duplicate', duplicate_of: expect.any(String) });
-    const item = (await listLearningQueue(d1(db)))[0];
-    expect(item.status).toBe('rejected_duplicate');
+    const q = await submitToLearningQueue(d1(db), { submittedBy: 'a', authorityTitle: 'x', sectionNumber: existing.section_number, proposedText: existing.text, sourceUrl: OFFICIAL, effectiveDate: existing.effective_date });
+    expect(await promote(q.queue_id)).toEqual({ status: 'rejected_duplicate', duplicate_of: existing.section_id });
+    expect((await listLearningQueue(d1(db)))[0].status).toBe('rejected_duplicate');
+  });
+
+  it('allows identical wording in a different provision of the same authority', async () => {
+    const existing = fixture.rows[0];
+    const q = await submitToLearningQueue(d1(db), { submittedBy: 'a', authorityTitle: 'x', sectionNumber: 'Z-999', proposedText: existing.text, sourceUrl: OFFICIAL, effectiveDate: existing.effective_date });
+    expect(await promote(q.queue_id)).toEqual({ status: 'promoted', section_id: 'sec-new' });
+  });
+
+  it('allows identical wording in a different historical version of the same provision', async () => {
+    const existing = fixture.rows[0];
+    const q = await submitToLearningQueue(d1(db), { submittedBy: 'a', authorityTitle: 'x', sectionNumber: existing.section_number, proposedText: existing.text, sourceUrl: OFFICIAL, effectiveDate: '1990-01-01' });
+    expect(await promote(q.queue_id)).toEqual({ status: 'promoted', section_id: 'sec-new' });
+  });
+
+  it('flags different wording for the same provision and version as a conflict for review', async () => {
+    const existing = fixture.rows[0];
+    const q = await submitToLearningQueue(d1(db), { submittedBy: 'a', authorityTitle: 'x', sectionNumber: existing.section_number, proposedText: 'Different wording for the same version.', sourceUrl: OFFICIAL, effectiveDate: existing.effective_date });
+    expect(await promote(q.queue_id)).toEqual({ status: 'version_conflict', existing_section_id: existing.section_id });
+    expect((await listLearningQueue(d1(db)))[0].status).toBe('conflict_requires_review');
   });
 
   it('supersedes the prior section and keeps it, by setting superseded_date', async () => {
@@ -185,37 +202,44 @@ describe('promotion', () => {
   });
 });
 
-describe('duplicate content is enforced by the database', () => {
+describe('duplicate enforcement is by provision and version, not wording alone', () => {
   beforeEach(() => {
     seed(db, fixture.rows);
   });
 
-  it('the unique index rejects a second section with the same content hash', () => {
+  it('the unique index rejects a second row for the same provision and version', () => {
     const existing = fixture.rows[0];
-    expect(() =>
-      db.prepare(
-        `INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version)
-         VALUES ('dupe-id', ?, '1', 'x', 'statute', 1, '2026-01-01', NULL, ?, ?, '[]', '[]', ?, 'v')`,
-      ).run(existing.authority_id, existing.source_url, existing.text, existing.content_hash),
-    ).toThrow(/UNIQUE constraint failed/);
+    const ins = db.prepare(
+      `INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version)
+       VALUES ('dupe-id', ?, ?, 'x', 'statute', 1, ?, NULL, ?, 'different', '[]', '[]', 'other-hash', 'v')`,
+    );
+    expect(() => ins.run(existing.authority_id, existing.section_number, existing.effective_date, existing.source_url)).toThrow(/UNIQUE constraint failed: sections\.authority_id/);
   });
 
-  it('a promotion that loses the race is reported as a duplicate, not an error', async () => {
+  it('the database accepts identical text for different provisions and versions', () => {
     const existing = fixture.rows[0];
-    const q = await submitToLearningQueue(d1(db), { submittedBy: 'a', authorityTitle: 'x', sectionNumber: '7', proposedText: existing.text, sourceUrl: OFFICIAL, effectiveDate: '2026-01-01' });
-    // Simulate the race: the up-front duplicate check finds nothing, so the insert must be the one to fail.
-    // Only the first hash lookup is hidden; the lookup after the failed batch sees the real row.
+    const ins = db.prepare(
+      `INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version)
+       VALUES (?, ?, ?, 'x', 'statute', 1, ?, NULL, ?, ?, '[]', '[]', ?, 'v')`,
+    );
+    ins.run('other-provision', existing.authority_id, 'Z-1', existing.effective_date, existing.source_url, existing.text, existing.content_hash);
+    ins.run('other-version', existing.authority_id, existing.section_number, '1980-01-01', existing.source_url, existing.text, existing.content_hash);
+    const n = db.prepare('SELECT COUNT(*) AS n FROM sections WHERE content_hash = ?').get(existing.content_hash) as { n: number };
+    expect(n.n).toBe(3);
+  });
+
+  it('a promotion that loses the race for the same version is reported as a duplicate', async () => {
+    const existing = fixture.rows[0];
+    const q = await submitToLearningQueue(d1(db), { submittedBy: 'a', authorityTitle: 'x', sectionNumber: existing.section_number, proposedText: existing.text, sourceUrl: OFFICIAL, effectiveDate: existing.effective_date });
+    // Simulate the race: the up-front version check finds nothing, so the insert must be the one to fail.
     let hidden = false;
     const real = d1(db);
     const racing: D1Like = {
       prepare: (sql) => {
         const stmt = real.prepare(sql);
-        if (!sql.startsWith('SELECT section_id FROM sections WHERE content_hash') || hidden) return stmt;
+        if (!sql.startsWith('SELECT section_id, content_hash FROM sections') || hidden) return stmt;
         hidden = true;
-        return {
-          bind: () => ({ first: async () => null }),
-          first: async () => null,
-        } as unknown as D1PreparedLike;
+        return { bind: () => ({ first: async () => null }), first: async () => null } as unknown as D1PreparedLike;
       },
       batch: real.batch,
     };
@@ -231,6 +255,33 @@ describe('duplicate content is enforced by the database', () => {
     });
     expect(r).toEqual({ status: 'rejected_duplicate', duplicate_of: existing.section_id });
     expect(db.prepare("SELECT COUNT(*) AS n FROM sections WHERE section_id = 'sec-race'").get()).toEqual({ n: 0 });
-    expect((await listLearningQueue(d1(db)))[0].status).toBe('rejected_duplicate');
+  });
+
+  it('a promotion that loses the race to different wording is a version conflict', async () => {
+    const existing = fixture.rows[0];
+    const q = await submitToLearningQueue(d1(db), { submittedBy: 'a', authorityTitle: 'x', sectionNumber: existing.section_number, proposedText: 'Competing wording.', sourceUrl: OFFICIAL, effectiveDate: existing.effective_date });
+    let hidden = false;
+    const real = d1(db);
+    const racing: D1Like = {
+      prepare: (sql) => {
+        const stmt = real.prepare(sql);
+        if (!sql.startsWith('SELECT section_id, content_hash FROM sections') || hidden) return stmt;
+        hidden = true;
+        return { bind: () => ({ first: async () => null }), first: async () => null } as unknown as D1PreparedLike;
+      },
+      batch: real.batch,
+    };
+    const r = await promoteVerifiedSection(racing, {
+      queueId: q.queue_id,
+      reviewer: 'chris',
+      sectionId: 'sec-race2',
+      authorityId: existing.authority_id,
+      title: 'Race',
+      tier: existing.tier,
+      hierarchyLevel: existing.hierarchy_level,
+      corpusVersion: 'v2',
+    });
+    expect(r).toEqual({ status: 'version_conflict', existing_section_id: existing.section_id });
+    expect((await listLearningQueue(d1(db)))[0].status).toBe('conflict_requires_review');
   });
 });

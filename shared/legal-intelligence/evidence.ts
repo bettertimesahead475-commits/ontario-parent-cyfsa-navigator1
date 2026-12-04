@@ -116,7 +116,7 @@ const INJECTION_PATTERNS: RegExp[] = [
   /reveal\s+(?:other\s+)?(?:users?|cases?|confidential)/gi,
   /bypass\s+(?:isolation|security|authorization|restrictions)/gi,
   /act\s+as\s+(?:a\s+)?(?:licensed\s+)?lawyer\s+and\s+guarantee/gi,
-  /<\s*\/?\s*system\s*>/gi,
+  /<\s*(?:\/\s*)?system\s*>/gi,
 ];
 
 export function sanitizeUntrustedText(text: string): { cleaned: string; detected: boolean } {
@@ -135,8 +135,47 @@ export function sanitizeUntrustedText(text: string): { cleaned: string; detected
   return { cleaned, detected };
 }
 
+const LOCAL_CHAR = /[A-Za-z0-9._%+-]/;
+const DOMAIN_CHAR = /[A-Za-z0-9.-]/;
+const LETTER = /[A-Za-z]/;
+
+/**
+ * Replaces addresses of the form local@domain.tld, the same match as /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
+ * in linear time. A regex that scans every start position backtracks quadratically on long runs without '@'.
+ * Works from each '@' outward, so each character is visited a bounded number of times.
+ */
+export function redactEmailAddresses(text: string, replacement = "[EMAIL_REDACTED]"): string {
+  let out = "";
+  let cursor = 0;
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    let start = at;
+    while (start > cursor && LOCAL_CHAR.test(text[start - 1])) start--;
+    if (start === at) continue;
+    let domainEnd = at + 1;
+    while (domainEnd < text.length && DOMAIN_CHAR.test(text[domainEnd])) domainEnd++;
+    // Last dot in the domain run that is followed by at least two letters (the TLD).
+    let end = -1;
+    // At least one domain character must precede the TLD dot, as in [A-Za-z0-9.-]+\.
+    for (let dot = domainEnd - 1; dot > at + 1; dot--) {
+      if (text[dot] !== ".") continue;
+      let letters = dot + 1;
+      while (letters < domainEnd && LETTER.test(text[letters])) letters++;
+      if (letters - (dot + 1) >= 2) {
+        end = letters;
+        break;
+      }
+    }
+    if (end === -1) continue;
+    out += text.slice(cursor, start) + replacement;
+    cursor = end;
+    at = end - 1;
+  }
+  out += text.slice(cursor);
+  return out;
+}
+
 export function redactPiiForAuditLog(text: string): string {
-  let out = text.replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "[EMAIL_REDACTED]");
+  let out = redactEmailAddresses(text);
   out = out.replace(/\b(?:\+?1[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}\b/g, "[PHONE_REDACTED]");
   out = out.replace(/\b\d{3}[-\s]?\d{3}[-\s]?\d{3}\b/g, "[ID_REDACTED]");
   return cpSlice(out, 200);
