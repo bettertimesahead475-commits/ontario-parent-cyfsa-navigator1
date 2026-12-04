@@ -20,6 +20,7 @@
 import { CaseError, createRest, resolveActiveAccount, run, type CaseEnv, type Rest } from './_parent-cases';
 import { verifyFirebaseRequest } from './_auth-check';
 import { resolveSupabaseTarget } from './_supabase-target';
+import { stableHash } from '../../src/utils/caseWorkspace/analysisToWorkspace';
 
 export const CASE_DOCUMENT_BUCKET = 'case_documents';
 export const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024;
@@ -158,20 +159,36 @@ export async function uploadDocument(rest: Rest, store: ObjectStore, uid: string
 
   const path = originalKey(account.id, matterId, sha);
   await store.put(path, bytes, body.mimeType);
-  if (textBytes && textPath) await store.put(textPath, textBytes, 'text/plain; charset=utf-8');
   try {
+    // Both objects exist before the record is written. Any failure after the first put removes what we wrote.
+    if (textBytes && textPath) await store.put(textPath, textBytes, 'text/plain; charset=utf-8');
+    const pointKey = typeof body.extractedText === 'string' && body.extractedText.trim() ? pointDocumentKey(body.extractedText) : null;
     const inserted = await rest('POST', 'navigator_case_documents?select=*', {
       matter_id: matterId, account_id: account.id, filename, mime_type: body.mimeType, size_bytes: bytes.length,
-      sha256: sha, storage_path: path, text_storage_path: textPath,
+      sha256: sha, storage_path: path, text_storage_path: textPath, point_key: pointKey,
     }, 'return=representation');
     const row = Array.isArray(inserted) ? inserted[0] : null;
     if (!row?.id) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+    if (pointKey) {
+      // Points synced before this record existed are linked to it now. Points already linked elsewhere keep their link.
+      await rest('PATCH', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${account.id}&document_id=eq.${encodeURIComponent(pointKey)}&document_record_id=is.null&select=id`,
+        { document_record_id: row.id }, 'return=minimal');
+    }
     return { document: publicRecord(row), duplicate: false };
   } catch (error) {
     // Undo our own bytes if the record was not written, so nothing is left without a record.
     await store.remove([path, ...(textPath ? [textPath] : [])]).catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * The key analysis points carry for a document. The analyzer sync derives it from the extracted text
+ * (see documentKeyFor in src/utils/caseWorkspace/syncClient.ts), not from the record id, so deletion must
+ * use the same derivation to find the points. Keep this in step with documentKeyFor.
+ */
+export function pointDocumentKey(extractedText: string): string {
+  return `doc-${stableHash(extractedText.trim())}`;
 }
 
 export async function listDocuments(rest: Rest, uid: string, email: string | null, matterId: string) {
@@ -217,16 +234,53 @@ export async function removeDocumentRow(rest: Rest, store: ObjectStore, row: Rec
   const docId = String(row.id);
   const matterId = String(row.matter_id);
   const accountId = String(row.account_id);
+  // Points are keyed by the extracted text. Read the key before the bytes are removed, for records that predate point_key.
+  let pointKey: string | null = row.point_key ?? null;
+  if (!pointKey && row.text_storage_path) {
+    const text = await store.get(row.text_storage_path);
+    if (text) pointKey = pointDocumentKey(await text.text());
+  }
+  // Another live record with the same extracted text still supports these points, so they stay with it.
+  let successor: string | null = null;
+  if (pointKey) {
+    const same = await rest('GET', `navigator_case_documents?select=id,created_at&matter_id=eq.${matterId}&point_key=eq.${encodeURIComponent(pointKey)}&deleted_at=is.null&order=created_at.asc&limit=50`);
+    if (!Array.isArray(same)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+    successor = (same as { id: string }[]).find(r => r.id !== docId)?.id ?? null;
+  }
   await store.remove([row.storage_path, ...(row.text_storage_path ? [row.text_storage_path] : [])]);
-  const derived = await rest('GET', `navigator_case_items?select=analysis_id&matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(docId)}&limit=5000`);
-  const analysisIds = Array.isArray(derived) ? [...new Set(derived.map((r: { analysis_id: string }) => r.analysis_id))] : [];
-  await rest('DELETE', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(docId)}`);
+
+  // Points linked to this record, plus legacy points keyed by the text but not yet linked.
+  const linked = await rest('GET', `navigator_case_items?select=id,analysis_id&matter_id=eq.${matterId}&account_id=eq.${accountId}&document_record_id=eq.${encodeURIComponent(docId)}&limit=5000`);
+  const legacy = pointKey && !successor
+    ? await rest('GET', `navigator_case_items?select=id,analysis_id&matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(pointKey)}&document_record_id=is.null&limit=5000`)
+    : [];
+  if (!Array.isArray(linked) || !Array.isArray(legacy)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+
+  if (successor) {
+    await rest('PATCH', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${accountId}&document_record_id=eq.${encodeURIComponent(docId)}&select=id`,
+      { document_record_id: successor }, 'return=minimal');
+    if (pointKey) {
+      await rest('PATCH', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(pointKey)}&document_record_id=is.null&select=id`,
+        { document_record_id: successor }, 'return=minimal');
+    }
+    await rest('PATCH', `navigator_case_documents?id=eq.${docId}&account_id=eq.${accountId}&select=id`, { deleted_at: new Date().toISOString() }, 'return=representation');
+    return { removedPoints: 0 };
+  }
+
+  const removed = [...linked, ...legacy] as { id: string; analysis_id: string }[];
+  const analysisIds = new Set(removed.map(r => r.analysis_id));
+  if (removed.length > 0) {
+    await rest('DELETE', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${accountId}&document_record_id=eq.${encodeURIComponent(docId)}`);
+    if (pointKey) {
+      await rest('DELETE', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(pointKey)}&document_record_id=is.null`);
+    }
+  }
   // A sync record left behind would stop the same analysis from being added again later.
   for (const analysisId of analysisIds) {
     await rest('DELETE', `navigator_case_analysis_syncs?matter_id=eq.${matterId}&account_id=eq.${accountId}&analysis_id=eq.${encodeURIComponent(analysisId)}`);
   }
   await rest('PATCH', `navigator_case_documents?id=eq.${docId}&account_id=eq.${accountId}&select=id`, { deleted_at: new Date().toISOString() }, 'return=representation');
-  return { removedPoints: derived?.length ?? 0 };
+  return { removedPoints: removed.length };
 }
 
 // ---- Route handlers ----
