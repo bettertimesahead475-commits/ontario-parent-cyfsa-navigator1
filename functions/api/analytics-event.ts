@@ -16,8 +16,9 @@ import {
 
 export interface AnalyticsEnv {
   CAMPAIGN_ANALYTICS?: { writeDataPoint: (point: { blobs?: string[]; doubles?: number[]; indexes?: string[] }) => void };
-  /** Set to "false" to switch intake off without a redeploy of other code. */
+  /** Explicit opt-in; only production on the canonical domain may record customer events. */
   ANALYTICS_ENABLED?: string;
+  APP_ENVIRONMENT?: string;
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
@@ -27,7 +28,7 @@ function reject(status: number, error: string): Response {
 }
 
 export const onRequestPost = async ({ request, env }: { request: Request; env: AnalyticsEnv }): Promise<Response> => {
-  if (env.ANALYTICS_ENABLED === 'false') return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+  if (env.ANALYTICS_ENABLED !== 'true' || env.APP_ENVIRONMENT !== 'production' || new URL(request.url).hostname !== 'cyfsanavigator.com') return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 
   const contentType = request.headers.get('content-type') || '';
   if (!contentType.toLowerCase().startsWith('application/json') && !contentType.toLowerCase().startsWith('text/plain')) {
