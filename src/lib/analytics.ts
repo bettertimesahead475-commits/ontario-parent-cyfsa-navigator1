@@ -17,6 +17,7 @@ import {
   sanitizeAnalyticsEvent,
   type Attribution,
   type AnalyticsEventName,
+  type AnalyticsTier,
 } from '../../shared/campaignAnalytics';
 
 const CONSENT_KEY = 'cyfsa_analytics_consent';
@@ -79,7 +80,7 @@ export function captureFirstTouch(search: string = typeof window !== 'undefined'
  * Sends one allowlisted event. The payload is re-validated before sending, so a
  * caller cannot smuggle extra fields. Uses sendBeacon, falling back to a keepalive fetch.
  */
-export function trackEvent(event: AnalyticsEventName, options: { pathname?: string; valueCents?: number } = {}): void {
+export function trackEvent(event: AnalyticsEventName, options: { pathname?: string; valueCents?: number; tier?: AnalyticsTier } = {}): void {
   if (!isAnalyticsBuildEnabled() || !hasAnalyticsConsent()) return;
   if (typeof window === 'undefined') return;
 
@@ -88,6 +89,7 @@ export function trackEvent(event: AnalyticsEventName, options: { pathname?: stri
     path: normalizeAnalyticsPath(options.pathname ?? window.location.pathname),
     attribution: readStoredAttribution(),
     ...(options.valueCents !== undefined ? { valueCents: options.valueCents } : {}),
+    ...(options.tier !== undefined ? { tier: options.tier } : {}),
   });
   if (!payload) return;
 

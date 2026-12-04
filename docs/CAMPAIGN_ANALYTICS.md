@@ -9,7 +9,7 @@ Status: **prepared, OFF by default, not deployed.** Nothing is enabled in produc
 | Traffic and referrers | Cloudflare Web Analytics (cookieless, Cloudflare-native, no cost) | Owner turns it on for the Pages project in the Cloudflare dashboard |
 | Campaign attribution (Facebook, YouTube, Instagram, TikTok) | UTM tags on campaign links, captured on first visit as first-touch attribution | `VITE_ANALYTICS_ENABLED=true` and visitor consent |
 | Registrations | `signup_completed` event (campaign-level, no identity) | Same flag. Hook point listed below |
-| Free analyzer use | `free_analysis_started` / `free_analysis_completed` | Same flag. Hook point listed below |
+| Analyzer use, free vs paid | `analysis_completed` with `tier` = `free` or `paid` (from the account tier already loaded in the client) | Same flag. Hook point listed below |
 | Purchases | `purchase_completed` with an optional bounded amount in cents | Same flag. Hook point listed below |
 
 Ad-platform pixels (Meta Pixel, TikTok Pixel, Google/YouTube tag) and server-side Conversions APIs are **not built and remain off**. See the tradeoffs below.
@@ -50,7 +50,7 @@ Ad-platform pixels (Meta Pixel, TikTok Pixel, Google/YouTube tag) and server-sid
 3. Owner reviews the consent notice and the Privacy Policy text. *(owner)*
 4. Wire the events at these points, each as a one-line `trackEvent` call after the existing success path. The auth, payment and analyzer logic is not changed:
    - `signup_completed`: after the signup success branch in the sign-up flow (`src/App.tsx` `/signup` route).
-   - `free_analysis_started` and `free_analysis_completed`: in the document analyzer's submit and result handlers.
+   - `analysis_completed` (with `tier`): on the document analyzer's single-file completion. The tier is omitted when the account balance is not loaded, rather than guessed.
    - `purchase_completed`: on the existing purchase-confirmation page, with the amount passed as `valueCents`.
 5. Call `captureFirstTouch()` once on app start, and `trackEvent('page_view')` on route change. Both are no-ops until consent is granted.
 6. Owner sets `VITE_ANALYTICS_ENABLED=true` for staging only, and checks the staging dataset. *(owner)*
