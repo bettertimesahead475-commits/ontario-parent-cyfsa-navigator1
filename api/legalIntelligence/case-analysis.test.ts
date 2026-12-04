@@ -59,26 +59,59 @@ describe('flattenAssessment', () => {
 });
 
 describe('detectContradictions', () => {
-  it('flags two accounts of the same date from different documents with different wording', () => {
+  it('flags the same visit recorded on conflicting dates, with quotes, documents and pages', () => {
     const out = detectContradictions([
-      f({ id: 'a', documentId: 'affidavit-a', summary: 'Notice given by phone' }),
-      f({ id: 'b', documentId: 'affidavit-b', summary: 'Notice given in writing' }),
+      f({ id: 'a', documentId: 'affidavit-a', pageNumber: 3, quote: 'Visit on 2026-01-05 at Hamilton Office with Ms. Lee' }),
+      f({ id: 'b', documentId: 'affidavit-b', pageNumber: 7, summary: 'Visit on 2026-01-07 at Hamilton Office with Ms. Lee' }),
     ]);
-    expect(out).toEqual([expect.objectContaining({ left: 'a', right: 'b', eventDate: '2026-01-05' })]);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({
+      left: 'a',
+      right: 'b',
+      status: 'CANDIDATE_REQUIRES_REVIEW',
+      leftDocumentId: 'affidavit-a',
+      rightDocumentId: 'affidavit-b',
+      leftPage: 3,
+      rightPage: 7,
+    });
+    expect(out[0].conflicts).toEqual([{ slot: 'date', leftValue: '2026-01-05', rightValue: '2026-01-07' }]);
+    expect(out[0].alternativeExplanations.length).toBeGreaterThan(0);
   });
 
-  it('does not flag the same document, identical wording, missing dates, or judicial findings', () => {
-    expect(detectContradictions([f({ id: 'a', summary: 'x' }), f({ id: 'b', summary: 'y' })])).toEqual([]);
-    expect(detectContradictions([f({ id: 'a', documentId: '1', summary: 'same' }), f({ id: 'b', documentId: '2', summary: 'same' })])).toEqual([]);
-    expect(detectContradictions([f({ id: 'a', eventDate: null, documentId: '1' }), f({ id: 'b', eventDate: null, documentId: '2' })])).toEqual([]);
+  it('reads written dates and flags opposite polarity on the same topic', () => {
+    const out = detectContradictions([
+      f({ id: 'a', documentId: 'd1', summary: 'Parent was told about the visit on January 5, 2026' }),
+      f({ id: 'b', documentId: 'd2', summary: 'Parent was not told about the visit on January 5, 2026' }),
+    ]);
+    expect(out).toHaveLength(1);
+    expect(out[0].conflicts.map((c) => c.slot)).toEqual(['polarity']);
+  });
+
+  it('does not flag different wording with no conflicting value, which is not a contradiction', () => {
     expect(detectContradictions([
-      f({ id: 'a', documentId: '1', label: 'JUDICIAL_FINDING', summary: 'x' }),
-      f({ id: 'b', documentId: '2', label: 'ORIGINAL_EVIDENCE', summary: 'y' }),
+      f({ id: 'a', documentId: 'affidavit-a', summary: 'Notice given by phone' }),
+      f({ id: 'b', documentId: 'affidavit-b', summary: 'Notice given in writing' }),
+    ])).toEqual([]);
+  });
+
+  it('does not flag the same document, unrelated topics, or judicial findings', () => {
+    expect(detectContradictions([
+      f({ id: 'a', documentId: '1', summary: 'Visit on 2026-01-05 at Hamilton Office' }),
+      f({ id: 'b', documentId: '1', summary: 'Visit on 2026-01-07 at Hamilton Office' }),
+    ])).toEqual([]);
+    expect(detectContradictions([
+      f({ id: 'a', documentId: '1', summary: 'Bob paid rent on 2026-01-05' }),
+      f({ id: 'b', documentId: '2', summary: 'Alice walked the dog on 2026-01-07' }),
+    ])).toEqual([]);
+    expect(detectContradictions([
+      f({ id: 'a', documentId: '1', label: 'JUDICIAL_FINDING', summary: 'Visit on 2026-01-05 at Hamilton Office' }),
+      f({ id: 'b', documentId: '2', label: 'ORIGINAL_EVIDENCE', summary: 'Visit on 2026-01-07 at Hamilton Office' }),
     ])).toEqual([]);
   });
 
   it('stays bounded on large input', () => {
-    const many = Array.from({ length: 400 }, (_, i) => f({ id: `i${i}`, documentId: `d${i}`, summary: `s${i}` }));
+    const many = Array.from({ length: 400 }, (_, i) =>
+      f({ id: `i${i}`, documentId: `d${i}`, summary: `Visit on 2026-01-${String((i % 28) + 1).padStart(2, '0')} at Hamilton Office` }));
     expect(detectContradictions(many).length).toBeLessThanOrEqual(100);
   });
 });
