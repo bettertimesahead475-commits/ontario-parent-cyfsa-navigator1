@@ -8,11 +8,12 @@ import {
   form33b1CoverageSummary
 } from "./form33b1StructuralFieldMap.js";
 
-describe("Form 33B.1 fail-closed semantic field map", () => {
+describe("Form 33B.1 caption-based semantic field map (unverified, not legally approved)", () => {
   it("binds to the byte-verified DOCX hash from the inventory", () => {
     const inv = DOCX_FIELD_INVENTORIES.find(i => i.formNumber === "33B.1")!;
     expect(FORM_33B1_EXACT_TEMPLATE_BINDING.sourceSha256Hex).toBe(inv.sha256Hex);
     expect(isValidExactTemplateBinding(FORM_33B1_EXACT_TEMPLATE_BINDING)).toBe(true);
+    expect(FORM_33B1_SEMANTIC_FIELD_MAP.mapVersionLabel).toContain("unverified-not-legally-approved");
   });
 
   it("maps every inventoried control exactly once", () => {
@@ -23,14 +24,30 @@ describe("Form 33B.1 fail-closed semantic field map", () => {
     expect(new Set(ordinals).size).toBe(ordinals.length);
   });
 
-  it("is fail-closed: no entry is resolved and none permits a value source", () => {
+  it("only uses the allowed resolution levels and never claims professional review", () => {
     for (const e of FORM_33B1_SEMANTIC_ENTRIES) {
       expect(isValidSemanticFieldMapEntry(e)).toBe(true);
-      expect(e.mappingResolution).toBe("UNRESOLVED");
-      expect(e.permittedProvenance).toHaveLength(0);
-      expect(e.applicability).toBe("UNKNOWN");
+      expect(["STRUCTURALLY_IDENTIFIED", "UNRESOLVED"]).toContain(e.mappingResolution);
+      expect(e.permittedProvenance).not.toContain("MACHINE_SUGGESTED");
+      expect(e.permittedProvenance).not.toContain("PROFESSIONALLY_REVIEWED");
+      expect(e.description).toContain("Unverified, not legally approved");
     }
-    expect(form33b1CoverageSummary().mapped).toBe(0);
-    expect(FORM_33B1_SEMANTIC_FIELD_MAP.entries).toBe(FORM_33B1_SEMANTIC_ENTRIES);
+  });
+
+  it("fails closed: unresolved controls and signatures permit no value source", () => {
+    for (const e of FORM_33B1_SEMANTIC_ENTRIES) {
+      if (e.mappingResolution === "UNRESOLVED" || e.reviewSensitivity === "SIGNATURE_OR_ATTESTATION") {
+        expect(e.permittedProvenance).toHaveLength(0);
+      }
+    }
+    const signature = FORM_33B1_SEMANTIC_ENTRIES.find(e => e.technicalIdentity.ordinal === 168)!;
+    expect(signature.reviewSensitivity).toBe("SIGNATURE_OR_ATTESTATION");
+    expect(signature.permittedProvenance).toHaveLength(0);
+  });
+
+  it("summarises coverage consistently", () => {
+    const s = form33b1CoverageSummary();
+    expect(s.structurallyIdentified + s.unresolved).toBe(s.totalTechnicalFields);
+    expect(s.unresolved).toBeGreaterThan(0);
   });
 });
