@@ -61,7 +61,7 @@ const ownedByAlice: CaseSnapshot = {
   ownerId: 'uid-alice',
   documentText: 'On 2026-01-05 the worker met the parent. The parent was not told the reason for the visit.',
   analyzerFindings: [
-    { id: 'f-1', summary: 'Notice timing may be relevant.', label: 'AI_INTERPRETATION', analysisMode: 'basic', documentId: 'doc-1', pageNumber: 2, quote: null },
+    { id: 'f-1', summary: 'Notice timing may be relevant.', label: 'AI_INTERPRETATION', analysisMode: 'basic', documentId: 'doc-1', pageNumber: 2, quote: null, eventDate: null, origin: 'analysis_item' },
   ],
 };
 const ownedByBob: CaseSnapshot = { id: OTHER_CASE_ID, ownerId: 'uid-bob', documentText: 'Bob private text', analyzerFindings: [] };
@@ -155,7 +155,7 @@ describe('handleLegalChat: case isolation', () => {
     expect(r.body.case_context).toEqual({
       case_id: CASE_ID,
       analyzer_findings: [
-        { id: 'f-1', summary: 'Notice timing may be relevant.', label: 'AI_INTERPRETATION', analysis_mode: 'basic', document_id: 'doc-1', page_number: 2, quote: null },
+        { id: 'f-1', summary: 'Notice timing may be relevant.', label: 'AI_INTERPRETATION', analysis_mode: 'basic', document_id: 'doc-1', page_number: 2, quote: null, event_date: null, origin: 'analysis_item' },
       ],
     });
   });

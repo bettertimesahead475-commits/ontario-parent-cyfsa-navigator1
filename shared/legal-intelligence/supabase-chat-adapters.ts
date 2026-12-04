@@ -10,6 +10,7 @@
  *   account's matter is never returned. The service repeats the owner check. Extracted document text is read
  *   from the existing private object store (text_storage_path); analyzer findings come from navigator_case_items.
  */
+import { flattenAssessment } from './case-analysis';
 import type {
   AuthContext,
   CaseFinding,
@@ -146,7 +147,7 @@ export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReade
       const items = requireRows(
         await rest(
           'GET',
-          `navigator_case_items?select=id,kind,title,description,quote,verification,page_number,analysis_mode,document_id,parent_note&${scope}&order=created_at.asc&limit=${MAX_CASE_FINDINGS}`,
+          `navigator_case_items?select=id,kind,title,description,quote,verification,page_number,analysis_mode,document_id,parent_note,event_date&${scope}&order=created_at.asc&limit=${MAX_CASE_FINDINGS}`,
         ),
       );
       const analyzerFindings: CaseFinding[] = items.map((row) => ({
@@ -157,7 +158,20 @@ export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReade
         documentId: typeof row.document_id === 'string' ? row.document_id : null,
         pageNumber: typeof row.page_number === 'number' ? row.page_number : null,
         quote: typeof row.quote === 'string' ? row.quote : null,
+        eventDate: typeof row.event_date === 'string' ? row.event_date : null,
+        origin: 'analysis_item',
       }));
+
+      // The saved final assessment: its points keep their basis (allegation, verified, judicial and so on).
+      // Only a completed or generated report is read, the same as the parent's saved-report view.
+      const assessments = requireRows(
+        await rest(
+          'GET',
+          `navigator_case_assessments?select=report&matter_id=eq.${encodeURIComponent(matterId)}&account_id=eq.${encodeURIComponent(accountId)}&status=in.(completed,generated)&order=updated_at.desc&limit=1`,
+        ),
+      );
+      const report = assessments[0]?.report as { sections?: unknown } | null | undefined;
+      if (report?.sections) analyzerFindings.push(...flattenAssessment(report.sections, MAX_CASE_FINDINGS));
 
       return { id: matterId, ownerId: owner, documentText, analyzerFindings };
     },

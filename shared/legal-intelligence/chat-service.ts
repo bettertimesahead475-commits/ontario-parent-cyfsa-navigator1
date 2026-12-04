@@ -59,7 +59,13 @@ export interface AuthContext {
  * How a stored finding may be used. Only ORIGINAL_EVIDENCE is a verbatim quote from a stored document.
  * The others are context. None of them is a judicial finding, and the assistant never presents one as fact.
  */
-export type FindingLabel = 'ORIGINAL_EVIDENCE' | 'ALLEGATION' | 'AI_INTERPRETATION' | 'PARENT_NOTE';
+export type FindingLabel =
+  | 'ORIGINAL_EVIDENCE'
+  | 'ALLEGATION'
+  | 'DISPUTED_STATEMENT'
+  | 'JUDICIAL_FINDING'
+  | 'AI_INTERPRETATION'
+  | 'PARENT_NOTE';
 
 export interface CaseFinding {
   readonly id: string;
@@ -69,6 +75,9 @@ export interface CaseFinding {
   readonly documentId: string | null;
   readonly pageNumber: number | null;
   readonly quote: string | null;
+  readonly eventDate: string | null;
+  /** Where the finding was stored: the analyzer's point list, or the saved final case assessment. */
+  readonly origin: 'analysis_item' | 'final_assessment';
 }
 
 export interface CaseSnapshot {
@@ -119,6 +128,17 @@ export interface LegalChatDeps {
   store: ChatbotStore;
   /** Optional. Absent means the deterministic engine answer only. */
   model?: LegalModel;
+  /** Overall deadline for the model call, including waiting. Defaults to MODEL_TIMEOUT_MS. */
+  modelTimeoutMs?: number;
+}
+
+/** Rejects after ms. The model call is abandoned, so a hung provider cannot hold the turn open. */
+export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('MODEL_TIMEOUT')), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
 }
 
 export type NarrativeResult =
@@ -263,6 +283,7 @@ export async function handleLegalChat(
 
   // Optional model narrative. Its failure is reported in the response and never fails the turn.
   let narrative: NarrativeResult = { status: 'not_requested' };
+  const modelTimeoutMs = deps.modelTimeoutMs ?? MODEL_TIMEOUT_MS;
   let modelUsage: { inputTokens: number; outputTokens: number } | null = null;
   if (deps.model) {
     const sections = response.citations.map((c) => ({ section_number: c.section_number, title: c.title, citation: c.relevance_explanation }));
@@ -275,7 +296,10 @@ export async function handleLegalChat(
       documentExcerpt: documentText ? documentText.slice(0, DOCUMENT_EXCERPT_CHARS) : null,
     });
     try {
-      const out = await deps.model({ system: LEGAL_ASSISTANT_SYSTEM_PROMPT, user, maxTokens: MAX_MODEL_OUTPUT_TOKENS, timeoutMs: MODEL_TIMEOUT_MS });
+      const out = await withTimeout(
+        deps.model({ system: LEGAL_ASSISTANT_SYSTEM_PROMPT, user, maxTokens: MAX_MODEL_OUTPUT_TOKENS, timeoutMs: modelTimeoutMs }),
+        modelTimeoutMs,
+      );
       modelUsage = { inputTokens: out.inputTokens, outputTokens: out.outputTokens };
       const guard: NarrativeGuard = guardNarrative(out.text, deps.rows, deps.authorityCitations);
       narrative =
@@ -337,6 +361,8 @@ export async function handleLegalChat(
               document_id: f.documentId,
               page_number: f.pageNumber,
               quote: f.quote,
+              event_date: f.eventDate,
+              origin: f.origin,
             })),
           }
         : null,
