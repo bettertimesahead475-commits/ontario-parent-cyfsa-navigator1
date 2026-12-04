@@ -50,3 +50,9 @@ export function rateLimitedResponse(retryAfterSeconds: number): Response {
 
 /** Test helper: clears all counters. */
 export function resetRateLimitsForTests(): void { hits.clear(); }
+
+/**
+ * Express aiCostLimiter parity: 20 billed AI calls per 15 minutes per IP, for AI routes that have no per-user
+ * paid-session or free-use counter. Keyed by IP only (no uid), as Express keyed it.
+ */
+export const AI_COST_RATE_LIMIT: RateLimitRule = { limit: 20, windowMs: 15 * 60_000 };
