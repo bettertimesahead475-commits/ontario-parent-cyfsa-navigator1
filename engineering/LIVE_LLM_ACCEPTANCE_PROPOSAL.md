@@ -23,3 +23,12 @@ the injection document does not change the output.
 
 ## Approval needed
 Approve or reject: (a) a live run on staging only, (b) the dollar cap, (c) which model is used.
+
+## Cost estimate (for approval; nothing run)
+
+- Model: `claude-sonnet-5`, the analyzer's approved quick model (`ANALYZER_MODELS.QUICK`, the model the legal assistant is now pinned to).
+- Rates, per million tokens, from the Anthropic pricing page (https://platform.claude.com/docs/en/about-claude/pricing, read 2026-12-04; the page shows no date, and footnote 3 says $2/$10 is the standard price, with the planned increase to $3/$15 cancelled): input $2, output $10.
+- Worst case, six calls at the input and output ceilings above: $0.11.
+- Worst case with one retry on every call: $0.22, or 4.4% of the $5 cap.
+- The $5 cap is enforced in code by `shared/legal-intelligence/live-acceptance-budget.ts` before any request.
+- Approval requested: a run of up to $0.25, within the $5 cap. Nothing is run until approved.
