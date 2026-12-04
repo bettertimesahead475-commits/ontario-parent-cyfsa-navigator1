@@ -32,6 +32,7 @@ export const RATE_LIMIT_STORE_FAILURE_MODE: Record<RateLimitBucket, 'open' | 'cl
   requestAccess: 'closed',
   myPayments: 'open',
   claimPurchase: 'closed',
+  trustInteracConfirm: 'closed',
 };
 
 export const RATE_LIMIT_STORE_TIMEOUT_MS = 1_500;
