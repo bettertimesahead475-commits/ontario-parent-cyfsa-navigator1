@@ -7,8 +7,15 @@ export interface SupabaseCredentials {
   serviceRoleKey: string;
 }
 
+// Linear scan instead of /\/+$/, which backtracks super-linearly on long slash runs (SonarCloud S8786).
+function stripTrailingSlashes(url: string): string {
+  let end = url.length;
+  while (end > 0 && url.charCodeAt(end - 1) === 47) end--;
+  return url.slice(0, end);
+}
+
 export function createSupabasePaymentDb(creds: SupabaseCredentials, fetchFn: typeof fetch = fetch): PaymentDbPort {
-  const base = `${creds.url.replace(/\/+$/, "")}/rest/v1`;
+  const base = `${stripTrailingSlashes(creds.url)}/rest/v1`;
   const headers = {
     apikey: creds.serviceRoleKey,
     Authorization: `Bearer ${creds.serviceRoleKey}`,
