@@ -85,25 +85,67 @@ describe('loadDocument', () => {
   });
 });
 
-describe('isMatterReviewer (Lawyer Case Brief gate)', () => {
+describe('isMatterReviewer (Lawyer Case Brief gate, caller-is-reviewer)', () => {
   const doc: LoadedDocument = { id: DOC, deleted: false, hasText: true, ownerAccountId: ACCOUNT, matterId: MATTER, text: 'x' };
-  const owner = [{ id: MATTER, account_id: ACCOUNT, accounts: { firebase_uid: 'uid-a' } }];
+  const OTHER_ACCOUNT = '77777777-7777-4777-8777-777777777777';
 
-  it('is true for the owner when exactly one REVIEWER membership exists', async () => {
-    const rest = restWith({ 'navigator_matters?': owner, 'navigator_matter_members?': [{ role: 'REVIEWER' }] });
+  /** A store that honours the filters it is asked for, so a membership on another account cannot pass. */
+  function storeWith(members: Array<{ matter_id: string; account_id: string; role: string }>, matters = [{ id: MATTER, account_id: ACCOUNT, accounts: { firebase_uid: 'uid-a' } }]) {
+    const paths: string[] = [];
+    const rest: AdapterRest = async (_m, path) => {
+      paths.push(path);
+      if (path.startsWith('navigator_matters?')) {
+        const m = matters.find((x) => path.includes(`id=eq.${x.id}`));
+        return m ? [m] : [];
+      }
+      if (path.startsWith('navigator_matter_members?')) {
+        const matterId = /matter_id=eq\.([^&]+)/.exec(path)?.[1];
+        const accountId = /account_id=eq\.([^&]+)/.exec(path)?.[1];
+        const role = /role=eq\.([^&]+)/.exec(path)?.[1];
+        return members.filter((r) => r.matter_id === matterId && r.account_id === accountId && r.role === role).map((r) => ({ role: r.role }));
+      }
+      return [];
+    };
+    return { rest, paths };
+  }
+
+  it('is true for the owner who also holds an active REVIEWER membership on that matter', async () => {
+    const { rest } = storeWith([{ matter_id: MATTER, account_id: ACCOUNT, role: 'REVIEWER' }]);
     expect(await isMatterReviewer(rest, 'uid-a', doc)).toBe(true);
   });
-  it('is false for anyone who does not own the matter, even with a reviewer present', async () => {
-    const rest = restWith({ 'navigator_matters?': owner, 'navigator_matter_members?': [{ role: 'REVIEWER' }] });
+
+  it('is false for the owner with no REVIEWER membership of their own', async () => {
+    const { rest } = storeWith([{ matter_id: MATTER, account_id: ACCOUNT, role: 'OWNER' }]);
+    expect(await isMatterReviewer(rest, 'uid-a', doc)).toBe(false);
+  });
+
+  it('a lawyer attached to the matter on another account does NOT unlock the owner', async () => {
+    const { rest } = storeWith([{ matter_id: MATTER, account_id: OTHER_ACCOUNT, role: 'REVIEWER' }]);
+    expect(await isMatterReviewer(rest, 'uid-a', doc)).toBe(false);
+  });
+
+  it('is false for another signed-in user, even if a reviewer is on the caller-owned matter', async () => {
+    const { rest } = storeWith([{ matter_id: MATTER, account_id: ACCOUNT, role: 'REVIEWER' }]);
     expect(await isMatterReviewer(rest, 'uid-other', doc)).toBe(false);
   });
-  it('is false with no reviewer, or with more than one, so the gate never guesses', async () => {
-    expect(await isMatterReviewer(restWith({ 'navigator_matters?': owner, 'navigator_matter_members?': [] }), 'uid-a', doc)).toBe(false);
-    const two = [{ role: 'REVIEWER' }, { role: 'REVIEWER' }];
-    expect(await isMatterReviewer(restWith({ 'navigator_matters?': owner, 'navigator_matter_members?': two }), 'uid-a', doc)).toBe(false);
+
+  it('is false when the caller account differs from the document owner account', async () => {
+    const { rest } = storeWith([{ matter_id: MATTER, account_id: OTHER_ACCOUNT, role: 'REVIEWER' }], [{ id: MATTER, account_id: OTHER_ACCOUNT, accounts: { firebase_uid: 'uid-a' } }]);
+    expect(await isMatterReviewer(rest, 'uid-a', doc)).toBe(false);
   });
-  it('is false when the matter is not found under the document owner', async () => {
-    expect(await isMatterReviewer(restWith({ 'navigator_matters?': [] }), 'uid-a', doc)).toBe(false);
+
+  it('is false with more than one REVIEWER row on the caller account, so the gate never guesses', async () => {
+    const { rest } = storeWith([
+      { matter_id: MATTER, account_id: ACCOUNT, role: 'REVIEWER' },
+      { matter_id: MATTER, account_id: ACCOUNT, role: 'REVIEWER' },
+    ]);
+    expect(await isMatterReviewer(rest, 'uid-a', doc)).toBe(false);
+  });
+
+  it('queries the membership by the caller account, never by a role alone', async () => {
+    const { rest, paths } = storeWith([]);
+    await isMatterReviewer(rest, 'uid-a', doc);
+    expect(paths.find((p) => p.startsWith('navigator_matter_members?'))).toContain(`account_id=eq.${ACCOUNT}`);
   });
 });
 

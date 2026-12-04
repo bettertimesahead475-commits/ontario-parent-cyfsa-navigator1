@@ -4,8 +4,8 @@
  *
  * - accountIdFor: the caller's active account, from firebase_uid (as the case routes do).
  * - loadDocument: a case document with its owner account, deleted flag and text, read from the private object store.
- * - isMatterReviewer: the Lawyer Case Brief gate. The caller must own the matter, and the matter must have exactly
- *   one REVIEWER membership. This is the professional entitlement Chris approved for the brief.
+ * - isMatterReviewer: the Lawyer Case Brief gate, applied to the caller. The caller must own the matter, and the
+ *   caller's own account must hold an active REVIEWER membership on it. A reviewer on another account does not count.
  * - reanalysisModel: the existing forensic analyzer's generate function, pinned to ANALYZER_MODELS.FORENSIC.
  */
 import type { ReanalysisDocument } from '../../shared/legal-intelligence/case-analysis';
@@ -59,13 +59,20 @@ export async function loadDocument(rest: AdapterRest, objects: ObjectStore, docu
   };
 }
 
-/** The Lawyer Case Brief gate: the caller owns the matter, and exactly one REVIEWER membership exists on it. */
+/**
+ * The Lawyer Case Brief gate, applied to the caller. The caller must own the matter: the matter's account must be the
+ * caller's own account (matched by firebase_uid). The caller's own account must then hold an active REVIEWER
+ * membership on that matter. A REVIEWER membership on another account does not count, so an owner is not unlocked
+ * just because a lawyer is attached to the matter.
+ */
 export async function isMatterReviewer(rest: AdapterRest, uid: string, doc: LoadedDocument): Promise<boolean> {
   const owners = rowsOf(await rest('GET',
-    `navigator_matters?select=id,account_id,accounts(firebase_uid)&id=eq.${doc.matterId}&account_id=eq.${doc.ownerAccountId}&limit=2`));
-  if (owners.length !== 1 || owners[0].accounts?.firebase_uid !== uid) return false;
+    `navigator_matters?select=id,account_id,accounts(firebase_uid)&id=eq.${doc.matterId}&limit=2`));
+  if (owners.length !== 1) return false;
+  const callerAccountId = owners[0].account_id;
+  if (owners[0].accounts?.firebase_uid !== uid || callerAccountId !== doc.ownerAccountId) return false;
   const reviewers = rowsOf(await rest('GET',
-    `navigator_matter_members?select=role&matter_id=eq.${doc.matterId}&account_id=eq.${doc.ownerAccountId}&role=eq.REVIEWER&limit=2`));
+    `navigator_matter_members?select=role&matter_id=eq.${doc.matterId}&account_id=eq.${callerAccountId}&role=eq.REVIEWER&limit=2`));
   return reviewers.length === 1;
 }
 
