@@ -73,6 +73,17 @@ for (const viewport of VIEWPORTS) {
     await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Key dates and events" })).toBeVisible();
 
+    // The floating Educational Case Advisor button sits bottom-right. On phones the document actions must stay
+    // clear of its column, so they never sit under it when the page scrolls.
+    const bubble = await page.locator("#parent-coaching-floating-btn").boundingBox();
+    expect(bubble).not.toBeNull();
+    // On phones the actions take a full row, left-aligned, so they stay clear of the bubble's column.
+    for (const name of viewport.name === "phone" ? ["Download original", "Delete"] : []) {
+      const box = await docs.getByRole("button", { name, exact: true }).boundingBox();
+      expect(box).not.toBeNull();
+      expect(box!.x + box!.width <= bubble!.x || box!.x >= bubble!.x + bubble!.width).toBe(true);
+    }
+
     // No horizontal scrolling at this width.
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow).toBeLessThanOrEqual(1);

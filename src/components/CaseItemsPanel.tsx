@@ -144,15 +144,15 @@ export default function CaseItemsPanel({ matterId }: { matterId: string }) {
       {docNotice && <p role="status" className="text-xs text-slate-700">{docNotice}</p>}
       {documents.length > 0 && <ul className="space-y-2">
         {documents.map(doc => (
-          <li key={doc.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3">
+          <li key={doc.id} className="flex flex-wrap items-center justify-start gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:justify-between">
             <span className="min-w-0 break-words text-sm text-slate-900">{doc.filename}</span>
             {confirmDelete === doc.id ? (
-              <span className="flex gap-2">
+              <span className="flex w-full gap-2 sm:w-auto">
                 <button type="button" onClick={() => void deleteDocument(doc)} className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white">Yes, delete</button>
                 <button type="button" onClick={() => setConfirmDelete(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs">Keep it</button>
               </span>
             ) : (
-              <span className="flex gap-2">
+              <span className="flex w-full gap-2 sm:w-auto">
                 <button type="button" onClick={() => void downloadDocument(doc)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">Download original</button>
                 <button type="button" onClick={() => setConfirmDelete(doc.id)} className="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700">Delete</button>
               </span>
