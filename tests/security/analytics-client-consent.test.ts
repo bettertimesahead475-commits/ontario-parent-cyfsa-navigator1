@@ -83,3 +83,42 @@ describe('browser analytics client', () => {
     expect(sendBeacon).not.toHaveBeenCalled();
   });
 });
+
+describe('analytics failure never reaches the user flow', () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('does not throw when sendBeacon and fetch both throw', async () => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    installBrowser();
+    const mod = await import('../../src/lib/analytics');
+    mod.setAnalyticsConsent(true);
+    vi.stubGlobal('navigator', { sendBeacon: () => { throw new Error('blocked'); } });
+    vi.stubGlobal('fetch', () => { throw new Error('offline'); });
+    expect(() => mod.trackEvent('signup_completed', { pathname: '/signup' })).not.toThrow();
+  });
+
+  it('does not throw when storage is unavailable', async () => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    vi.stubGlobal('window', { get localStorage() { throw new Error('denied'); }, location: { pathname: '/', search: '' } });
+    const mod = await import('../../src/lib/analytics');
+    expect(() => mod.trackEvent('page_view')).not.toThrow();
+    expect(() => mod.captureFirstTouch('?utm_source=facebook')).not.toThrow();
+  });
+
+  it('a declined choice is recorded as a decision, so the banner is not shown again', async () => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    const { localStorage } = installBrowser();
+    const mod = await import('../../src/lib/analytics');
+    expect(mod.hasAnalyticsDecision()).toBe(false);
+    mod.setAnalyticsConsent(false);
+    expect(mod.hasAnalyticsDecision()).toBe(true);
+    expect(mod.hasAnalyticsConsent()).toBe(false);
+    expect(localStorage.getItem('cyfsa_analytics_consent')).toBe('denied');
+  });
+});

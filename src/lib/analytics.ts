@@ -39,16 +39,18 @@ export function hasAnalyticsConsent(): boolean {
   return storage()?.getItem(CONSENT_KEY) === 'granted';
 }
 
-/** Records the visitor's choice. Withdrawing consent also erases stored attribution. */
+/** True once the visitor has accepted or declined. Used to decide whether to show the banner. */
+export function hasAnalyticsDecision(): boolean {
+  const value = storage()?.getItem(CONSENT_KEY);
+  return value === 'granted' || value === 'denied';
+}
+
+/** Records the visitor's choice. Declining or withdrawing also erases stored attribution. */
 export function setAnalyticsConsent(granted: boolean): void {
   const s = storage();
   if (!s) return;
-  if (granted) {
-    s.setItem(CONSENT_KEY, 'granted');
-  } else {
-    s.removeItem(CONSENT_KEY);
-    s.removeItem(ATTRIBUTION_KEY);
-  }
+  s.setItem(CONSENT_KEY, granted ? 'granted' : 'denied');
+  if (!granted) s.removeItem(ATTRIBUTION_KEY);
 }
 
 function readStoredAttribution(): Attribution | undefined {
@@ -80,21 +82,22 @@ export function captureFirstTouch(search: string = typeof window !== 'undefined'
  * caller cannot smuggle extra fields. Uses sendBeacon, falling back to a keepalive fetch.
  */
 export function trackEvent(event: AnalyticsEventName, options: { pathname?: string; valueCents?: number } = {}): void {
-  if (!isAnalyticsBuildEnabled() || !hasAnalyticsConsent()) return;
-  if (typeof window === 'undefined') return;
-
-  const payload = sanitizeAnalyticsEvent({
-    event,
-    path: normalizeAnalyticsPath(options.pathname ?? window.location.pathname),
-    attribution: readStoredAttribution(),
-    ...(options.valueCents !== undefined ? { valueCents: options.valueCents } : {}),
-  });
-  if (!payload) return;
-
-  const body = JSON.stringify(payload);
-  if (body.length > MAX_PAYLOAD_BYTES) return;
-
+  // Fire-and-forget: every failure is swallowed so a user flow can never depend on analytics.
   try {
+    if (!isAnalyticsBuildEnabled() || !hasAnalyticsConsent()) return;
+    if (typeof window === 'undefined') return;
+
+    const payload = sanitizeAnalyticsEvent({
+      event,
+      path: normalizeAnalyticsPath(options.pathname ?? window.location.pathname),
+      attribution: readStoredAttribution(),
+      ...(options.valueCents !== undefined ? { valueCents: options.valueCents } : {}),
+    });
+    if (!payload) return;
+
+    const body = JSON.stringify(payload);
+    if (body.length > MAX_PAYLOAD_BYTES) return;
+
     if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
       const sent = navigator.sendBeacon(ENDPOINT, new Blob([body], { type: 'application/json' }));
       if (sent) return;

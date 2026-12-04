@@ -29,6 +29,7 @@ import { useLocation } from "wouter";
 import { auth, signInMinimal } from "../utils/firebase";
 import { apiFetch } from "../utils/api";
 import MyOrdersPanel from "./MyOrdersPanel";
+import { trackEvent } from "../lib/analytics";
 
 interface PricingTabProps {
   currentTier: AccessTier;
@@ -256,6 +257,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
       (tier) => {
         onChangeTier(tier);
         setStage("success");
+        trackEvent("purchase_completed", { pathname: "/pricing" });
       }
     );
   };

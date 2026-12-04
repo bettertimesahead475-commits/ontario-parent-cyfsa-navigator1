@@ -11,6 +11,7 @@ import { jsPDF } from "jspdf";
 import { safeReadJson } from "../utils/api";
 import { getUserKey } from "../utils/storage";
 import { signOutOfAccount } from "../utils/firebase";
+import { trackEvent } from "../lib/analytics";
 
 interface UserProfile {
   fullName: string;
@@ -408,6 +409,7 @@ export default function SignUpTab() {
         localStorage.setItem(getUserKey("OPA_USER_PROFILE") || "OPA_USER_PROFILE", JSON.stringify(newProfile));
         setProfile(newProfile);
         setRegistrationSuccess(true);
+        trackEvent("signup_completed", { pathname: "/signup" });
         // Custom event to notify headers and assistants
         window.dispatchEvent(new CustomEvent("opa-user-profile-updated"));
       } catch (err) {
