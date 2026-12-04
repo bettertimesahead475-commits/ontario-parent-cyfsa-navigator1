@@ -3,12 +3,6 @@
   "name": "cyfsa-navigator-git-staging",
   "pages_build_output_dir": "./dist",
   "compatibility_date": "2026-11-04",
-  "analytics_engine_datasets": [
-    {
-      "binding": "CAMPAIGN_ANALYTICS",
-      "dataset": "cyfsa_staging_campaign_events"
-    }
-  ],
   "queues": {
     "producers": [
       {
