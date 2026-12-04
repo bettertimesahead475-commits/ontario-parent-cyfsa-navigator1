@@ -57,3 +57,28 @@ describe("Pages Functions official-form registry route", () => {
     expect(await res.text()).not.toContain("secret detail");
   });
 });
+
+describe("environment guard for the official-form route", () => {
+  const PROD = { APP_ENVIRONMENT: "production", PRODUCTION_SUPABASE_URL: "https://qboidsfpjuxeqtfotryj.supabase.co", PRODUCTION_SUPABASE_SERVICE_ROLE_KEY: "prod-key-not-real" };
+
+  it("never reads staging when APP_ENVIRONMENT is production", async () => {
+    const seen: string[] = [];
+    const res = await handleOfficialForms(req("/api/official-forms"), { ...ENV, APP_ENVIRONMENT: "production" }, { fetcher: fakeFetch([], seen) });
+    expect(res.status).toBe(503);
+    expect(seen).toHaveLength(0);
+  });
+
+  it("uses the production pair only when production is selected", async () => {
+    const seen: string[] = [];
+    const res = await handleOfficialForms(req("/api/official-forms"), { ...ENV, ...PROD }, { fetcher: fakeFetch([], seen) });
+    expect(res.status).toBe(200);
+    expect(seen[0].startsWith("https://qboidsfpjuxeqtfotryj.supabase.co/")).toBe(true);
+    expect(seen[0]).not.toContain("nxfhvebzzobegubefcda");
+  });
+
+  it("staging stays on staging credentials by default", async () => {
+    const seen: string[] = [];
+    await handleOfficialForms(req("/api/official-forms"), { ...ENV, ...PROD, APP_ENVIRONMENT: "staging" }, { fetcher: fakeFetch([], seen) });
+    expect(seen[0].startsWith(ENV.STAGING_SUPABASE_URL)).toBe(true);
+  });
+});

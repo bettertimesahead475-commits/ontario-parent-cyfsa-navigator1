@@ -11,8 +11,9 @@
  * wired yet: see OfficialFormsEnv.OFFICIAL_FORMS_BUCKET below and legal-reference/official-forms/VERIFICATION_2026-12-04.md.
  */
 import { normalizeApiKey } from '../_supabase-key';
+import { resolveSupabaseTarget, type SupabaseTargetEnv } from '../_supabase-target';
 
-export interface OfficialFormsEnv {
+export interface OfficialFormsEnv extends SupabaseTargetEnv {
   STAGING_SUPABASE_URL?: string;
   STAGING_SUPABASE_SERVICE_ROLE_KEY?: string;
   /** Optional R2 binding for template bytes. Not configured on the account yet, so nothing reads it. */
@@ -33,16 +34,18 @@ const TEMPLATE_COLUMNS = 'id,form_version_id,file_format,mime_type,byte_size,sha
 export async function handleOfficialForms(request: Request, env: OfficialFormsEnv, deps: OfficialFormsDependencies = {}): Promise<Response> {
   try {
     if (request.method !== 'GET') throw new RegistryError(405, 'METHOD_NOT_ALLOWED', 'Only GET is supported.');
-    const key = normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY);
-    if (!env.STAGING_SUPABASE_URL || !key) throw new RegistryError(503, 'REGISTRY_UNAVAILABLE', 'The official form registry is not available right now.');
+    // Route through the environment guard (#234): APP_ENVIRONMENT=production selects the production pair and never falls back to staging.
+    const target = resolveSupabaseTarget(env);
+    const key = normalizeApiKey(target.serviceRoleKey);
+    if (!target.url || !key) throw new RegistryError(503, 'REGISTRY_UNAVAILABLE', 'The official form registry is not available right now.');
     const fetcher = deps.fetcher || fetch;
     const url = new URL(request.url);
     const parts = url.pathname.replace(/^\/api\/official-forms\/?/, '').split('/').filter(Boolean);
 
     async function query(table: string, params: Record<string, string>): Promise<any[]> {
-      const target = new URL('/rest/v1/' + table, env.STAGING_SUPABASE_URL);
-      for (const [k, v] of Object.entries(params)) target.searchParams.set(k, v);
-      const res = await fetcher(target.toString(), {
+      const endpoint = new URL('/rest/v1/' + table, target.url);
+      for (const [k, v] of Object.entries(params)) endpoint.searchParams.set(k, v);
+      const res = await fetcher(endpoint.toString(), {
         method: 'GET',
         headers: { apikey: key!, Authorization: 'Bearer ' + key!, Accept: 'application/json' },
         redirect: 'error',
