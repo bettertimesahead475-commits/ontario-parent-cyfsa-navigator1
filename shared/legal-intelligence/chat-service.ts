@@ -1,0 +1,378 @@
+/**
+ * Feature-flagged legal chat service (POST /api/v2/legal-chat).
+ *
+ * Pure orchestration with injected dependencies, so it can be tested without Cloudflare, Firebase or
+ * Supabase. The route wrapper supplies the verified Firebase uid, the real case adapter and the store.
+ *
+ * Trust rules:
+ *  - the feature is OFF unless LEGAL_CHAT_ENABLED is exactly "true" (checked by the caller via isLegalChatEnabled);
+ *  - the account comes only from a verified auth context. Any user_id in the request body is ignored;
+ *  - a case is read only when validateCaseAccess(uid, case owner, case id) passes. A missing case and a
+ *    case owned by someone else both return 404, so existence is not leaked;
+ *  - analyzer findings are returned as context tagged AI_INTERPRETATION. They are never fed into the
+ *    engine as facts and never written into the analyzer tables;
+ *  - chatbot persistence and usage go through ChatbotStore, which is separate from analyzer storage.
+ *    A store failure returns 503 and does not affect analyzer code paths;
+ *  - the engine is deterministic (no model call), so usage rows record zero tokens for now.
+ */
+import {
+  analyze,
+  OperatingMode,
+  ProceduralStage,
+  LEGAL_DISCLAIMER,
+  type ChatRequest,
+  type ChatResponse,
+  type ReasoningInputs,
+} from './engine';
+import { validateCaseAccess } from './evidence';
+import {
+  buildAssistantUserMessage,
+  guardNarrative,
+  LEGAL_ASSISTANT_SYSTEM_PROMPT,
+  MAX_MODEL_OUTPUT_TOKENS,
+  type LegalModel,
+  type NarrativeGuard,
+} from './llm-port';
+
+export const LEGAL_CHAT_FLAG = 'LEGAL_CHAT_ENABLED';
+export const LEGAL_CHAT_FEATURE = 'legal_chat_engine_v1';
+export const LEGAL_CHAT_MODEL_FEATURE = 'legal_chat_llm_v1';
+const MODEL_TIMEOUT_MS = 20_000;
+const DOCUMENT_EXCERPT_CHARS = 6_000;
+export const MAX_QUERY_CHARS = 4000;
+export const MAX_CLIENT_DOCUMENT_CHARS = 20000;
+export const MAX_TITLE_CHARS = 60;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Only the exact string "true" enables the feature. Anything else, including unset, is off. */
+export function isLegalChatEnabled(env: Record<string, string | undefined>): boolean {
+  return env[LEGAL_CHAT_FLAG] === 'true';
+}
+
+/** Built by the route from a verified Firebase token. Never built from request fields. */
+export interface AuthContext {
+  readonly uid: string;
+}
+
+/**
+ * How a stored finding may be used. Only ORIGINAL_EVIDENCE is a verbatim quote from a stored document.
+ * The others are context. None of them is a judicial finding, and the assistant never presents one as fact.
+ */
+export type FindingLabel =
+  | 'ORIGINAL_EVIDENCE'
+  | 'ALLEGATION'
+  | 'DISPUTED_STATEMENT'
+  | 'JUDICIAL_FINDING'
+  | 'AI_INTERPRETATION'
+  | 'PARENT_NOTE';
+
+export interface CaseFinding {
+  readonly id: string;
+  readonly summary: string;
+  readonly label: FindingLabel;
+  readonly analysisMode: 'basic' | 'deep' | null;
+  readonly documentId: string | null;
+  readonly pageNumber: number | null;
+  /** Paragraph and character positions from the extraction pipeline, when it recorded them. Never inferred. */
+  readonly paragraphNumber?: number | null;
+  readonly startOffset?: number | null;
+  readonly endOffset?: number | null;
+  readonly quote: string | null;
+  readonly eventDate: string | null;
+  /** Where the finding was stored: the analyzer's point list, or the saved final case assessment. */
+  readonly origin: 'analysis_item' | 'final_assessment' | 'lawyer_case_brief';
+}
+
+export interface CaseSnapshot {
+  readonly id: string;
+  readonly ownerId: string;
+  readonly documentText: string | null;
+  readonly analyzerFindings: ReadonlyArray<CaseFinding>;
+}
+
+/** Read-only access to case data. Implementations must not write. */
+export interface ReadOnlyCaseProvider {
+  /** Implementations should filter by auth.uid as well, so other accounts' rows are never returned. */
+  getCase(caseId: string, auth: AuthContext): Promise<CaseSnapshot | null>;
+}
+
+export interface ChatSessionRecord {
+  readonly id: string;
+  readonly userId: string;
+  readonly caseId: string | null;
+}
+
+/** Chatbot persistence. Separate tables from analyzer storage. */
+export interface ChatbotStore {
+  getSession(sessionId: string): Promise<ChatSessionRecord | null>;
+  createSession(input: { userId: string; caseId: string | null; title: string }): Promise<ChatSessionRecord>;
+  appendMessage(input: {
+    sessionId: string;
+    userId: string;
+    role: 'user' | 'assistant';
+    mode: string | null;
+    content: string;
+    promptInjectionDetected: boolean;
+  }): Promise<void>;
+  recordUsage(input: {
+    userId: string;
+    sessionId: string;
+    feature: string;
+    inputTokens: number;
+    outputTokens: number;
+  }): Promise<void>;
+}
+
+export interface LegalChatDeps {
+  rows: ReasoningInputs['rows'];
+  authorityCitations: ReasoningInputs['authorityCitations'];
+  today: string;
+  cases: ReadOnlyCaseProvider;
+  store: ChatbotStore;
+  /** Optional. Absent means the deterministic engine answer only. */
+  model?: LegalModel;
+  /** Overall deadline for the model call, including waiting. Defaults to MODEL_TIMEOUT_MS. */
+  modelTimeoutMs?: number;
+}
+
+/** Rejects after ms. The model call is abandoned, so a hung provider cannot hold the turn open. */
+export function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('MODEL_TIMEOUT')), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+}
+
+export type NarrativeResult =
+  | { status: 'not_requested' }
+  | { status: 'model_unavailable' }
+  | { status: 'ok'; text: string; verified_citations: string[] }
+  | { status: 'withheld_unverified_citations'; unverified_citations: string[] };
+
+export interface LegalChatResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+type Validated =
+  | { ok: true; value: { query: string; mode: OperatingMode | undefined; stage: ProceduralStage | undefined; eventDate: string | null; caseId: string | null; sessionId: string | null; clientDocument: string | null } }
+  | { ok: false; message: string };
+
+const MODES = new Set<string>(Object.values(OperatingMode));
+const STAGES = new Set<string>(Object.values(ProceduralStage));
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+function validateBody(raw: unknown): Validated {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, message: 'A JSON object body is required.' };
+  const r = raw as Record<string, unknown>;
+
+  if (typeof r.query !== 'string') return { ok: false, message: 'query must be a string.' };
+  const query = r.query.trim();
+  if (!query) return { ok: false, message: 'query must not be empty.' };
+  if (Array.from(query).length > MAX_QUERY_CHARS) return { ok: false, message: `query must be ${MAX_QUERY_CHARS} characters or fewer.` };
+
+  let mode: OperatingMode | undefined;
+  if (r.mode !== undefined && r.mode !== null) {
+    if (typeof r.mode !== 'string' || !MODES.has(r.mode)) return { ok: false, message: 'mode is not a supported operating mode.' };
+    mode = r.mode as OperatingMode;
+  }
+
+  let stage: ProceduralStage | undefined;
+  if (r.procedural_stage !== undefined && r.procedural_stage !== null) {
+    if (typeof r.procedural_stage !== 'string' || !STAGES.has(r.procedural_stage)) return { ok: false, message: 'procedural_stage is not supported.' };
+    stage = r.procedural_stage as ProceduralStage;
+  }
+
+  let eventDate: string | null = null;
+  if (r.event_date !== undefined && r.event_date !== null) {
+    if (typeof r.event_date !== 'string' || !ISO_DATE.test(r.event_date)) return { ok: false, message: 'event_date must be YYYY-MM-DD.' };
+    eventDate = r.event_date;
+  }
+
+  let caseId: string | null = null;
+  if (r.case_id !== undefined && r.case_id !== null) {
+    if (typeof r.case_id !== 'string' || !UUID.test(r.case_id)) return { ok: false, message: 'case_id must be a UUID.' };
+    caseId = r.case_id;
+  }
+
+  let sessionId: string | null = null;
+  if (r.session_id !== undefined && r.session_id !== null) {
+    if (typeof r.session_id !== 'string' || !UUID.test(r.session_id)) return { ok: false, message: 'session_id must be a UUID.' };
+    sessionId = r.session_id;
+  }
+
+  let clientDocument: string | null = null;
+  if (r.document_text !== undefined && r.document_text !== null) {
+    if (typeof r.document_text !== 'string') return { ok: false, message: 'document_text must be a string.' };
+    if (Array.from(r.document_text).length > MAX_CLIENT_DOCUMENT_CHARS) {
+      return { ok: false, message: `document_text must be ${MAX_CLIENT_DOCUMENT_CHARS} characters or fewer.` };
+    }
+    clientDocument = r.document_text;
+  }
+  if (caseId && clientDocument) {
+    return { ok: false, message: 'Send either case_id (its stored document is used) or document_text, not both.' };
+  }
+
+  return { ok: true, value: { query, mode, stage, eventDate, caseId, sessionId, clientDocument } };
+}
+
+function titleFrom(query: string): string {
+  return Array.from(query).slice(0, MAX_TITLE_CHARS).join('');
+}
+
+const NOT_FOUND: LegalChatResult = { status: 404, body: { error: 'NOT_FOUND' } };
+
+/**
+ * Handles one legal chat turn. The caller must have checked isLegalChatEnabled first; this function
+ * also refuses when auth is missing so that it is safe to call directly.
+ */
+export async function handleLegalChat(
+  auth: AuthContext | null,
+  rawBody: unknown,
+  deps: LegalChatDeps,
+): Promise<LegalChatResult> {
+  if (!auth || !auth.uid) return { status: 401, body: { error: 'AUTH_REQUIRED' } };
+
+  const parsed = validateBody(rawBody);
+  if (parsed.ok === false) return { status: 400, body: { error: 'INVALID_REQUEST', message: parsed.message } };
+  const v = parsed.value;
+
+  // Load the case first, so an unauthorized case cannot reveal anything through later steps.
+  let documentText: string | null = v.clientDocument;
+  let analyzerFindings: CaseSnapshot['analyzerFindings'] = [];
+  let caseId: string | null = null;
+  if (v.caseId) {
+    let snapshot: CaseSnapshot | null;
+    try {
+      snapshot = await deps.cases.getCase(v.caseId, auth);
+    } catch {
+      return { status: 503, body: { error: 'CASE_SOURCE_UNAVAILABLE' } };
+    }
+    if (!snapshot || !validateCaseAccess(auth.uid, snapshot.ownerId, snapshot.id)) return NOT_FOUND;
+    caseId = snapshot.id;
+    documentText = snapshot.documentText;
+    analyzerFindings = snapshot.analyzerFindings;
+  }
+
+  // Session ownership is checked before anything is written.
+  let session: ChatSessionRecord | null = null;
+  try {
+    if (v.sessionId) {
+      session = await deps.store.getSession(v.sessionId);
+      if (!session || session.userId !== auth.uid) return NOT_FOUND;
+      if (session.caseId !== caseId) return { status: 400, body: { error: 'INVALID_REQUEST', message: 'session_id does not belong to this case.' } };
+    }
+  } catch {
+    return { status: 503, body: { error: 'CHATBOT_STORE_UNAVAILABLE' } };
+  }
+
+  const request: ChatRequest = {
+    query: v.query,
+    mode: v.mode,
+    procedural_stage: v.stage,
+    event_date: v.eventDate,
+    case_id: caseId,
+    user_id: auth.uid,
+    document_text: documentText,
+  };
+
+  let response: ChatResponse;
+  try {
+    response = analyze(request, { rows: deps.rows, authorityCitations: deps.authorityCitations, today: deps.today });
+  } catch {
+    return { status: 500, body: { error: 'ENGINE_ERROR' } };
+  }
+
+  // Optional model narrative. Its failure is reported in the response and never fails the turn.
+  let narrative: NarrativeResult = { status: 'not_requested' };
+  const modelTimeoutMs = deps.modelTimeoutMs ?? MODEL_TIMEOUT_MS;
+  let modelUsage: { inputTokens: number; outputTokens: number } | null = null;
+  if (deps.model) {
+    const sections = response.citations.map((c) => ({ section_number: c.section_number, title: c.title, citation: c.relevance_explanation }));
+    const findingsForModel = analyzerFindings.map((f) => ({ label: f.label, summary: f.summary }));
+    const user = buildAssistantUserMessage({
+      query: v.query,
+      activeMode: response.active_mode,
+      sections,
+      findings: findingsForModel,
+      documentExcerpt: documentText ? documentText.slice(0, DOCUMENT_EXCERPT_CHARS) : null,
+    });
+    try {
+      const out = await withTimeout(
+        deps.model({ system: LEGAL_ASSISTANT_SYSTEM_PROMPT, user, maxTokens: MAX_MODEL_OUTPUT_TOKENS, timeoutMs: modelTimeoutMs }),
+        modelTimeoutMs,
+      );
+      modelUsage = { inputTokens: out.inputTokens, outputTokens: out.outputTokens };
+      const guard: NarrativeGuard = guardNarrative(out.text, deps.rows, deps.authorityCitations);
+      narrative =
+        guard.status === 'ok'
+          ? { status: 'ok', text: guard.text, verified_citations: guard.verifiedCitations }
+          : { status: 'withheld_unverified_citations', unverified_citations: guard.unverifiedCitations };
+    } catch {
+      narrative = { status: 'model_unavailable' };
+    }
+  }
+
+  // Persist after the engine succeeds. A store failure is reported, not hidden, and is isolated from analyzer code.
+  try {
+    if (!session) {
+      session = await deps.store.createSession({ userId: auth.uid, caseId, title: titleFrom(v.query) });
+    }
+    await deps.store.appendMessage({
+      sessionId: session.id,
+      userId: auth.uid,
+      role: 'user',
+      mode: v.mode ?? null,
+      content: v.query,
+      promptInjectionDetected: response.prompt_injection_detected,
+    });
+    await deps.store.appendMessage({
+      sessionId: session.id,
+      userId: auth.uid,
+      role: 'assistant',
+      mode: response.active_mode,
+      content: JSON.stringify({ analysis: response, narrative }),
+      promptInjectionDetected: false,
+    });
+    await deps.store.recordUsage({
+      userId: auth.uid,
+      sessionId: session.id,
+      feature: modelUsage ? LEGAL_CHAT_MODEL_FEATURE : LEGAL_CHAT_FEATURE,
+      inputTokens: modelUsage?.inputTokens ?? 0,
+      outputTokens: modelUsage?.outputTokens ?? 0,
+    });
+  } catch {
+    return { status: 503, body: { error: 'CHATBOT_STORE_UNAVAILABLE' } };
+  }
+
+  return {
+    status: 200,
+    body: {
+      session_id: session.id,
+      analysis: response,
+      narrative,
+      disclaimer: LEGAL_DISCLAIMER,
+      case_context: caseId
+        ? {
+            case_id: caseId,
+            analyzer_findings: analyzerFindings.map((f) => ({
+              id: f.id,
+              summary: f.summary,
+              label: f.label,
+              analysis_mode: f.analysisMode,
+              document_id: f.documentId,
+              page_number: f.pageNumber,
+              paragraph_number: f.paragraphNumber ?? null,
+              start_offset: f.startOffset ?? null,
+              end_offset: f.endOffset ?? null,
+              quote: f.quote,
+              event_date: f.eventDate,
+              origin: f.origin,
+            })),
+          }
+        : null,
+    },
+  };
+}
