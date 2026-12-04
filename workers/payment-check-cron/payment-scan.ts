@@ -34,13 +34,26 @@ async function checkStalePendingPayments(
   const alerted: ScanResult["stalePending"] = [];
   const cutoff = new Date(now - STALE_PENDING_HOURS * 60 * 60 * 1000).toISOString();
 
-  const stalePayments = await db.listStalePendingPayments(cutoff);
+  let stalePayments: Awaited<ReturnType<PaymentDbPort["listStalePendingPayments"]>> = [];
+  try {
+    stalePayments = await db.listStalePendingPayments(cutoff);
+  } catch (err) {
+    console.error("[payment-check] failed to query stale pending payments", err);
+    return alerted;
+  }
 
   for (const payment of stalePayments) {
     const referenceNumber = payment.reference_number;
     if (!referenceNumber) continue;
 
-    if (await db.isStaleAlertRecorded(referenceNumber)) continue;
+    // Fail closed: if the duplicate check cannot be read, do not alert this run.
+    let recorded: boolean;
+    try {
+      recorded = await db.isStaleAlertRecorded(referenceNumber);
+    } catch {
+      continue;
+    }
+    if (recorded) continue;
 
     const pendingSinceHours = Math.round((Date.now() - new Date(payment.submitted_at).getTime()) / (60 * 60 * 1000));
     const email = (payment.notes || "").replace(/^email:/, "").trim();
@@ -82,8 +95,16 @@ export async function scanForPayments(ports: ScanPorts, decodeBase64Url: (data: 
     const messageId = msgRef.id;
     let partialReference: string | null = null;
     let partialAmount: string | null = null;
+    // Fail closed: an unreadable duplicate check means this run neither alerts nor records anything for the message.
+    let processed: boolean;
     try {
-      if (await db.isMessageProcessed(messageId)) {
+      processed = await db.isMessageProcessed(messageId);
+    } catch (e) {
+      result.errors.push({ messageId, error: `duplicate check unavailable; not alerting: ${(e as { message?: string } | null)?.message || String(e)}` });
+      continue;
+    }
+    try {
+      if (processed) {
         result.alreadyProcessed++;
         continue;
       }

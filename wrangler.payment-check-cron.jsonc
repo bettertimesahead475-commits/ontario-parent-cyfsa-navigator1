@@ -3,9 +3,10 @@
   "name": "cyfsa-payment-check-cron",
   "main": "workers/payment-check-cron/index.ts",
   "compatibility_date": "2026-11-04",
-  // Replaces vercel.json "/api/admin/check-payments" at */2 * * * *. Do not deploy until Chris approves the
-  // cutover. Secrets (GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GMAIL_REFRESH_TOKEN, SUPABASE_URL,
-  // SUPABASE_SERVICE_ROLE_KEY, MAIL_API_URL, MAIL_API_KEY, MAIL_FROM) are set with `wrangler secret put`, never in this file.
+  // Replaces vercel.json "/api/admin/check-payments" at */2 * * * *. Do not deploy until Chris approves the cutover.
+  // Secrets (set with `wrangler secret put`, never in this file): GMAIL_OAUTH_CLIENT_ID, GMAIL_OAUTH_CLIENT_SECRET,
+  // GMAIL_REFRESH_TOKEN (gmail.modify), GMAIL_OAUTH_REFRESH_TOKEN (gmail.send), GMAIL_SENDER_ADDRESS,
+  // SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY.
   "triggers": {
     "crons": ["*/2 * * * *"]
   },

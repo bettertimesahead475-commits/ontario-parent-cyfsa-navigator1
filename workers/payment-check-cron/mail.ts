@@ -1,34 +1,34 @@
-// Admin alerts through a generic HTTP mail API. The provider is not chosen yet (see the PR), so this
-// posts a small JSON payload to MAIL_API_URL. Swap the body or headers here if the provider differs.
+// Admin alerts reuse the Cloudflare transactional sender already in the repo (functions/api/_mailer.ts):
+// Gmail API users.messages.send over fetch, with an OAuth refresh token that has the gmail.send scope.
+// No new provider, no new cost. A send failure returns false, so the caller leaves the message unprocessed.
+import { gmailMailer, type TransactionalEmailEnv } from "../../functions/api/_mailer";
 import type { AlertPort } from "./types";
 
 export interface MailConfig {
-  apiUrl?: string;
-  apiKey?: string;
-  from?: string;
+  senderAddress?: string;
+  clientId?: string;
+  clientSecret?: string;
+  refreshToken?: string;
   to: string;
 }
 
 export function createAlertPort(cfg: MailConfig, fetchFn: typeof fetch = fetch): AlertPort {
+  const env: TransactionalEmailEnv = {
+    TRANSACTIONAL_EMAIL_ENABLED: "true",
+    GMAIL_SENDER_ADDRESS: cfg.senderAddress,
+    GMAIL_OAUTH_CLIENT_ID: cfg.clientId,
+    GMAIL_OAUTH_CLIENT_SECRET: cfg.clientSecret,
+    GMAIL_OAUTH_REFRESH_TOKEN: cfg.refreshToken,
+  };
+  const mailer = gmailMailer(env, fetchFn);
   return {
     async send(subject, text) {
-      if (!cfg.apiUrl || !cfg.apiKey || !cfg.from) {
-        console.error("[payment-check alert] mail API not configured - alert NOT sent:", subject);
-        return false;
-      }
       try {
-        const res = await fetchFn(cfg.apiUrl, {
-          method: "POST",
-          headers: { Authorization: `Bearer ${cfg.apiKey}`, "Content-Type": "application/json" },
-          body: JSON.stringify({ from: cfg.from, to: cfg.to, subject, text }),
-        });
-        if (!res.ok) {
-          console.error(`[payment-check alert] mail API returned HTTP ${res.status} - alert NOT sent:`, subject);
-          return false;
-        }
+        await mailer.send({ to: cfg.to, subject, text });
         return true;
-      } catch (mailErr) {
-        console.error("[payment-check alert] email send failed", mailErr);
+      } catch (err) {
+        const code = (err as { code?: string } | null)?.code || (err instanceof Error ? err.name : "unknown");
+        console.error("[payment-check alert] send failed", code, subject);
         return false;
       }
     },

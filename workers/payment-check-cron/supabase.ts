@@ -1,5 +1,5 @@
 // PostgREST client for the payments tables, using the service-role key as a Worker secret.
-// Mirrors the Supabase JS calls in gmailAgent.ts: reads that fail count as "not found", and inserts do not throw.
+// Reads throw on failure (fail closed). Inserts do not throw, matching the Supabase JS calls in gmailAgent.ts.
 import type { PaymentDbPort, StalePaymentRow } from "./types";
 
 export interface SupabaseCredentials {
@@ -14,11 +14,11 @@ export function createSupabasePaymentDb(creds: SupabaseCredentials, fetchFn: typ
     Authorization: `Bearer ${creds.serviceRoleKey}`,
   };
 
-  const select = async <T>(table: string, query: string): Promise<T[] | null> => {
+  const select = async <T>(table: string, query: string): Promise<T[]> => {
     const res = await fetchFn(`${base}/${table}?${query}`, { headers });
     if (!res.ok) {
-      console.error(`[payment-check] read ${table} failed (HTTP ${res.status})`);
-      return null;
+      // Throw rather than return "not found": a failed duplicate check must not cause a second alert.
+      throw new Error(`read ${table} failed (HTTP ${res.status})`);
     }
     return (await res.json()) as T[];
   };
@@ -38,7 +38,7 @@ export function createSupabasePaymentDb(creds: SupabaseCredentials, fetchFn: typ
         "gmail_processed_messages",
         `select=message_id&message_id=eq.${encodeURIComponent(messageId)}&limit=1`,
       );
-      return Boolean(rows && rows.length > 0);
+      return rows.length > 0;
     },
     insertProcessedMessage(row) {
       return insert("gmail_processed_messages", row);
@@ -48,14 +48,14 @@ export function createSupabasePaymentDb(creds: SupabaseCredentials, fetchFn: typ
         "payments",
         `select=reference_number,amount,plan,notes,submitted_at&status=eq.pending&submitted_at=lt.${encodeURIComponent(cutoffIso)}`,
       );
-      return rows || [];
+      return rows;
     },
     async isStaleAlertRecorded(referenceNumber) {
       const rows = await select<{ reference_number: string }>(
         "stale_payment_alerts",
         `select=reference_number&reference_number=eq.${encodeURIComponent(referenceNumber)}&limit=1`,
       );
-      return Boolean(rows && rows.length > 0);
+      return rows.length > 0;
     },
     insertStaleAlert(referenceNumber) {
       return insert("stale_payment_alerts", { reference_number: referenceNumber });

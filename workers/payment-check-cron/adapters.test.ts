@@ -56,10 +56,11 @@ describe("gmail adapter", () => {
 describe("supabase payments adapter", () => {
   const creds = { url: "https://example.supabase.co/", serviceRoleKey: "svc" };
 
-  it("treats a failed read as not processed, like the original maybeSingle() call", async () => {
+  it("throws on a failed duplicate read instead of reporting not-processed (fail closed)", async () => {
     const fetchFn = vi.fn(async () => jsonResponse({ message: "boom" }, 500));
     const db = createSupabasePaymentDb(creds, fetchFn as unknown as typeof fetch);
-    expect(await db.isMessageProcessed("m1")).toBe(false);
+    await expect(db.isMessageProcessed("m1")).rejects.toThrow("HTTP 500");
+    await expect(db.isStaleAlertRecorded("PS-1")).rejects.toThrow("HTTP 500");
   });
 
   it("reports a processed message when a row exists", async () => {
@@ -91,20 +92,37 @@ describe("supabase payments adapter", () => {
   });
 });
 
-describe("alert port", () => {
-  it("returns false without calling the API when the mail API is not configured", async () => {
+describe("alert port (shared Cloudflare Gmail sender)", () => {
+  const cfg = { senderAddress: "sender@example.test", clientId: "cid", clientSecret: "sec", refreshToken: "rt", to: "admin@example.test" };
+
+  it("returns false without calling the API when the sender is not configured", async () => {
     const fetchFn = vi.fn();
-    const alerts = createAlertPort({ to: "a@b.c" }, fetchFn as unknown as typeof fetch);
+    const alerts = createAlertPort({ ...cfg, refreshToken: undefined }, fetchFn as unknown as typeof fetch);
     expect(await alerts.send("s", "t")).toBe(false);
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
-  it("returns true only on a 2xx response and false on network or HTTP failure", async () => {
-    const ok = createAlertPort({ apiUrl: "https://mail.example/send", apiKey: "k", from: "f@x", to: "t@x" }, (async () => jsonResponse({})) as unknown as typeof fetch);
-    expect(await ok.send("s", "t")).toBe(true);
-    const bad = createAlertPort({ apiUrl: "https://mail.example/send", apiKey: "k", from: "f@x", to: "t@x" }, (async () => jsonResponse({}, 503)) as unknown as typeof fetch);
-    expect(await bad.send("s", "t")).toBe(false);
-    const down = createAlertPort({ apiUrl: "https://mail.example/send", apiKey: "k", from: "f@x", to: "t@x" }, (async () => { throw new Error("network"); }) as unknown as typeof fetch);
+  it("refreshes a send-scoped token and posts a raw RFC 2822 message to users.messages.send", async () => {
+    const fetchFn = vi.fn(async (url: string) =>
+      url.includes("oauth2") ? jsonResponse({ access_token: "at" }) : jsonResponse({ id: "gm-1" }),
+    );
+    const alerts = createAlertPort(cfg, fetchFn as unknown as typeof fetch);
+    expect(await alerts.send("[CYFSA Navigator] test", "body")).toBe(true);
+    const sendCall = fetchFn.mock.calls[1] as unknown as [string, RequestInit];
+    expect(sendCall[0]).toBe("https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
+    expect((sendCall[1].headers as Record<string, string>).Authorization).toBe("Bearer at");
+    const raw = Buffer.from(JSON.parse(String(sendCall[1].body)).raw, "base64url").toString("utf8");
+    expect(raw).toContain("To: admin@example.test");
+    expect(raw).toContain("From: CYFSA Navigator <sender@example.test>");
+  });
+
+  it("returns false on a token error, a send error, or a network failure", async () => {
+    const tokenFail = createAlertPort(cfg, (async () => jsonResponse({}, 400)) as unknown as typeof fetch);
+    expect(await tokenFail.send("s", "t")).toBe(false);
+    const sendFail = createAlertPort(cfg, (async (url: string) =>
+      url.includes("oauth2") ? jsonResponse({ access_token: "at" }) : jsonResponse({}, 500)) as unknown as typeof fetch);
+    expect(await sendFail.send("s", "t")).toBe(false);
+    const down = createAlertPort(cfg, (async () => { throw new Error("network"); }) as unknown as typeof fetch);
     expect(await down.send("s", "t")).toBe(false);
   });
 });
