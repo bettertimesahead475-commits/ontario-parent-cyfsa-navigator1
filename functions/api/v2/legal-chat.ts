@@ -14,7 +14,8 @@ import { verifyFirebaseRequest } from '../_auth-check';
 import { handleLegalChat, isLegalChatEnabled, type LegalChatDeps } from '../../../shared/legal-intelligence/chat-service';
 import { loadKnowledgeBaseFromD1, type D1Like, type KnowledgeBase } from '../../../shared/legal-intelligence/d1-kb';
 import { createSupabaseCaseProvider, createSupabaseChatbotStore } from '../../../shared/legal-intelligence/supabase-chat-adapters';
-import { legalModelFromGenerate } from '../../../shared/legal-intelligence/llm-port';
+import { legalModelFromGenerate, type AnalyzerGenerateLike, type LegalModel } from '../../../shared/legal-intelligence/llm-port';
+import { ANALYZER_MODELS } from '../../../api/services/analyzerModels';
 import { createRest, type CaseEnv } from '../_parent-cases';
 import { supabaseObjectStore } from '../_case-documents';
 import { createCloudflareGenerateFn, type ModelAdapterEnv } from '../_analyzer-model-adapter';
@@ -32,6 +33,14 @@ interface Env extends CaseEnv, ModelAdapterEnv {
   LEGAL_CHAT_STORE_CONFIRMED?: string;
   /** D1 binding holding the legal knowledge base (d1/legal-kb/0001_init.sql). Not bound on staging yet. */
   LEGAL_KB_DB?: D1Like;
+}
+
+/**
+ * Pins the legal assistant to the analyzer's approved quick model. The analyzer's generate function rejects a
+ * call with no model, so an unpinned call would fail on every chat turn.
+ */
+export function legalModelForAnalyzer(generate: AnalyzerGenerateLike): LegalModel {
+  return legalModelFromGenerate((params) => generate(params, ANALYZER_MODELS.QUICK));
 }
 
 /**
@@ -66,7 +75,7 @@ async function legalChatDeps(env: Env, fetcher: typeof fetch): Promise<LegalChat
     return null;
   }
   const model =
-    env.LEGAL_CHAT_LLM_ENABLED === 'true' ? legalModelFromGenerate(createCloudflareGenerateFn(env, fetcher)) : undefined;
+    env.LEGAL_CHAT_LLM_ENABLED === 'true' ? legalModelForAnalyzer(createCloudflareGenerateFn(env, fetcher)) : undefined;
   return {
     rows: kb.rows,
     authorityCitations: kb.authorityCitations,

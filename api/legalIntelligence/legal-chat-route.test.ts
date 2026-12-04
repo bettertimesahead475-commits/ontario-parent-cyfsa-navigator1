@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import golden from '../../shared/legal-intelligence/fixtures/retrieval.golden.json';
 import type { SectionRow } from '../../shared/legal-intelligence/retrieval';
 import type { D1PreparedLike, D1Like } from '../../shared/legal-intelligence/d1-kb';
-import { loadLegalKnowledgeBase, onRequest, onRequestPost } from '../../functions/api/v2/legal-chat';
+import { legalModelForAnalyzer, loadLegalKnowledgeBase, onRequest, onRequestPost } from '../../functions/api/v2/legal-chat';
+import { ANALYZER_MODELS } from '../../api/services/analyzerModels';
 
 const post = (env: Record<string, string | undefined>, headers: Record<string, string> = {}) =>
   onRequestPost({
@@ -88,5 +89,18 @@ describe('loadLegalKnowledgeBase (LEGAL_KB_DB)', () => {
     const kb = await loadLegalKnowledgeBase({ LEGAL_KB_DB: asD1(db) });
     expect(kb?.rows.map((r) => r.section_id)).toEqual(fixture.rows.map((r) => r.section_id));
     expect(kb?.authorityCitations.length).toBeGreaterThan(0);
+  });
+});
+
+describe('legal assistant model is pinned to the approved analyzer model', () => {
+  it('passes the analyzer quick model on every call, so the call is never unpinned', async () => {
+    const seen: unknown[] = [];
+    const generate = async (_params: unknown, model?: string) => {
+      seen.push(model);
+      return { text: 'ok', model: 'pinned', usage: null };
+    };
+    const model = legalModelForAnalyzer(generate as never);
+    await model({ system: 's', user: 'u', maxTokens: 100, timeoutMs: 1000 });
+    expect(seen).toEqual([ANALYZER_MODELS.QUICK]);
   });
 });
