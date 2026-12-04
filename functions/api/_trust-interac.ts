@@ -17,6 +17,7 @@
 import { appendAudit, rest, safeSegment, type AdminStoreEnv } from './_admin-store';
 import { enqueueTransactionalEmail, type OutboxEnv } from './_email-outbox';
 import { PAYMENT_REFERENCE, amountOf, notesEmail, type CustomerPayment } from './_customer-payments';
+import { gmailMailer } from './_mailer';
 
 export type TrustEnv = OutboxEnv & { TRUST_INTERAC_ENABLED?: string; SESSION_SECRET?: string };
 
@@ -103,14 +104,41 @@ export async function confirmTrustPayment(
       data: { plan: payment.plan, amount: amountOf(payment.amount), reference }, accessCode: code,
     }, fetcher);
     await appendAudit(env as AdminStoreEnv, { action: 'customer-trust-confirm', target: safeSegment(reference), admin: `customer:${safeSegment(input.uid)}`, reason: null, details: { plan: payment.plan, emailQueued } }, fetcher).catch(() => undefined);
+    const adminAlertSent = await alertAdminOfConfirmation(env, { reference, plan: payment.plan, amount: amountOf(payment.amount), email, emailQueued }, fetcher);
 
     return {
       status: 200, code: 'CONFIRMED',
-      body: { success: true, status: 'pending_verification', emailQueued, referenceNumber: reference,
+      body: { success: true, status: 'pending_verification', emailQueued, adminAlertSent, referenceNumber: reference,
         message: emailQueued ? 'Your access code has been emailed to you. Payment verification is still pending.' : 'Your code is being prepared. If you do not receive an email, contact support with your reference number.' },
     };
   } catch {
     return fail(503, 'UNAVAILABLE', 'Confirmation is temporarily unavailable. Please try again.');
+  }
+}
+
+/** One admin alert per confirmation, through the same Gmail sender. Never contains the code. A failure never blocks the customer. */
+export async function alertAdminOfConfirmation(
+  env: TrustEnv,
+  c: { reference: string; plan: string; amount: number; email: string; emailQueued: boolean },
+  fetcher: typeof fetch = fetch,
+): Promise<boolean> {
+  const to = (env as TrustEnv & { ADMIN_ALERT_EMAIL?: string }).ADMIN_ALERT_EMAIL;
+  if (!to) return false;
+  const at = c.email.indexOf('@');
+  const masked = at > 0 ? `${c.email[0]}***${c.email.slice(at)}` : '***';
+  try {
+    await gmailMailer(env, fetcher).send({
+      to,
+      subject: `[CYFSA Navigator] Trust e-Transfer confirmed - ${c.reference} - awaiting verification`,
+      text: 'A customer confirmed sending an Interac e-Transfer. Access was issued before funds were verified (trust path). '
+        + 'Verify the deposit and reconcile in the admin console, or suspend the order.\n\n'
+        + `Reference: ${c.reference}\nPlan: ${c.plan}\nExpected amount: $${c.amount} CAD\n`
+        + `Customer email: ${masked}\nCode email queued: ${c.emailQueued ? 'yes' : 'NO - resend needed'}\n`,
+    });
+    return true;
+  } catch {
+    console.error('[TRUST_ADMIN_ALERT_FAILED]');
+    return false;
   }
 }
 
