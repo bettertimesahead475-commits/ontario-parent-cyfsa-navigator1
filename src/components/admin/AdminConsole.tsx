@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "../../utils/api";
+import { setInternalAnalyticsExcluded } from "../../lib/analytics";
 
 type Section = "overview" | "payments" | "customers" | "codes" | "jobs" | "audit";
 const SECTIONS: Array<[Section, string]> = [
@@ -81,7 +82,7 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
   const [jobStatus, setJobStatus] = useState("failed");
 
   useEffect(() => {
-    adminGet("session").then((s) => { setAdminEmail(s.email); setGate("ok"); })
+    adminGet("session").then((s) => { setInternalAnalyticsExcluded(true); setAdminEmail(s.email); setGate("ok"); })
       .catch((e) => setGate(e.status === 401 ? "signed_out" : e.status === 403 ? "forbidden" : "error"));
   }, []);
 
@@ -182,7 +183,7 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
   return <div className="mx-auto max-w-6xl space-y-4 p-4">
     <header className="flex flex-wrap items-center justify-between gap-2">
       <h1 className="text-xl font-bold text-slate-900">Administrator console</h1>
-      <span className="text-xs text-slate-500">Signed in as {adminEmail}</span>
+      <span className="text-xs text-slate-500">Signed in as {adminEmail}. This browser is excluded from campaign analytics.</span>
     </header>
     <nav className="flex flex-wrap gap-2" aria-label="Administrator sections">
       {SECTIONS.map(([key, label]) => <button key={key} type="button" aria-current={section === key ? "page" : undefined}
