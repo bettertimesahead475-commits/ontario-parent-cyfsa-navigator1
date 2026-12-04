@@ -1,0 +1,114 @@
+// ---------------------------------------------------------------------------
+// analytics.ts — browser side of campaign analytics. OFF by default.
+//
+// Nothing is sent or stored unless BOTH:
+//   1. the build sets VITE_ANALYTICS_ENABLED=true, and
+//   2. the visitor has explicitly granted consent (setAnalyticsConsent(true)).
+// Without both, every function here is a no-op. No cookies are set. Attribution
+// is kept in localStorage only after consent, and only as campaign-level UTM values.
+// ---------------------------------------------------------------------------
+import {
+  ATTRIBUTION_KEYS,
+  MAX_PAYLOAD_BYTES,
+  isSafeLabel,
+  mergeFirstTouch,
+  normalizeAnalyticsPath,
+  parseAttribution,
+  sanitizeAnalyticsEvent,
+  type Attribution,
+  type AnalyticsEventName,
+  type AnalyticsTier,
+} from '../../shared/campaignAnalytics';
+
+const CONSENT_KEY = 'cyfsa_analytics_consent';
+const ATTRIBUTION_KEY = 'cyfsa_first_touch';
+const ENDPOINT = '/api/analytics-event';
+
+function storage(): Storage | null {
+  try {
+    return typeof window !== 'undefined' ? window.localStorage : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isAnalyticsBuildEnabled(): boolean {
+  return import.meta.env.VITE_ANALYTICS_ENABLED === 'true';
+}
+
+export function hasAnalyticsConsent(): boolean {
+  return storage()?.getItem(CONSENT_KEY) === 'granted';
+}
+
+/** Records the visitor's choice. Withdrawing consent also erases stored attribution. */
+export function setAnalyticsConsent(granted: boolean): void {
+  const s = storage();
+  if (!s) return;
+  if (granted) {
+    s.setItem(CONSENT_KEY, 'granted');
+  } else {
+    s.removeItem(CONSENT_KEY);
+    s.removeItem(ATTRIBUTION_KEY);
+  }
+}
+
+function readStoredAttribution(): Attribution | undefined {
+  const raw = storage()?.getItem(ATTRIBUTION_KEY);
+  if (!raw) return undefined;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const out: Attribution = {};
+    for (const key of ATTRIBUTION_KEYS) {
+      if (isSafeLabel(parsed[key])) out[key] = parsed[key] as string;
+    }
+    return Object.keys(out).length > 0 ? out : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Stores the first campaign that brought this browser to the site. Later visits never overwrite it. */
+export function captureFirstTouch(search: string = typeof window !== 'undefined' ? window.location.search : ''): void {
+  if (!isAnalyticsBuildEnabled() || !hasAnalyticsConsent()) return;
+  const incoming = parseAttribution(search);
+  if (!incoming) return;
+  const merged = mergeFirstTouch(readStoredAttribution(), incoming);
+  if (merged) storage()?.setItem(ATTRIBUTION_KEY, JSON.stringify(merged));
+}
+
+/**
+ * Sends one allowlisted event. The payload is re-validated before sending, so a
+ * caller cannot smuggle extra fields. Uses sendBeacon, falling back to a keepalive fetch.
+ */
+export function trackEvent(event: AnalyticsEventName, options: { pathname?: string; valueCents?: number; tier?: AnalyticsTier } = {}): void {
+  if (!isAnalyticsBuildEnabled() || !hasAnalyticsConsent()) return;
+  if (typeof window === 'undefined') return;
+
+  const payload = sanitizeAnalyticsEvent({
+    event,
+    path: normalizeAnalyticsPath(options.pathname ?? window.location.pathname),
+    attribution: readStoredAttribution(),
+    ...(options.valueCents !== undefined ? { valueCents: options.valueCents } : {}),
+    ...(options.tier !== undefined ? { tier: options.tier } : {}),
+  });
+  if (!payload) return;
+
+  const body = JSON.stringify(payload);
+  if (body.length > MAX_PAYLOAD_BYTES) return;
+
+  try {
+    if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+      const sent = navigator.sendBeacon(ENDPOINT, new Blob([body], { type: 'application/json' }));
+      if (sent) return;
+    }
+    void fetch(ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+      keepalive: true,
+      credentials: 'omit',
+    }).catch(() => undefined);
+  } catch {
+    // Analytics must never affect the user's flow.
+  }
+}
