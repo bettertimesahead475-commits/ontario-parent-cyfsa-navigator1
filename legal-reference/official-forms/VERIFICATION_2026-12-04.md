@@ -37,4 +37,4 @@ Titles, version dates and filenames match `api/services/officialFormSourceManife
 ## Cloudflare wiring added (not deployed)
 
 - `functions/api/official-forms/[[path]].ts`: read-only registry routes (list, verified current version, template metadata). Storage location is never returned.
-- `wrangler.pages.jsonc`: R2 binding documented as a comment only. No bucket is created or bound.
+- R2 template binding is not added to `wrangler.pages.jsonc`. The Pages config test parses that file as strict JSON, so a comment breaks it. The binding stays unconfigured until the owner creates a bucket. No bucket is created or bound.
