@@ -42,6 +42,8 @@ function d1(db: DatabaseSync): D1Like {
 
 const SCHEMA = fs.readFileSync(new URL('../../d1/legal-kb/0001_init.sql', import.meta.url), 'utf8');
 const OFFICIAL = 'https://www.ontario.ca/laws/statute/17c14';
+/** Consolidation snapshot date used by the staging seed (cyfsa-seed-candidate-2026-07-01.sql). */
+const CONSOLIDATION_DATE = '2026-07-01';
 const LOOKALIKE = 'https://ontario.ca.phish.example/laws';
 
 const fixture = golden as unknown as { rows: SectionRow[]; search: Array<{ query: string; as_of_date: string | null; top_k: number; results: Array<{ section_id: string }> }> };
@@ -51,8 +53,8 @@ function seed(db: DatabaseSync, rows: SectionRow[]) {
   for (const r of rows) if (!seen.has(r.authority_id)) seen.set(r.authority_id, r);
   const insA = db.prepare(`INSERT INTO authorities (id,title,short_name,tier,hierarchy_level,jurisdiction,citation,effective_date,repeal_date,source_url,source_reliability,verification_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`);
   for (const a of seen.values()) insA.run(a.authority_id, a.authority_title, a.short_name, a.tier, a.hierarchy_level, a.jurisdiction, a.citation, a.effective_date, null, a.source_url, 'test-fixture', 'test-fixture');
-  const insS = db.prepare(`INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
-  for (const r of rows) insS.run(r.section_id, r.authority_id, r.section_number, r.title, r.tier, r.hierarchy_level, r.effective_date, r.superseded_date, r.source_url, r.text, JSON.stringify(r.keywords), JSON.stringify(r.cross_references), r.content_hash, r.corpus_version);
+  const insS = db.prepare(`INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,consolidation_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+  for (const r of rows) insS.run(r.section_id, r.authority_id, r.section_number, r.title, r.tier, r.hierarchy_level, r.effective_date, CONSOLIDATION_DATE, r.superseded_date, r.source_url, r.text, JSON.stringify(r.keywords), JSON.stringify(r.cross_references), r.content_hash, r.corpus_version);
 }
 
 let db: DatabaseSync;
@@ -134,6 +136,7 @@ describe('promotion', () => {
       tier: fixture.rows[0].tier,
       hierarchyLevel: fixture.rows[0].hierarchy_level,
       corpusVersion: 'test-2',
+      consolidationDate: CONSOLIDATION_DATE,
       ...extra,
     });
 
@@ -210,8 +213,8 @@ describe('duplicate enforcement is by provision and version, not wording alone',
   it('the unique index rejects a second row for the same provision and version', () => {
     const existing = fixture.rows[0];
     const ins = db.prepare(
-      `INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version)
-       VALUES ('dupe-id', ?, ?, 'x', 'statute', 1, ?, NULL, ?, 'different', '[]', '[]', 'other-hash', 'v')`,
+      `INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,consolidation_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version)
+       VALUES ('dupe-id', ?, ?, 'x', 'statute', 1, ?, '2026-07-01', NULL, ?, 'different', '[]', '[]', 'other-hash', 'v')`,
     );
     expect(() => ins.run(existing.authority_id, existing.section_number, existing.effective_date, existing.source_url)).toThrow(/UNIQUE constraint failed: sections\.authority_id/);
   });
@@ -219,8 +222,8 @@ describe('duplicate enforcement is by provision and version, not wording alone',
   it('the database accepts identical text for different provisions and versions', () => {
     const existing = fixture.rows[0];
     const ins = db.prepare(
-      `INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version)
-       VALUES (?, ?, ?, 'x', 'statute', 1, ?, NULL, ?, ?, '[]', '[]', ?, 'v')`,
+      `INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,consolidation_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version)
+       VALUES (?, ?, ?, 'x', 'statute', 1, ?, '2026-07-01', NULL, ?, ?, '[]', '[]', ?, 'v')`,
     );
     ins.run('other-provision', existing.authority_id, 'Z-1', existing.effective_date, existing.source_url, existing.text, existing.content_hash);
     ins.run('other-version', existing.authority_id, existing.section_number, '1980-01-01', existing.source_url, existing.text, existing.content_hash);
@@ -250,6 +253,7 @@ describe('duplicate enforcement is by provision and version, not wording alone',
       authorityId: existing.authority_id,
       title: 'Race',
       tier: existing.tier,
+      consolidationDate: CONSOLIDATION_DATE,
       hierarchyLevel: existing.hierarchy_level,
       corpusVersion: 'v2',
     });
@@ -278,6 +282,7 @@ describe('duplicate enforcement is by provision and version, not wording alone',
       authorityId: existing.authority_id,
       title: 'Race',
       tier: existing.tier,
+      consolidationDate: CONSOLIDATION_DATE,
       hierarchyLevel: existing.hierarchy_level,
       corpusVersion: 'v2',
     });

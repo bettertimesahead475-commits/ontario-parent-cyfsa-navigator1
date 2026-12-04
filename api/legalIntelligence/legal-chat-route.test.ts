@@ -83,8 +83,8 @@ describe('loadLegalKnowledgeBase (LEGAL_KB_DB)', () => {
     for (const r of fixture.rows) if (!seen.has(r.authority_id)) seen.set(r.authority_id, r);
     const insA = db.prepare('INSERT INTO authorities (id,title,short_name,tier,hierarchy_level,jurisdiction,citation,effective_date,repeal_date,source_url,source_reliability,verification_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
     for (const a of seen.values()) insA.run(a.authority_id, a.authority_title, a.short_name, a.tier, a.hierarchy_level, a.jurisdiction, a.citation, a.effective_date, null, a.source_url, 'test-fixture', 'test-fixture');
-    const insS = db.prepare('INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
-    for (const r of fixture.rows) insS.run(r.section_id, r.authority_id, r.section_number, r.title, r.tier, r.hierarchy_level, r.effective_date, r.superseded_date, r.source_url, r.text, JSON.stringify(r.keywords), JSON.stringify(r.cross_references), r.content_hash, r.corpus_version);
+    const insS = db.prepare('INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,consolidation_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    for (const r of fixture.rows) insS.run(r.section_id, r.authority_id, r.section_number, r.title, r.tier, r.hierarchy_level, r.effective_date, '2026-07-01', r.superseded_date, r.source_url, r.text, JSON.stringify(r.keywords), JSON.stringify(r.cross_references), r.content_hash, r.corpus_version);
 
     const kb = await loadLegalKnowledgeBase({ LEGAL_KB_DB: asD1(db) });
     expect(kb?.rows.map((r) => r.section_id)).toEqual(fixture.rows.map((r) => r.section_id));

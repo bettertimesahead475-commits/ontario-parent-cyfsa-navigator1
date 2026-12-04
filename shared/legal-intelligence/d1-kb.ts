@@ -153,6 +153,8 @@ export interface PromoteInput {
   tier: string;
   hierarchyLevel: number;
   corpusVersion: string;
+  /** Consolidation snapshot date this provision belongs to (NOT NULL in the schema). */
+  consolidationDate: string;
   supersedesSectionId?: string | null;
 }
 
@@ -226,9 +228,9 @@ export async function promoteVerifiedSection(db: D1Like, input: PromoteInput): P
     db
       .prepare(
         `INSERT INTO sections
-           (section_id, authority_id, section_number, title, tier, hierarchy_level, effective_date, superseded_date,
-            source_url, text, keywords_json, cross_references_json, content_hash, corpus_version)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, '[]', '[]', ?, ?)`,
+           (section_id, authority_id, section_number, title, tier, hierarchy_level, effective_date, consolidation_date,
+            superseded_date, source_url, text, keywords_json, cross_references_json, content_hash, corpus_version)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, '[]', '[]', ?, ?)`,
       )
       .bind(
         input.sectionId,
@@ -238,6 +240,7 @@ export async function promoteVerifiedSection(db: D1Like, input: PromoteInput): P
         input.tier,
         input.hierarchyLevel,
         item.effective_date,
+        input.consolidationDate,
         item.source_url,
         item.proposed_text,
         contentHash,
