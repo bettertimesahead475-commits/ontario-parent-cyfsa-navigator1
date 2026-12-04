@@ -41,7 +41,7 @@ export interface CampaignSummary {
   range: SummaryRange;
   visits: number;
   registrations: number;
-  analyses: { total: number; free: number; paid: number; unknownTier: number };
+  analyses: { total: number; succeeded: number; failed: number; free: number; paid: number; unknownTier: number; successRate: number | null };
   purchases: { count: number; reportedValueCents: number };
   conversion: { registrationsPerVisit: number | null; analysesPerVisit: number | null; purchasesPerVisit: number | null };
   campaigns: Array<{ source: string; campaign: string; visits: number; registrations: number; analyses: number; purchases: number }>;
@@ -58,6 +58,8 @@ export function buildCampaignSummary(range: SummaryRange, results: { byEvent: Ro
   const visits = count('page_view');
   const registrations = count('signup_completed');
   const analysesTotal = count('analysis_completed');
+  const analysesFailed = count('analysis_failed');
+  const attempts = analysesTotal + analysesFailed;
   const tierCount = (tier: string) => results.byTier.filter((r) => r.tier === tier).reduce((s, r) => s + num(r.n), 0);
   const free = tierCount('free');
   const paid = tierCount('paid');
@@ -82,7 +84,11 @@ export function buildCampaignSummary(range: SummaryRange, results: { byEvent: Ro
     range,
     visits,
     registrations,
-    analyses: { total: analysesTotal, free, paid, unknownTier: Math.max(0, analysesTotal - free - paid) },
+    analyses: {
+      total: analysesTotal, succeeded: analysesTotal, failed: analysesFailed,
+      free, paid, unknownTier: Math.max(0, analysesTotal - free - paid),
+      successRate: ratio(analysesTotal, attempts),
+    },
     purchases: { count: purchases, reportedValueCents },
     conversion: {
       registrationsPerVisit: ratio(registrations, visits),

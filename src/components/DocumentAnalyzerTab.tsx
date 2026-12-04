@@ -2321,6 +2321,7 @@ export default function DocumentAnalyzerTab() {
         setRateLimitCountdown(30);
       }
       const errMsg = err.message || "Failed single scan.";
+      trackEvent("analysis_failed", { pathname: "/document-analyzer" });
       setSingleAnalysisError(errMsg);
       setIsRecoveringJob(false);
       setIsSingleAnalyzing(false);

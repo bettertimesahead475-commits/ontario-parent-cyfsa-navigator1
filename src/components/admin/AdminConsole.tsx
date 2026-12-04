@@ -67,6 +67,7 @@ function AnalyticsPanel({ analytics, revenue, codes }: { analytics: any; revenue
         <li>Pageviews: <strong>{count(s.visits)}</strong> <span className="text-xs text-slate-500">(not unique people)</span></li>
         <li>Registrations: <strong>{count(s.registrations)}</strong> · {pct(s.conversion.registrationsPerVisit)} of pageviews</li>
         <li>Free analyses: <strong>{count(s.analyses.free)}</strong> · Paid analyses: <strong>{count(s.analyses.paid)}</strong>{s.analyses.unknownTier ? <> · Tier not recorded: {count(s.analyses.unknownTier)}</> : null}</li>
+        <li>Analyses succeeded: <strong>{count(s.analyses.succeeded)}</strong> · failed: <strong>{count(s.analyses.failed)}</strong> · success rate: {s.analyses.successRate === null ? "unavailable (no attempts)" : `${(s.analyses.successRate * 100).toFixed(1)}%`}</li>
         <li>Analysis rate: {pct(s.conversion.analysesPerVisit)} · Purchase rate: {pct(s.conversion.purchasesPerVisit)}</li>
       </ul>
       <div className="pt-3"><Table head={["Source", "Campaign", "Pageviews", "Registrations", "Analyses", "Purchases"]}

@@ -3,7 +3,7 @@
 CREATE TABLE IF NOT EXISTS campaign_events (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   occurred_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-  event TEXT NOT NULL CHECK (event IN ('page_view', 'analysis_completed', 'signup_completed', 'purchase_completed')),
+  event TEXT NOT NULL CHECK (event IN ('page_view', 'analysis_completed', 'analysis_failed', 'signup_completed', 'purchase_completed')),
   path TEXT NOT NULL,
   tier TEXT CHECK (tier IS NULL OR tier IN ('free', 'paid')),
   utm_source TEXT NOT NULL DEFAULT '',

@@ -71,7 +71,7 @@ describe('campaign summary over the real schema', () => {
 
     expect(s.visits).toBe(8);
     expect(s.registrations).toBe(2);
-    expect(s.analyses).toEqual({ total: 3, free: 2, paid: 1, unknownTier: 0 });
+    expect(s.analyses).toEqual({ total: 3, succeeded: 3, failed: 0, free: 2, paid: 1, unknownTier: 0, successRate: 1 });
     expect(s.purchases).toEqual({ count: 1, reportedValueCents: 1999 });
     expect(s.conversion.registrationsPerVisit).toBe(0.25);
     expect(s.conversion.analysesPerVisit).toBe(0.375);
@@ -95,12 +95,22 @@ describe('campaign summary over the real schema', () => {
     expect(() => db.prepare("INSERT INTO campaign_events (event, path, tier) VALUES ('analysis_completed', '/', 'enterprise')").run()).toThrow();
   });
 
+  it('counts analyzer failures and reports the success rate across attempts', async () => {
+    const db = freshDb();
+    await record(db, { event: 'analysis_completed', path: '/document-analyzer', tier: 'free' });
+    await record(db, { event: 'analysis_failed', path: '/document-analyzer' });
+    await record(db, { event: 'analysis_failed', path: '/document-analyzer' });
+    await record(db, { event: 'analysis_failed', path: '/document-analyzer' });
+    const s = await loadCampaignSummary(d1Like(db), resolveSummaryRange(yesterday, today)!);
+    expect(s.analyses).toMatchObject({ total: 1, succeeded: 1, failed: 3, successRate: 0.25 });
+  });
+
   it('keeps unknown-tier analyses separate instead of counting them as free', () => {
     const s = buildCampaignSummary(resolveSummaryRange(yesterday, today)!, {
       byEvent: [{ event: 'analysis_completed', n: 3, value_cents: 0 }],
       byCampaign: [],
       byTier: [{ tier: 'free', n: 1 }],
     });
-    expect(s.analyses).toEqual({ total: 3, free: 1, paid: 0, unknownTier: 2 });
+    expect(s.analyses).toEqual({ total: 3, succeeded: 3, failed: 0, free: 1, paid: 0, unknownTier: 2, successRate: 1 });
   });
 });
