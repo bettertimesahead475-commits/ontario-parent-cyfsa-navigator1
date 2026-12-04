@@ -202,6 +202,29 @@ export function sanitizeAnalyticsEvent(input: unknown): AnalyticsEvent | null {
   return event;
 }
 
+/** Automated, monitoring and tooling traffic, which is never customer traffic. */
+const AUTOMATED_UA = /bot|crawl|spider|slurp|headless|monitor|uptime|pingdom|lighthouse|preview|curl|wget|python-requests|node-fetch|go-http-client|okhttp|facebookexternalhit/i;
+
+/** True for requests that must not be counted: crawlers, uptime checks, headless browsers and command-line tools. */
+export function isAutomatedUserAgent(userAgent: string | null | undefined): boolean {
+  if (!userAgent) return true;
+  return AUTOMATED_UA.test(userAgent);
+}
+
+/** Column values for the campaign_events insert, in the order the statement binds them. */
+export function toInsertParams(event: AnalyticsEvent): unknown[] {
+  return [
+    event.event,
+    event.path,
+    event.tier ?? null,
+    event.attribution?.utm_source ?? '',
+    event.attribution?.utm_medium ?? '',
+    event.attribution?.utm_campaign ?? '',
+    event.attribution?.utm_content ?? '',
+    event.valueCents ?? 0,
+  ];
+}
+
 /** Ordered, flat fields for storage: the only values that leave the request. */
 export function toStorageRecord(event: AnalyticsEvent): { blobs: string[]; doubles: number[]; indexes: string[] } {
   return {
