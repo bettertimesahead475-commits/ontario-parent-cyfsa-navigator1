@@ -51,3 +51,23 @@ describe("Form 33B.1 caption-based semantic field map (unverified, not legally a
     expect(s.unresolved).toBeGreaterThan(0);
   });
 });
+
+describe("Form 33B.1 grid-read tables", () => {
+  const byOrd = (o: number) => FORM_33B1_SEMANTIC_ENTRIES.find(e => e.technicalIdentity.ordinal === o)!;
+  it("reads the child table as 10 rows of 8 columns (ordinals 12-91)", () => {
+    expect(byOrd(12).semanticKey).toBe("childFullLegalName_1");
+    expect(byOrd(19).semanticKey).toBe("childBandCommunity_1");
+    expect(byOrd(91).semanticKey).toBe("childBandCommunity_10");
+    for (let o = 12; o <= 91; o++) expect(byOrd(o).mappingResolution).toBe("STRUCTURALLY_IDENTIFIED");
+  });
+  it("reads the caregiver table as 7 rows of 3 columns (ordinals 92-112) and the information table as 8 rows of 2 (131-146)", () => {
+    expect(byOrd(92).semanticKey).toBe("caregiverChildName_1");
+    expect(byOrd(112).semanticKey).toBe("caregiverPeriod_7");
+    expect(byOrd(131).semanticKey).toBe("informationPersonName_1");
+    expect(byOrd(146).semanticKey).toBe("informationPersonDetails_8");
+  });
+  it("keeps the requested-order section caption-level and unresolved only where unclear", () => {
+    expect(byOrd(150).mappingResolution).toBe("UNRESOLVED");
+    expect(byOrd(167).mappingResolution).toBe("UNRESOLVED");
+  });
+});

@@ -32,7 +32,7 @@ Titles, version dates and filenames match `api/services/officialFormSourceManife
 
 1. Staging registry tables (`navigator_official_form_*`) are empty. Seeding them requires a write, which the staging rules do not allow through MCP. The seed needs an approved migration or script.
 2. Storage bucket for template bytes does not exist in staging.
-3. Form 33B.1 field map: caption-based and UNVERIFIED, NOT LEGALLY APPROVED (`api/services/form33b1StructuralFieldMap.ts`). Captions were read from the DOCX. Controls in the child table (ordinals 12–91), the caregiver-period table (92–112) and the Information table (131–146) stay UNRESOLVED until a reviewer reads the table grid. Signature (168) permits no value source.
+3. Form 33B.1 field map: grid-and-caption reading, UNVERIFIED, NOT LEGALLY APPROVED (`api/services/form33b1StructuralFieldMap.ts`). The child table (12–91), caregiver table (92–112) and information table (131–146) are read from their DOCX grids with column spans. Requested-order and claims controls (147–168, except 150 and 167) are caption-level only. Signature (168) and instruction lines (150, 167) stay UNRESOLVED. Professional review is still required.
 
 ## Cloudflare wiring added (not deployed)
 
