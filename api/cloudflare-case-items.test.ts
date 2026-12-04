@@ -14,7 +14,7 @@ const affidavit = readFileSync(resolve(fixture, 'synthetic-affidavit.md'), 'utf8
 const raw = JSON.parse(readFileSync(resolve(fixture, 'raw-analysis.json'), 'utf8'));
 
 function fakeSupabase(options: { failTable?: string } = {}) {
-  const t: Record<string, any[]> = { accounts: [], clients: [], navigator_matters: [], navigator_matter_members: [], navigator_case_items: [], navigator_case_analysis_syncs: [] };
+  const t: Record<string, any[]> = { accounts: [], clients: [], navigator_matters: [], navigator_matter_members: [], navigator_case_items: [], navigator_case_documents: [], navigator_case_analysis_syncs: [] };
   let seq = 0;
   const id = () => `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`;
   const fetcher = vi.fn(async (input: any, init?: RequestInit) => {
@@ -45,6 +45,7 @@ function fakeSupabase(options: { failTable?: string } = {}) {
       return Response.json(t.clients.filter(match).map(c => ({ id: c.id })));
     }
     if (table === 'navigator_matter_members') return Response.json(t.navigator_matter_members.filter(match).map(m => ({ matter_id: m.matter_id })));
+    if (table === 'navigator_case_documents') return Response.json(t.navigator_case_documents.filter(match));
     if (table === 'navigator_case_items') {
       if (method === 'POST') {
         const onConflict = url.searchParams.get('on_conflict');
@@ -237,5 +238,24 @@ describe('case items: analyzer synchronization (offline)', () => {
     const res = await handleSetParentNote(json('PATCH', { parentNote: 'hijack' }), env, matterId, target.id, deps(f, 'parentB'));
     expect(res.status).toBe(404);
     expect(target.parent_note).toBeNull();
+  });
+
+  it('links new points to the live original that has the same extracted text, and leaves others unlinked', async () => {
+    const f = fakeSupabase();
+    const matterId = await newCase(f);
+    f.t.navigator_case_documents.push(
+      { id: 'doc-record-1', matter_id: matterId, point_key: 'doc-affidavit', deleted_at: null, created_at: 'T0' },
+    );
+    await handleAnalysisSync(json('POST', itemsFor('basic', 'run-link')), env, matterId, deps(f));
+    expect(f.t.navigator_case_items.length).toBeGreaterThan(0);
+    expect(f.t.navigator_case_items.every(r => r.document_record_id === 'doc-record-1')).toBe(true);
+  });
+
+  it('keeps points unlinked when no original has been uploaded yet', async () => {
+    const f = fakeSupabase();
+    const matterId = await newCase(f);
+    await handleAnalysisSync(json('POST', itemsFor('basic', 'run-unlinked')), env, matterId, deps(f));
+    expect(f.t.navigator_case_items.length).toBeGreaterThan(0);
+    expect(f.t.navigator_case_items.every(r => r.document_record_id === null)).toBe(true);
   });
 });
