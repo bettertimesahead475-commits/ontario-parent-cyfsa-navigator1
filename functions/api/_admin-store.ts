@@ -10,6 +10,7 @@
  */
 import { normalizeSupabaseKey } from './_supabase-key';
 import { byCodeUnit } from "../../shared/codeUnitOrder";
+import { resolveSupabaseTarget } from './_supabase-target';
 
 export type AdminStoreEnv = { STAGING_SUPABASE_URL?: string; STAGING_SUPABASE_SERVICE_ROLE_KEY?: string };
 export const AUDIT_BUCKET = 'analysis_jobs';
@@ -23,9 +24,9 @@ export class AdminStoreError extends Error {
 }
 
 function config(env: AdminStoreEnv): { base: string; key: string } {
-  const key = normalizeSupabaseKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY);
+  const key = normalizeSupabaseKey(resolveSupabaseTarget(env).serviceRoleKey);
   let url: URL | null = null;
-  try { url = env.STAGING_SUPABASE_URL ? new URL(env.STAGING_SUPABASE_URL) : null; } catch { url = null; }
+  try { url = resolveSupabaseTarget(env).url ? new URL(resolveSupabaseTarget(env).url) : null; } catch { url = null; }
   if (!url || url.protocol !== 'https:' || !key) throw new AdminStoreError('ADMIN_STORE_NOT_CONFIGURED', 503, 'Administrator data service is not configured.');
   return { base: url.origin, key };
 }

@@ -10,6 +10,7 @@ import { RATE_LIMITS, rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse
 import { canQueueEmail, checkoutEmailItem, CHECKOUT_EMAIL_INTENT, enqueueTransactionalEmail } from './_email-outbox';
 import type { TransactionalEmailEnv } from './_mailer';
 import { TIER_PRICES } from './access-pricing';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 const DEFAULT_HEADERS = {
   'Cache-Control': 'no-store',
@@ -125,7 +126,7 @@ export const onRequestPost = async ({
   const normalizedEmail = identity.email.trim().toLowerCase();
 
   // If Supabase credentials are not configured, fail-closed
-  if (!env.STAGING_SUPABASE_URL || !env.STAGING_SUPABASE_SERVICE_ROLE_KEY) {
+  if (!resolveSupabaseTarget(env).url || !resolveSupabaseTarget(env).serviceRoleKey) {
     return Response.json(
       { error: 'Payment request storage is not ready. Please try again later.', code: 'PAYMENT_STORAGE_NOT_READY' },
       { status: 503, headers: DEFAULT_HEADERS }
@@ -143,7 +144,7 @@ export const onRequestPost = async ({
   // Check for existing keyed request (idempotency)
   if (keyed) {
     try {
-      const checkUrl = new URL('/rest/v1/payments', env.STAGING_SUPABASE_URL);
+      const checkUrl = new URL('/rest/v1/payments', resolveSupabaseTarget(env).url);
       checkUrl.searchParams.set('firebase_uid', `eq.${uid}`);
       checkUrl.searchParams.set('request_key', `eq.${requestKey}`);
       checkUrl.searchParams.set('select', checkoutColumns);
@@ -151,8 +152,8 @@ export const onRequestPost = async ({
 
       const existingRes = await fetch(checkUrl.toString(), {
         headers: {
-          apikey: (normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? ''),
-          Authorization: `Bearer ${(normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '')}`,
+          apikey: (normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? ''),
+          Authorization: `Bearer ${(normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? '')}`,
           Accept: 'application/json',
         },
         signal: AbortSignal.timeout(5000),
@@ -184,7 +185,7 @@ export const onRequestPost = async ({
   // One open order per account and package: a second checkout for the same package returns the pending order instead of
   // creating another reference, so a customer cannot be led to pay twice. Orders recorded at a different price are not reused.
   try {
-    const openUrl = new URL('/rest/v1/payments', env.STAGING_SUPABASE_URL);
+    const openUrl = new URL('/rest/v1/payments', resolveSupabaseTarget(env).url);
     openUrl.searchParams.set('firebase_uid', `eq.${uid}`);
     openUrl.searchParams.set('plan', `eq.${tier}`);
     openUrl.searchParams.set('status', 'eq.pending');
@@ -194,8 +195,8 @@ export const onRequestPost = async ({
     openUrl.searchParams.set('limit', '1');
     const openRes = await fetch(openUrl.toString(), {
       headers: {
-        apikey: (normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? ''),
-        Authorization: `Bearer ${(normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '')}`,
+        apikey: (normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? ''),
+        Authorization: `Bearer ${(normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? '')}`,
         Accept: 'application/json',
       },
       signal: AbortSignal.timeout(5000),
@@ -249,12 +250,12 @@ export const onRequestPost = async ({
   if (userAgent) rowPayload.user_agent = userAgent;
 
   try {
-    const insertUrl = new URL('/rest/v1/payments', env.STAGING_SUPABASE_URL);
+    const insertUrl = new URL('/rest/v1/payments', resolveSupabaseTarget(env).url);
     const insertRes = await fetch(insertUrl.toString(), {
       method: 'POST',
       headers: {
-        apikey: (normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? ''),
-        Authorization: `Bearer ${(normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '')}`,
+        apikey: (normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? ''),
+        Authorization: `Bearer ${(normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? '')}`,
         'Content-Type': 'application/json',
         Prefer: 'return=minimal',
       },
@@ -265,7 +266,7 @@ export const onRequestPost = async ({
     if (!insertRes.ok) {
       // 409 unique constraint race condition for request_key
       if (keyed && insertRes.status === 409) {
-        const checkUrl = new URL('/rest/v1/payments', env.STAGING_SUPABASE_URL);
+        const checkUrl = new URL('/rest/v1/payments', resolveSupabaseTarget(env).url);
         checkUrl.searchParams.set('firebase_uid', `eq.${uid}`);
         checkUrl.searchParams.set('request_key', `eq.${requestKey}`);
         checkUrl.searchParams.set('select', checkoutColumns);
@@ -273,8 +274,8 @@ export const onRequestPost = async ({
 
         const raceRes = await fetch(checkUrl.toString(), {
           headers: {
-            apikey: (normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? ''),
-            Authorization: `Bearer ${(normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '')}`,
+            apikey: (normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? ''),
+            Authorization: `Bearer ${(normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? '')}`,
             Accept: 'application/json',
           },
           signal: AbortSignal.timeout(5000),

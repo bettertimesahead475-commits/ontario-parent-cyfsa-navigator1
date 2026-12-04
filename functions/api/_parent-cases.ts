@@ -14,6 +14,7 @@
  */
 import { verifyFirebaseRequest } from './_auth-check';
 import { normalizeApiKey } from './_supabase-key';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 export interface CaseEnv {
   FIREBASE_PROJECT_ID?: string;
@@ -73,8 +74,8 @@ function mapMatter(row: any): CaseMatter {
 
 /** Thin PostgREST client. Any non-2xx answer is reported without database detail. */
 export function createRest(env: CaseEnv, fetcher: typeof fetch) {
-  const base = env.STAGING_SUPABASE_URL;
-  const key = normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '';
+  const base = resolveSupabaseTarget(env).url;
+  const key = normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? '';
   if (!base || !key) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
   return async function rest(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', pathWithQuery: string, body?: unknown, prefer?: string): Promise<any> {
     const headers: Record<string, string> = { apikey: key, Authorization: 'Bearer ' + key, Accept: 'application/json' };

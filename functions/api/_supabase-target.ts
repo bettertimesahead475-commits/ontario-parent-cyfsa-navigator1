@@ -22,12 +22,15 @@ export interface SupabaseTargetEnv {
   STAGING_SUPABASE_SERVICE_ROLE_KEY?: string;
   PRODUCTION_SUPABASE_URL?: string;
   PRODUCTION_SUPABASE_SERVICE_ROLE_KEY?: string;
+  STAGING_SUPABASE_READ_KEY?: string;
+  PRODUCTION_SUPABASE_READ_KEY?: string;
 }
 
 export interface SupabaseTarget {
   environment: SupabaseEnvironment;
   url?: string;
   serviceRoleKey?: string;
+  readKey?: string;
 }
 
 export function supabaseEnvironment(env: Pick<SupabaseTargetEnv, 'APP_ENVIRONMENT'> | undefined): SupabaseEnvironment {
@@ -36,22 +39,7 @@ export function supabaseEnvironment(env: Pick<SupabaseTargetEnv, 'APP_ENVIRONMEN
 
 export function resolveSupabaseTarget(env: SupabaseTargetEnv | undefined): SupabaseTarget {
   if (supabaseEnvironment(env) === 'production') {
-    return { environment: 'production', url: env?.PRODUCTION_SUPABASE_URL, serviceRoleKey: env?.PRODUCTION_SUPABASE_SERVICE_ROLE_KEY };
+    return { environment: 'production', url: env?.PRODUCTION_SUPABASE_URL, serviceRoleKey: env?.PRODUCTION_SUPABASE_SERVICE_ROLE_KEY, readKey: env?.PRODUCTION_SUPABASE_READ_KEY };
   }
-  return { environment: 'staging', url: env?.STAGING_SUPABASE_URL, serviceRoleKey: env?.STAGING_SUPABASE_SERVICE_ROLE_KEY };
-}
-
-/**
- * For the analyzer queue consumer. Downstream modules still read the
- * STAGING_SUPABASE_* names, so in production those names are set to the
- * production pair. Missing production values become undefined (never the
- * staging values), so the consumer fails closed rather than writing to staging.
- */
-export function withResolvedSupabaseTarget<T extends SupabaseTargetEnv>(env: T): T {
-  if (supabaseEnvironment(env) !== 'production') return env;
-  return {
-    ...env,
-    STAGING_SUPABASE_URL: env.PRODUCTION_SUPABASE_URL,
-    STAGING_SUPABASE_SERVICE_ROLE_KEY: env.PRODUCTION_SUPABASE_SERVICE_ROLE_KEY,
-  };
+  return { environment: 'staging', url: env?.STAGING_SUPABASE_URL, serviceRoleKey: env?.STAGING_SUPABASE_SERVICE_ROLE_KEY, readKey: env?.STAGING_SUPABASE_READ_KEY };
 }
