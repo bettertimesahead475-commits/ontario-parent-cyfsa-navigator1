@@ -5,28 +5,52 @@
  *
  * - Returns 404 unless LEGAL_CHAT_ENABLED is exactly "true". The existing chatbot is unaffected.
  * - Requires a verified Firebase ID token. The account is taken from the token, never from the body.
- * - Persistence and case access are injected through legalChatDeps(). Until the chatbot tables are
- *   applied to a verified staging database, legalChatDeps() returns null and the route answers 503.
- *   Nothing is written to any database by this route.
+ * - Persistence and case access are wired in legalChatDeps(), behind LEGAL_CHAT_STORE_CONFIRMED === "true"
+ *   and a knowledge-base loader that does not exist yet. Until both pass, the route answers 503 and writes nothing.
+ *   Do not set LEGAL_CHAT_STORE_CONFIRMED until the chatbot migration is applied to a verified staging database.
  */
 import { verifyFirebaseRequest } from '../_auth-check';
 import { handleLegalChat, isLegalChatEnabled, type LegalChatDeps } from '../../../shared/legal-intelligence/chat-service';
+import { createSupabaseCaseProvider, createSupabaseChatbotStore } from '../../../shared/legal-intelligence/supabase-chat-adapters';
+import { createRest, type CaseEnv } from '../_parent-cases';
 
 const DEFAULT_HEADERS = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
 };
 
-interface Env {
-  FIREBASE_PROJECT_ID?: string;
+interface Env extends CaseEnv {
   LEGAL_CHAT_ENABLED?: string;
+  /** Set to "true" only after Chris confirms the Supabase target is staging and the chatbot tables are applied there. */
+  LEGAL_CHAT_STORE_CONFIRMED?: string;
 }
 
 /**
- * Returns the wired dependencies, or null when the chatbot store is not configured.
- * The Supabase-backed ChatbotStore and ReadOnlyCaseProvider are added after the migration is verified.
+ * Returns the wired dependencies, or null when anything is missing. Null means 503, with no writes.
+ * Both gates must pass: the store confirmation flag and a knowledge base loader. The knowledge base
+ * is not yet loaded from D1, so the second gate is always closed for now.
  */
-function legalChatDeps(_env: Env): LegalChatDeps | null {
+function legalChatDeps(env: Env, fetcher: typeof fetch): LegalChatDeps | null {
+  if (env.LEGAL_CHAT_STORE_CONFIRMED !== 'true') return null;
+  const kb = loadLegalKnowledgeBase();
+  if (!kb) return null;
+  let rest: ReturnType<typeof createRest>;
+  try {
+    rest = createRest(env, fetcher);
+  } catch {
+    return null;
+  }
+  return {
+    rows: kb.rows,
+    authorityCitations: kb.authorityCitations,
+    today: new Date().toISOString().slice(0, 10),
+    cases: createSupabaseCaseProvider(rest),
+    store: createSupabaseChatbotStore(rest),
+  };
+}
+
+/** Placeholder until the D1 knowledge-base loader exists. Returns null so the route stays closed. */
+function loadLegalKnowledgeBase(): { rows: LegalChatDeps['rows']; authorityCitations: LegalChatDeps['authorityCitations'] } | null {
   return null;
 }
 
@@ -43,7 +67,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     );
   }
 
-  const deps = legalChatDeps(env);
+  const deps = legalChatDeps(env, fetch);
   if (!deps) {
     return Response.json({ error: 'CHATBOT_STORE_NOT_CONFIGURED' }, { status: 503, headers: DEFAULT_HEADERS });
   }

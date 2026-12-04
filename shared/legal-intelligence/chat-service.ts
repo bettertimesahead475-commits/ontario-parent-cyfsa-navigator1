@@ -53,7 +53,8 @@ export interface CaseSnapshot {
 
 /** Read-only access to case data. Implementations must not write. */
 export interface ReadOnlyCaseProvider {
-  getCase(caseId: string): Promise<CaseSnapshot | null>;
+  /** Implementations should filter by auth.uid as well, so other accounts' rows are never returned. */
+  getCase(caseId: string, auth: AuthContext): Promise<CaseSnapshot | null>;
 }
 
 export interface ChatSessionRecord {
@@ -186,7 +187,7 @@ export async function handleLegalChat(
   if (v.caseId) {
     let snapshot: CaseSnapshot | null;
     try {
-      snapshot = await deps.cases.getCase(v.caseId);
+      snapshot = await deps.cases.getCase(v.caseId, auth);
     } catch {
       return { status: 503, body: { error: 'CASE_SOURCE_UNAVAILABLE' } };
     }
