@@ -15,6 +15,7 @@ export const RATE_LIMITS = {
   requestAccess: { limit: 5, windowMs: 10 * 60_000 },
   myPayments: { limit: 30, windowMs: 10 * 60_000 },
   claimPurchase: { limit: 6, windowMs: 10 * 60_000 },
+  trustInteracConfirm: { limit: 6, windowMs: 10 * 60_000 },
   adminWrite: { limit: 30, windowMs: 60_000 },
 } satisfies Record<string, RateLimitRule>;
 
