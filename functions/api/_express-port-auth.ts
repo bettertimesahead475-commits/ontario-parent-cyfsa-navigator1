@@ -12,6 +12,7 @@ import { verifyFirebaseRequest } from './_auth-check';
 import { readVerifiedPaidSession, type SupabaseStagingConfig } from './_supabase-paid-session';
 import { extractSessionId } from './analyze';
 import { normalizeApiKey } from './_supabase-key';
+import { resolveSupabaseTarget } from './_supabase-target';
 import { isCaseAccessTier } from '../../api/services/tierTypes';
 import { AnalyzerError, formatAnalyzerErrorResponse } from '../../api/services/analyzerErrors';
 
@@ -25,7 +26,19 @@ export const ACCESS_CHECK_UNAVAILABLE_MESSAGE =
 export type PortAuthEnv = SupabaseStagingConfig & {
   FIREBASE_PROJECT_ID?: string;
   FIREBASE_API_KEY?: string;
+  APP_ENVIRONMENT?: string;
+  PRODUCTION_SUPABASE_URL?: string;
+  PRODUCTION_SUPABASE_SERVICE_ROLE_KEY?: string;
 };
+
+/**
+ * The Supabase config for the environment this deployment targets (see _supabase-target.ts). Production never falls back
+ * to staging credentials, and missing production values stay undefined, so the read fails closed.
+ */
+export function supabaseConfigFor(env: PortAuthEnv): SupabaseStagingConfig {
+  const target = resolveSupabaseTarget(env);
+  return { STAGING_SUPABASE_URL: target.url, STAGING_SUPABASE_SERVICE_ROLE_KEY: target.serviceRoleKey };
+}
 
 export type VerifiedPortSession = { uid: string; email: string | null; tier: string; sessionId: string };
 
@@ -67,7 +80,7 @@ export async function requirePortSession(
     return errorResponse(402, { error: SESSION_REQUIRED_MESSAGE, code: 'SESSION_REQUIRED' });
   }
 
-  const paid = await (deps.readPaidSession || readVerifiedPaidSession)(env, auth.uid, sessionId, fetcher);
+  const paid = await (deps.readPaidSession || readVerifiedPaidSession)(supabaseConfigFor(env), auth.uid, sessionId, fetcher);
   if (paid.status === 'unavailable') {
     return errorResponse(503, {
       code: 'USAGE_SERVICE_TEMPORARILY_UNAVAILABLE',
@@ -129,7 +142,7 @@ export async function allowFreeToolUse(
   }
   const sessionId = extractSessionId(request.headers.get('x-ps-session'));
   if (auth.status === 'verified' && sessionId) {
-    const paid = await (deps.readPaidSession || readVerifiedPaidSession)(env, auth.uid, sessionId, fetcher);
+    const paid = await (deps.readPaidSession || readVerifiedPaidSession)(supabaseConfigFor(env), auth.uid, sessionId, fetcher);
     if (paid.status === 'unavailable') {
       return errorResponse(503, { code: 'USAGE_SERVICE_TEMPORARILY_UNAVAILABLE', error: ACCESS_CHECK_UNAVAILABLE_MESSAGE, retryable: true });
     }
@@ -160,9 +173,10 @@ export async function consumeFreeToolUse(
   tool: string,
   fetcher: typeof fetch = fetch,
 ): Promise<'granted' | 'used'> {
-  const key = env.STAGING_SUPABASE_SERVICE_ROLE_KEY ? normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) : null;
-  if (!env.STAGING_SUPABASE_URL || !key) throw new Error('free tool store not configured');
-  const res = await fetcher(new URL('/rest/v1/free_tool_usage', env.STAGING_SUPABASE_URL).toString(), {
+  const target = resolveSupabaseTarget(env);
+  const key = target.serviceRoleKey ? normalizeApiKey(target.serviceRoleKey) : null;
+  if (!target.url || !key) throw new Error('free tool store not configured');
+  const res = await fetcher(new URL('/rest/v1/free_tool_usage', target.url).toString(), {
     method: 'POST',
     headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify({ email, tool }),

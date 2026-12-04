@@ -11,7 +11,7 @@
  * Prompt text is copied verbatim from api/_server.ts. The Express source has a stray literal "n" before each file body
  * (a mangled line break). This port fixes it: the body starts on its own line. See the PR for the intended behaviour.
  */
-import { requirePortSession, isPortSessionError, aiErrorResponse, CASE_ACCESS_REQUIRED_MESSAGE, type PortAuthEnv, type PortAuthDeps } from './_express-port-auth';
+import { requirePortSession, isPortSessionError, aiErrorResponse, supabaseConfigFor, CASE_ACCESS_REQUIRED_MESSAGE, type PortAuthEnv, type PortAuthDeps } from './_express-port-auth';
 import { createCloudflareGenerateFn, type ModelAdapterEnv } from './_analyzer-model-adapter';
 import { rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse } from './_rate-limit';
 import { opaCoachLimits, type OpaCoachEnv } from './_opa-coach-limits';
@@ -28,6 +28,34 @@ export const RAG_QUERY_DISCLAIMER =
 export const RAG_QUERY_DEFAULT_MODEL = 'claude-sonnet-5';
 export const RAG_QUERY_MAX_TOKENS = 16000;
 export const RAG_QUERY_TOP_FILES = 6;
+/** Free OPA Coach input caps. Stability limits: model cost and memory stay bounded per request. Not a product entitlement. */
+export const OPA_MAX_FILES = 20;
+export const OPA_MAX_FILE_CHARS = 200_000;
+export const OPA_MAX_TOTAL_CHARS = 1_000_000;
+
+/** Returns a 413 response when the free-path files exceed a cap, or null when they fit. Paid paths are not checked. */
+export function opaInputTooLarge(files: RagFile[]): Response | null {
+  const refuse = (error: string) => Response.json(
+    { error, code: 'OPA_INPUT_TOO_LARGE', retryable: false },
+    { status: 413, headers: { 'Cache-Control': 'no-store' } },
+  );
+  if (files.length > OPA_MAX_FILES) {
+    return refuse(`The free Coach accepts up to ${OPA_MAX_FILES} files per request. Remove some files and try again.`);
+  }
+  let total = 0;
+  for (const file of files) {
+    const chars = typeof file.content === 'string' ? file.content.length : 0;
+    if (chars > OPA_MAX_FILE_CHARS) {
+      return refuse(`One file is too large for the free Coach (limit ${OPA_MAX_FILE_CHARS.toLocaleString('en-CA')} characters). Split it or use a shorter excerpt.`);
+    }
+    total += chars;
+  }
+  if (total > OPA_MAX_TOTAL_CHARS) {
+    return refuse(`The files together are too large for the free Coach (limit ${OPA_MAX_TOTAL_CHARS.toLocaleString('en-CA')} characters). Send fewer or shorter files.`);
+  }
+  return null;
+}
+
 export const MULTI_FILE_CASE_ACCESS_MESSAGE =
   'Multi-file Case Cabinet chat requires CYFSA Case Access ($149/mo). Your current subscription covers single-document analysis.';
 
@@ -188,7 +216,7 @@ export async function handleRagQuery(request: Request, env: RagQueryEnv, deps: R
       const sessionId = extractSessionId(request.headers.get('x-ps-session'));
       let entitled = false;
       if (auth.status === 'verified' && sessionId) {
-        const paid = await (deps.readPaidSession || readVerifiedPaidSession)(env, auth.uid, sessionId, fetcher);
+        const paid = await (deps.readPaidSession || readVerifiedPaidSession)(supabaseConfigFor(env), auth.uid, sessionId, fetcher);
         entitled = paid.status === 'verified';
       }
       if (!entitled) {
@@ -202,6 +230,11 @@ export async function handleRagQuery(request: Request, env: RagQueryEnv, deps: R
         }
       }
     }
+  }
+
+  if (focus === 'family-advocate') {
+    const tooLarge = opaInputTooLarge(inputFiles);
+    if (tooLarge) return tooLarge;
   }
 
   try {
