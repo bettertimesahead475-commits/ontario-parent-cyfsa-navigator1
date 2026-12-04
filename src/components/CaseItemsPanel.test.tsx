@@ -77,4 +77,25 @@ describe("CaseItemsPanel", () => {
     render(<CaseItemsPanel matterId={MATTER} />);
     expect((await screen.findByRole("alert")).textContent).toContain("could not be loaded");
   });
+
+  it("lists saved originals and removes one only after a second confirmation, then reloads the points", async () => {
+    const DOC_ID = "44444444-4444-4444-8444-444444444444";
+    const docs = [{ id: DOC_ID, filename: "synthetic-affidavit.pdf", mimeType: "application/pdf", sizeBytes: 100, createdAt: "2026-12-04T00:00:00Z" }];
+    let deleted = false;
+    (apiModule.apiFetch as any).mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") { deleted = true; return json({ deleted: true }); }
+      if (url.endsWith("/documents")) return json({ items: deleted ? [] : docs });
+      return json({ items: deleted ? [] : items });
+    });
+    render(<CaseItemsPanel matterId={MATTER} />);
+    expect(await screen.findByText("synthetic-affidavit.pdf")).toBeDefined();
+    fireEvent.click(screen.getByText("Delete"));
+    expect(screen.queryByText("Yes, delete")).not.toBeNull();
+    expect((apiModule.apiFetch as any).mock.calls.some(([, init]: any[]) => init?.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByText("Yes, delete"));
+    await waitFor(() => expect(screen.queryByText("synthetic-affidavit.pdf")).toBeNull());
+    const deleteCall = (apiModule.apiFetch as any).mock.calls.find(([, init]: any[]) => init?.method === "DELETE");
+    expect(deleteCall[0]).toBe(`/api/workspace/cases/${MATTER}/documents/${DOC_ID}`);
+    expect(await screen.findByText(/were removed from this case/)).toBeDefined();
+  });
 });
