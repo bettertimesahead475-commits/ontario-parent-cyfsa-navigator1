@@ -167,8 +167,9 @@ export function redactEmailAddresses(text: string, replacement = "[EMAIL_REDACTE
     }
     if (end === -1) continue;
     out += text.slice(cursor, start) + replacement;
+    // A match holds exactly one '@' (local and domain characters exclude it), so the next scan from
+    // at + 1 already starts at the first '@' after the match.
     cursor = end;
-    at = end - 1;
   }
   out += text.slice(cursor);
   return out;
