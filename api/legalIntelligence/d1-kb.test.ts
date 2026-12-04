@@ -184,3 +184,53 @@ describe('promotion', () => {
     expect((await listLearningQueue(d1(db)))[0].status).toBe('pending_human_review');
   });
 });
+
+describe('duplicate content is enforced by the database', () => {
+  beforeEach(() => {
+    seed(db, fixture.rows);
+  });
+
+  it('the unique index rejects a second section with the same content hash', () => {
+    const existing = fixture.rows[0];
+    expect(() =>
+      db.prepare(
+        `INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version)
+         VALUES ('dupe-id', ?, '1', 'x', 'statute', 1, '2026-01-01', NULL, ?, ?, '[]', '[]', ?, 'v')`,
+      ).run(existing.authority_id, existing.source_url, existing.text, existing.content_hash),
+    ).toThrow(/UNIQUE constraint failed/);
+  });
+
+  it('a promotion that loses the race is reported as a duplicate, not an error', async () => {
+    const existing = fixture.rows[0];
+    const q = await submitToLearningQueue(d1(db), { submittedBy: 'a', authorityTitle: 'x', sectionNumber: '7', proposedText: existing.text, sourceUrl: OFFICIAL, effectiveDate: '2026-01-01' });
+    // Simulate the race: the up-front duplicate check finds nothing, so the insert must be the one to fail.
+    // Only the first hash lookup is hidden; the lookup after the failed batch sees the real row.
+    let hidden = false;
+    const real = d1(db);
+    const racing: D1Like = {
+      prepare: (sql) => {
+        const stmt = real.prepare(sql);
+        if (!sql.startsWith('SELECT section_id FROM sections WHERE content_hash') || hidden) return stmt;
+        hidden = true;
+        return {
+          bind: () => ({ first: async () => null }),
+          first: async () => null,
+        } as unknown as D1PreparedLike;
+      },
+      batch: real.batch,
+    };
+    const r = await promoteVerifiedSection(racing, {
+      queueId: q.queue_id,
+      reviewer: 'chris',
+      sectionId: 'sec-race',
+      authorityId: existing.authority_id,
+      title: 'Race',
+      tier: existing.tier,
+      hierarchyLevel: existing.hierarchy_level,
+      corpusVersion: 'v2',
+    });
+    expect(r).toEqual({ status: 'rejected_duplicate', duplicate_of: existing.section_id });
+    expect(db.prepare("SELECT COUNT(*) AS n FROM sections WHERE section_id = 'sec-race'").get()).toEqual({ n: 0 });
+    expect((await listLearningQueue(d1(db)))[0].status).toBe('rejected_duplicate');
+  });
+});

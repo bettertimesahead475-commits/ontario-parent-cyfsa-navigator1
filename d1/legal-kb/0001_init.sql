@@ -34,7 +34,8 @@ CREATE TABLE IF NOT EXISTS sections (
   corpus_version TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS sections_content_hash_idx ON sections (content_hash);
+-- Unique: the database enforces one section per content hash, so a racing duplicate promotion fails atomically.
+CREATE UNIQUE INDEX IF NOT EXISTS sections_content_hash_uq ON sections (content_hash);
 
 CREATE TABLE IF NOT EXISTS learning_queue (
   queue_id INTEGER PRIMARY KEY AUTOINCREMENT,

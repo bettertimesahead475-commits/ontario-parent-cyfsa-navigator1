@@ -166,10 +166,18 @@ export async function sha256Hex(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+/** True when D1 rejected the insert because another section already has the same content hash. */
+function isContentHashConflict(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error);
+  return /UNIQUE constraint failed: sections\.content_hash/.test(message);
+}
+
 /**
  * Promotes a human-reviewed queue item into sections. Call only from a reviewer-authenticated route.
- * The duplicate check and the writes are separate reads, so two identical promotions submitted at the
- * same moment could both pass the check. Only sections.section_id is unique in the schema.
+ *
+ * The unique index on sections.content_hash makes the duplicate rule atomic: a racing promotion of the
+ * same text fails inside the batch, the batch rolls back, and the item is then marked rejected_duplicate.
+ * The up-front check is a fast path that skips the write for the common case.
  */
 export async function promoteVerifiedSection(db: D1Like, input: PromoteInput): Promise<PromoteResult> {
   const reviewer = requireText(input.reviewer, 'reviewer', 200);
@@ -181,14 +189,16 @@ export async function promoteVerifiedSection(db: D1Like, input: PromoteInput): P
   if (!isAuthoritativeUrl(item.source_url)) throw new Error('Cannot promote item without an authoritative source URL.');
 
   const contentHash = await sha256Hex(item.proposed_text);
-  const dup = await db.prepare('SELECT section_id FROM sections WHERE content_hash = ? LIMIT 1').bind(contentHash).first<{ section_id: string }>();
-  if (dup) {
+  const markDuplicate = async (duplicateOf: string): Promise<PromoteResult> => {
     await db
       .prepare("UPDATE learning_queue SET status = 'rejected_duplicate', review_notes = ? WHERE queue_id = ?")
-      .bind(`Duplicate of ${dup.section_id} reviewed by ${reviewer}`, input.queueId)
+      .bind(`Duplicate of ${duplicateOf} reviewed by ${reviewer}`, input.queueId)
       .run();
-    return { status: 'rejected_duplicate', duplicate_of: String(dup.section_id) };
-  }
+    return { status: 'rejected_duplicate', duplicate_of: duplicateOf };
+  };
+
+  const dup = await db.prepare('SELECT section_id FROM sections WHERE content_hash = ? LIMIT 1').bind(contentHash).first<{ section_id: string }>();
+  if (dup) return markDuplicate(String(dup.section_id));
 
   const statements: D1PreparedLike[] = [];
   if (input.supersedesSectionId) {
@@ -197,7 +207,7 @@ export async function promoteVerifiedSection(db: D1Like, input: PromoteInput): P
   statements.push(
     db
       .prepare(
-        `INSERT OR REPLACE INTO sections
+        `INSERT INTO sections
            (section_id, authority_id, section_number, title, tier, hierarchy_level, effective_date, superseded_date,
             source_url, text, keywords_json, cross_references_json, content_hash, corpus_version)
          VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, '[]', '[]', ?, ?)`,
@@ -221,6 +231,14 @@ export async function promoteVerifiedSection(db: D1Like, input: PromoteInput): P
       .prepare("UPDATE learning_queue SET status = 'promoted', review_notes = ? WHERE queue_id = ?")
       .bind(`Verified and promoted by ${reviewer}`, input.queueId),
   );
-  await db.batch(statements);
+
+  try {
+    await db.batch(statements);
+  } catch (error) {
+    if (!isContentHashConflict(error)) throw error;
+    // Another promotion stored the same text between the check and the insert. The batch rolled back.
+    const winner = await db.prepare('SELECT section_id FROM sections WHERE content_hash = ? LIMIT 1').bind(contentHash).first<{ section_id: string }>();
+    return markDuplicate(winner ? String(winner.section_id) : 'an existing section');
+  }
   return { status: 'promoted', section_id: input.sectionId };
 }
