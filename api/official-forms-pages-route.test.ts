@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { handleOfficialForms } from "../functions/api/official-forms/[[path]]";
+
+const ENV = { STAGING_SUPABASE_URL: "https://nxfhvebzzobegubefcda.supabase.co", STAGING_SUPABASE_SERVICE_ROLE_KEY: "test-key-not-real" };
+const ID = "7f1c2a3e-1111-4222-8333-944455556666";
+
+function fakeFetch(rows: unknown[], seen: string[] = []): typeof fetch {
+  return (async (input: RequestInfo | URL) => {
+    seen.push(String(input));
+    return new Response(JSON.stringify(rows), { status: 200, headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+}
+const req = (path: string, method = "GET") => new Request("https://example.test" + path, { method });
+
+describe("Pages Functions official-form registry route", () => {
+  it("lists active forms with mapped names and never sends the service key back", async () => {
+    const seen: string[] = [];
+    const res = await handleOfficialForms(req("/api/official-forms?cyfsaRelevant=true"), ENV, {
+      fetcher: fakeFetch([{ id: ID, jurisdiction: "ON", form_number: "33B.1", official_title: "Answer", rule_family: "FLR", category: "child protection", cyfsa_relevant: true, is_active: true, is_synthetic: false }], seen)
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json() as any[];
+    expect(body[0].formNumber).toBe("33B.1");
+    expect(JSON.stringify(body)).not.toContain("test-key-not-real");
+    expect(seen[0]).toContain("cyfsa_relevant=eq.true");
+    expect(seen[0]).toContain("is_active=eq.true");
+  });
+
+  it("returns 404 NO_VERIFIED_CURRENT_VERSION when no verified CURRENT row exists", async () => {
+    const res = await handleOfficialForms(req(`/api/official-forms/${ID}/current-version`), ENV, { fetcher: fakeFetch([]) });
+    expect(res.status).toBe(404);
+    expect(((await res.json()) as any).code).toBe("NO_VERIFIED_CURRENT_VERSION");
+  });
+
+  it("never exposes storage bucket or path for templates", async () => {
+    const res = await handleOfficialForms(req(`/api/official-forms/templates/${ID}`), ENV, {
+      fetcher: fakeFetch([{ id: ID, form_version_id: ID, file_format: "DOCX", mime_type: "application/vnd.openxmlformats", storage_bucket: "private", storage_path: "x/y.docx", byte_size: 55033, sha256_hex: "a".repeat(64), is_synthetic: false, trust_status: "UNTRUSTED" }])
+    });
+    const text = await res.text();
+    expect(res.status).toBe(200);
+    expect(text).not.toContain("storage");
+    expect(text).not.toContain("private");
+  });
+
+  it("rejects non-UUID ids, unknown routes and non-GET methods", async () => {
+    expect((await handleOfficialForms(req("/api/official-forms/not-a-uuid/current-version"), ENV, { fetcher: fakeFetch([]) })).status).toBe(400);
+    expect((await handleOfficialForms(req("/api/official-forms/a/b/c/d"), ENV, { fetcher: fakeFetch([]) })).status).toBe(404);
+    expect((await handleOfficialForms(req("/api/official-forms", "POST"), ENV, { fetcher: fakeFetch([]) })).status).toBe(405);
+  });
+
+  it("fails closed without leaking detail when config or the database is unavailable", async () => {
+    const noConfig = await handleOfficialForms(req("/api/official-forms"), {}, { fetcher: fakeFetch([]) });
+    expect(noConfig.status).toBe(503);
+    const failing = (async () => new Response("db secret detail", { status: 500 })) as unknown as typeof fetch;
+    const res = await handleOfficialForms(req("/api/official-forms"), ENV, { fetcher: failing });
+    expect(res.status).toBe(503);
+    expect(await res.text()).not.toContain("secret detail");
+  });
+});

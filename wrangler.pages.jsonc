@@ -11,4 +11,7 @@
       }
     ]
   }
+  // Official-form template storage (not enabled). R2 is not active on this account, so no bucket exists and
+  // nothing reads this binding. Enable only after the owner creates the bucket and approves it:
+  // "r2_buckets": [{ "binding": "OFFICIAL_FORMS_BUCKET", "bucket_name": "<owner-approved-bucket-name>" }]
 }

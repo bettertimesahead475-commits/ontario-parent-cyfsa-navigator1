@@ -32,4 +32,9 @@ Titles, version dates and filenames match `api/services/officialFormSourceManife
 
 1. Staging registry tables (`navigator_official_form_*`) are empty. Seeding them requires a write, which the staging rules do not allow through MCP. The seed needs an approved migration or script.
 2. Storage bucket for template bytes does not exist in staging.
-3. Field map for Form 33B.1.
+3. Form 33B.1 semantic field map: only a structural, fail-closed placeholder exists (`api/services/form33b1StructuralFieldMap.ts`). All 169 controls are UNRESOLVED and none permits a value source. A human reviewer must map each control against its caption.
+
+## Cloudflare wiring added (not deployed)
+
+- `functions/api/official-forms/[[path]].ts`: read-only registry routes (list, verified current version, template metadata). Storage location is never returned.
+- `wrangler.pages.jsonc`: R2 binding documented as a comment only. No bucket is created or bound.
