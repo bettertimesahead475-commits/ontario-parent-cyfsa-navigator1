@@ -7,9 +7,9 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "../../utils/api";
 import { setInternalAnalyticsExcluded } from "../../lib/analytics";
 
-type Section = "overview" | "payments" | "customers" | "codes" | "jobs" | "audit";
+type Section = "overview" | "analytics" | "payments" | "customers" | "codes" | "jobs" | "audit";
 const SECTIONS: Array<[Section, string]> = [
-  ["overview", "Overview"], ["payments", "Payments"], ["customers", "Customers"],
+  ["overview", "Overview"], ["analytics", "Analytics"], ["payments", "Payments"], ["customers", "Customers"],
   ["codes", "Access codes"], ["jobs", "Analysis jobs"], ["audit", "Audit log"],
 ];
 
@@ -47,6 +47,44 @@ function ReportingWarnings({ warnings }: { warnings?: string[] }) {
   </div>;
 }
 const when = (s: unknown) => typeof s === "string" && s ? new Date(s).toLocaleString() : "—";
+
+/**
+ * Campaign dashboard. Traffic figures come from the campaign-analytics summary (pageviews, not unique people).
+ * Revenue, pending payments and access codes come from the payment routes, so they are never derived from analytics.
+ */
+function AnalyticsPanel({ analytics, revenue, codes }: { analytics: any; revenue: any; codes: any }) {
+  if (!analytics || !revenue || !codes) return <Card title="Campaign analytics"><p className="text-sm">Loading…</p></Card>;
+  if (!analytics.configured) return <Card title="Campaign analytics"><p className="text-sm">Analytics storage is not connected in this environment, so no campaign traffic is recorded here. Revenue and access codes below are still live.</p></Card>;
+  const s = analytics.summary;
+  const pct = (v: number | null) => v === null ? "unavailable (no visits)" : `${(v * 100).toFixed(1)}%`;
+  // A null per-plan count means the payment read was incomplete: report unavailable rather than a partial total.
+  const planRows: any[] = revenue.byPlan ?? [];
+  const pendingRequests: number | null = planRows.some((r) => r.pending === null) ? null : planRows.reduce((n: number, r: any) => n + (r.pending ?? 0), 0);
+  const codeStates = (codes.accessCodes ?? []).reduce((acc: Record<string, number>, c: any) => ({ ...acc, [c.state]: (acc[c.state] ?? 0) + 1 }), {});
+  return <div className="grid gap-4 md:grid-cols-2">
+    <Card title={`Traffic (${s.range.start.slice(0, 10)} to ${s.range.end.slice(0, 10)})`}>
+      <ul className="space-y-1 text-sm">
+        <li>Pageviews: <strong>{count(s.visits)}</strong> <span className="text-xs text-slate-500">(not unique people)</span></li>
+        <li>Registrations: <strong>{count(s.registrations)}</strong> · {pct(s.conversion.registrationsPerVisit)} of pageviews</li>
+        <li>Free analyses: <strong>{count(s.analyses.free)}</strong> · Paid analyses: <strong>{count(s.analyses.paid)}</strong>{s.analyses.unknownTier ? <> · Tier not recorded: {count(s.analyses.unknownTier)}</> : null}</li>
+        <li>Analysis rate: {pct(s.conversion.analysesPerVisit)} · Purchase rate: {pct(s.conversion.purchasesPerVisit)}</li>
+      </ul>
+      <div className="pt-3"><Table head={["Source", "Campaign", "Pageviews", "Registrations", "Analyses", "Purchases"]}
+        rows={s.campaigns.map((c: any) => [c.source, c.campaign, count(c.visits), count(c.registrations), count(c.analyses), count(c.purchases)])} /></div>
+      <p className="pt-2 text-xs text-slate-500">{s.notes.join(" ")}</p>
+    </Card>
+    <Card title="Money and access (from payment records)">
+      <ReportingWarnings warnings={revenue.reporting?.warnings} />
+      <ul className="space-y-1 text-sm">
+        <li>Verified approved revenue: <strong>{money(revenue.totals.approvedAmount)}</strong> · Net after refunds: {money(revenue.totals.netAmount)}</li>
+        <li>Bank-confirmed: {money(revenue.totals.bankConfirmedAmount)} · Disputed: {money(revenue.totals.disputedAmount)}</li>
+        <li>Pending payments: <strong>{count(pendingRequests)}</strong> requests, {money(revenue.totals.pendingAmount)}</li>
+        <li>Access codes: {count((codes.accessCodes ?? []).length)} issued · unused {count(codeStates.unused ?? 0)} · redeemed {count(codeStates.redeemed ?? 0)} · expired {count(codeStates.expired ?? 0)}</li>
+      </ul>
+      <p className="pt-2 text-xs text-slate-500">Reported purchase value in analytics is the customer-reported amount. Use the verified revenue figure above for money.</p>
+    </Card>
+  </div>;
+}
 
 function Card({ title, children }: { title: string; children: ReactNode }) {
   return <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -90,7 +128,10 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
     setBusy(true);
     setMessage(null);
     try {
-      if (which === "overview") {
+      if (which === "analytics") {
+        const [campaign, revenue, codes] = await Promise.all([adminGet("campaign-analytics"), adminGet("revenue"), adminGet("access-codes")]);
+        setData((d) => ({ ...d, analytics: campaign, revenue, codes }));
+      } else if (which === "overview") {
         const [monitoring, usage, revenue] = await Promise.all([adminGet("monitoring/status"), adminGet("usage"), adminGet("revenue")]);
         setData((d) => ({ ...d, monitoring, usage, revenue }));
       } else {
@@ -214,6 +255,7 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
       <Card title="Packages">{rv?.byPlan ? <><ReportingWarnings warnings={rv.reporting?.warnings} /><Table head={["Package", "Approved", "Amount", "Pending"]} rows={rv.byPlan.map((r: any) => [r.plan, count(r.approved), money(r.approvedAmount), count(r.pending)])} /></> : <p className="text-sm">Loading…</p>}</Card>
     </div>}
 
+    {section === "analytics" && <AnalyticsPanel analytics={data.analytics} revenue={data.revenue} codes={data.codes} />}
     {section === "payments" && <Card title="Payments and entitlements">{data.payments ? <><ReportingWarnings warnings={data.payments.reporting?.warnings} /><Table
       head={["Reference", "Customer", "Package", "Amount", "Submitted", "Status", "Bank", "Access", "Credits", "Actions"]}
       rows={data.payments.payments.map((p: any) => [p.referenceNumber, p.customerEmail ?? "—", p.package, money(p.amount), when(p.submittedAt), p.status, p.bankSettlementStatus, p.accessStatus,

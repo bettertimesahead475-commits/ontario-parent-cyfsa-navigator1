@@ -4,12 +4,12 @@ import {
   normalizeAnalyticsPath,
   parseAttribution,
   sanitizeAnalyticsEvent,
-  toStorageRecord,
+  toInsertParams,
   ANALYTICS_EVENTS,
   ANALYTICS_PATHS,
   type AnalyticsEvent,
 } from '../../shared/campaignAnalytics';
-import { onRequestPost, type AnalyticsEnv } from '../../functions/api/analytics-event';
+import { onRequestPost, INSERT_SQL, type AnalyticsEnv } from '../../functions/api/analytics-event';
 
 const ok = { event: 'page_view', path: '/' } as const;
 
@@ -17,7 +17,7 @@ function postRequest(body: unknown, headers: Record<string, string> = {}): Reque
   const text = typeof body === 'string' ? body : JSON.stringify(body);
   return new Request('https://cyfsanavigator.com/api/analytics-event', {
     method: 'POST',
-    headers: { 'content-type': 'application/json', 'content-length': String(new TextEncoder().encode(text).length), ...headers },
+    headers: { 'content-type': 'application/json', 'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0 Safari/537.36', 'content-length': String(new TextEncoder().encode(text).length), ...headers },
     body: text,
   });
 }
@@ -61,14 +61,15 @@ describe('campaign analytics privacy guard', () => {
     expect(Object.keys(out).sort()).toEqual(['attribution', 'event', 'path']);
   });
 
-  it('every allowed event produces a storage record with no free-text fields', () => {
+  it('every allowed event produces insert values with no free-text fields', () => {
     for (const event of ANALYTICS_EVENTS) {
       const clean = sanitizeAnalyticsEvent({ event, path: '/pricing' });
       expect(clean).not.toBeNull();
-      const record = toStorageRecord(clean!);
-      for (const blob of record.blobs) {
-        expect(blob.length).toBeLessThanOrEqual(40);
-        expect(blob).not.toMatch(/@|https?:|www\./i);
+      for (const value of toInsertParams(clean!)) {
+        if (typeof value === 'string') {
+          expect(value.length).toBeLessThanOrEqual(40);
+          expect(value).not.toMatch(/@|https?:|www\./i);
+        }
       }
     }
   });
@@ -108,36 +109,45 @@ describe('campaign analytics privacy guard', () => {
     expect(sanitizeAnalyticsEvent({ event: 'analysis_completed', path: '/document-analyzer', tier: 'paid' })?.tier).toBe('paid');
     expect(sanitizeAnalyticsEvent({ event: 'analysis_completed', path: '/document-analyzer', tier: 'enterprise' })).toBeNull();
     expect(sanitizeAnalyticsEvent({ event: 'page_view', path: '/', tier: 'free' })).toBeNull();
-    expect(toStorageRecord(sanitizeAnalyticsEvent({ event: 'analysis_completed', path: '/document-analyzer', tier: 'paid' })!).blobs[6]).toBe('paid');
+    expect(toInsertParams(sanitizeAnalyticsEvent({ event: 'analysis_completed', path: '/document-analyzer', tier: 'paid' })!)[2]).toBe('paid');
   });
 
   it('exposes purchase value as a bounded integer and only for purchases', () => {
     const out = sanitizeAnalyticsEvent({ event: 'purchase_completed', path: '/pricing', valueCents: 1999 });
     expect(out?.valueCents).toBe(1999);
-    expect(toStorageRecord(out!).doubles).toEqual([1, 1999]);
+    expect(toInsertParams(out!)[7]).toBe(1999);
   });
 });
 
 describe('POST /api/analytics-event', () => {
-  it('stores an accepted event as flat fields and answers 204', async () => {
-    const writeDataPoint = vi.fn();
-    const res = await onRequestPost({ request: postRequest({ event: 'page_view', path: '/rights', attribution: { utm_source: 'youtube' } }), env: { CAMPAIGN_ANALYTICS: { writeDataPoint } } });
+  it('inserts an accepted event with parameter binding and answers 204', async () => {
+    const run = vi.fn(() => Promise.resolve({}));
+    const bind = vi.fn(() => ({ run }));
+    const prepare = vi.fn(() => ({ bind }));
+    const res = await onRequestPost({ request: postRequest({ event: 'page_view', path: '/rights', attribution: { utm_source: 'youtube' } }), env: { CAMPAIGN_DB: { prepare } } });
     expect(res.status).toBe(204);
-    expect(writeDataPoint).toHaveBeenCalledWith({
-      blobs: ['page_view', '/rights', 'youtube', '', '', '', ''],
-      doubles: [1, 0],
-      indexes: ['page_view'],
-    });
+    expect(prepare).toHaveBeenCalledWith(INSERT_SQL);
+    expect(bind).toHaveBeenCalledWith('page_view', '/rights', null, 'youtube', '', '', '', 0);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops automated and monitoring traffic without writing', async () => {
+    const prepare = vi.fn();
+    for (const ua of ['Mozilla/5.0 (compatible; Googlebot/2.1)', 'UptimeRobot/2.0', 'HeadlessChrome/120', 'curl/8.4.0', '']) {
+      const res = await onRequestPost({ request: postRequest(ok, { 'user-agent': ua }), env: { CAMPAIGN_DB: { prepare } } });
+      expect(res.status).toBe(204);
+    }
+    expect(prepare).not.toHaveBeenCalled();
   });
 
   it('rejects PII-bearing payloads with 400 and stores nothing', async () => {
-    const writeDataPoint = vi.fn();
+    const prepare = vi.fn();
     const res = await onRequestPost({
       request: postRequest({ event: 'signup_completed', path: '/signup', parent_name: 'Jane Doe', email: 'jane@example.com' }),
-      env: { CAMPAIGN_ANALYTICS: { writeDataPoint } },
+      env: { CAMPAIGN_DB: { prepare } },
     });
     expect(res.status).toBe(400);
-    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
   });
 
   it('rejects non-JSON content types, invalid JSON and oversized bodies', async () => {
@@ -155,16 +165,16 @@ describe('POST /api/analytics-event', () => {
   it('is a silent no-op when the binding is missing or the kill switch is set', async () => {
     const res = await onRequestPost({ request: postRequest(ok), env: {} });
     expect(res.status).toBe(204);
-    const writeDataPoint = vi.fn();
-    const off = await onRequestPost({ request: postRequest(ok), env: { ANALYTICS_ENABLED: 'false', CAMPAIGN_ANALYTICS: { writeDataPoint } } });
+    const prepare = vi.fn();
+    const off = await onRequestPost({ request: postRequest(ok), env: { ANALYTICS_ENABLED: 'false', CAMPAIGN_DB: { prepare } } });
     expect(off.status).toBe(204);
-    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
   });
 
-  it('never fails the caller when the storage write throws', async () => {
+  it('never fails the caller when the database write throws', async () => {
     const res = await onRequestPost({
       request: postRequest(ok),
-      env: { CAMPAIGN_ANALYTICS: { writeDataPoint: () => { throw new Error('quota'); } } },
+      env: { CAMPAIGN_DB: { prepare: () => { throw new Error('quota'); } } },
     });
     expect(res.status).toBe(204);
   });

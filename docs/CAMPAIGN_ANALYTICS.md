@@ -17,10 +17,17 @@ Ad-platform pixels (Meta Pixel, TikTok Pixel, Google/YouTube tag) and server-sid
 ## What is built
 
 - `shared/campaignAnalytics.ts`: the schema. Event names, route labels, UTM slug rules, the sanitizer and the storage mapping. Shared by browser and server.
-- `functions/api/analytics-event.ts`: `POST /api/analytics-event`. It validates strictly, writes to the Workers Analytics Engine dataset bound as `CAMPAIGN_ANALYTICS`, and returns 204. It is a no-op when the binding is missing or `ANALYTICS_ENABLED=false`.
+- `functions/api/analytics-event.ts`: `POST /api/analytics-event`. It validates strictly, drops crawler, uptime and tool traffic, inserts into the D1 table `campaign_events` through the `CAMPAIGN_DB` binding, and returns 204. It is a no-op when the binding is absent.
 - `src/lib/analytics.ts`: browser helpers (`setAnalyticsConsent`, `captureFirstTouch`, `trackEvent`). They do nothing without the build flag and consent.
-- `wrangler.pages.jsonc`: adds the `CAMPAIGN_ANALYTICS` dataset binding (`cyfsa_staging_campaign_events`). The dataset is created on first write, so no provisioning step is needed. This binding only takes effect at the next Pages deploy to staging.
+- `wrangler.pages.jsonc`: no analytics binding yet. The D1 binding needs a database id from provisioning (see below), so it is not added until that exists. Nothing in the repo deploys a database.
 - Tests: `tests/security/campaign-analytics.test.ts` (29 tests) and `tests/security/analytics-client-consent.test.ts` (5 tests).
+
+## Storage and dashboard
+
+- Table: `d1/analytics/0001_campaign_events.sql` (staging first). The database has CHECK constraints so it refuses events outside the allowlist, even if the endpoint were bypassed.
+- Provisioning (owner or coordinator): create a staging D1 database, apply the migration, then add `d1_databases` with the new database id as `CAMPAIGN_DB` to `wrangler.pages.jsonc`. Verify the staging database is separate from production before enabling.
+- Admin dashboard: the Analytics section of the admin console, backed by `GET /api/admin/campaign-analytics?start=YYYY-MM-DD&end=YYYY-MM-DD` (default: last 30 days, at most 366 days). It shows pageviews, registrations, free and paid analyses, campaign sources and conversion rates. Revenue, pending payments and access codes come from the existing payment routes, not from analytics.
+- Known limits: pageviews are not unique people (no visitor identifiers). Analyzer failures are not recorded yet (only completions are wired). Reported purchase value is client-reported, so verified revenue is always taken from the payment ledger.
 
 ## Hard privacy rules (enforced in code and tests)
 
@@ -53,7 +60,7 @@ Ad-platform pixels (Meta Pixel, TikTok Pixel, Google/YouTube tag) and server-sid
    - `analysis_completed` (with `tier`): on the document analyzer's single-file completion. The tier is omitted when the account balance is not loaded, rather than guessed.
    - `purchase_completed`: on the existing purchase-confirmation page, with the amount passed as `valueCents`.
 5. Call `captureFirstTouch()` once on app start, and `trackEvent('page_view')` on route change. Both are no-ops until consent is granted.
-6. Owner sets `VITE_ANALYTICS_ENABLED=true` for staging only, and checks the staging dataset. *(owner)*
+6. Owner sets `VITE_ANALYTICS_ENABLED=true` for staging only, and checks the staging database. *(owner)*
 7. Production enablement needs Chris's explicit approval, plus a production deploy approval.
 
 ## Open items and blockers
@@ -61,4 +68,4 @@ Ad-platform pixels (Meta Pixel, TikTok Pixel, Google/YouTube tag) and server-sid
 - The consent banner UI is not built. This is deliberate: its wording needs Chris's approval.
 - The Privacy Policy update needs Chris's approval.
 - Steps 4 to 5 (wiring the events into the signup, analyzer and purchase flows) are not done. They touch flows the project rules say to preserve, so they should be a follow-up PR reviewed on its own.
-- The Analytics Engine dataset and the Cloudflare Web Analytics toggle are not verified against the live Cloudflare account. Verification needs a Cloudflare read token or owner confirmation.
+- The D1 database and the Cloudflare Web Analytics toggle are not provisioned or verified against the live Cloudflare account. Provisioning needs owner or coordinator approval and a staging-scoped token.

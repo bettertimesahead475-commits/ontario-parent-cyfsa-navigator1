@@ -20,8 +20,9 @@ import { RATE_LIMITS, rateLimitRetryAfter, rateLimitedResponse } from '../_rate-
 import { trimCharacters } from '../../../shared/linearText';
 import { canQueueEmail, checkoutEmailItem, CHECKOUT_EMAIL_INTENT, enqueueTransactionalEmail, enqueueRenewalReminders, OUTBOX_TABLE, outboxSummary, paymentAlreadyActivated, processOutbox, type EnqueueItem } from '../_email-outbox';
 import { gmailMailer, transactionalEmailEnabled, type TransactionalEmailEnv, type TransactionalMailer } from '../_mailer';
+import { loadCampaignSummary, resolveSummaryRange, type D1LikeDatabase } from '../../../shared/campaignSummary';
 
-export type AdminEnv = AdminAuthEnv & AdminStoreEnv & StatusEnv & TransactionalEmailEnv;
+export type AdminEnv = AdminAuthEnv & AdminStoreEnv & StatusEnv & TransactionalEmailEnv & { CAMPAIGN_DB?: D1LikeDatabase };
 type Context = { request: Request; env: AdminEnv };
 type Deps = { requireAdmin?: typeof requireAdmin; fetcher?: typeof fetch; now?: () => Date; mailer?: TransactionalMailer };
 
@@ -877,7 +878,7 @@ async function restoreCredits(env: AdminEnv, admin: AdminIdentity, body: Record<
 
 // ---------------------------------------------------------------- router
 
-const GET_ROUTES = ['session', 'payments/overview', 'payments/audit-history', 'customers', 'access-codes', 'jobs', 'usage', 'revenue', 'audit', 'monitoring/status', 'email-outbox'];
+const GET_ROUTES = ['session', 'payments/overview', 'payments/audit-history', 'customers', 'access-codes', 'jobs', 'usage', 'revenue', 'audit', 'monitoring/status', 'email-outbox', 'campaign-analytics'];
 const POST_ROUTES = ['payments/approve', 'payments/confirm-bank', 'payments/dispute', 'payments/reset-settlement', 'payments/refund', 'payments/reissue-code', 'payments/suspend', 'payments/restore', 'access-codes/revoke', 'credits/restore', 'monitoring/run', 'email-outbox/process'];
 
 export async function handleAdminRequest(request: Request, env: AdminEnv, deps: Deps = {}): Promise<Response> {
@@ -926,6 +927,13 @@ export async function handleAdminRequest(request: Request, env: AdminEnv, deps: 
         }
         case 'usage': return ok(await usageSummary(env, fetcher, now));
         case 'revenue': return ok(await revenueSummary(env, fetcher));
+        case 'campaign-analytics': {
+          // Campaign traffic only. Verified revenue, pending payments and access codes come from their own routes.
+          const range = resolveSummaryRange(url.searchParams.get('start'), url.searchParams.get('end'), now);
+          if (!range) return adminError('INVALID_QUERY', 400, 'Use start and end dates as YYYY-MM-DD, at most 366 days apart.');
+          if (!env.CAMPAIGN_DB) return ok({ configured: false, summary: null });
+          return ok({ configured: true, summary: await loadCampaignSummary(env.CAMPAIGN_DB, range) });
+        }
         case 'audit':
         case 'payments/audit-history': {
           const limit = Math.min(40, Math.max(1, Number(url.searchParams.get('limit')) || 40));
