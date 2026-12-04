@@ -6,6 +6,7 @@
 import FinalCaseAssessment from "./FinalCaseAssessment";
 import { finishPrintWindow } from "../utils/printWindow";
 import { useAppReset } from "../hooks/useAppReset";
+import { trackEvent } from "../lib/analytics";
 import { motion, AnimatePresence } from "motion/react";
 import PaperDocumentScanner from "./PaperDocumentScanner";
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
@@ -2291,6 +2292,11 @@ export default function DocumentAnalyzerTab() {
       setOrganizedFiles(prev => prev.map(f => 
         f.id === file.id ? { ...f, analysisStatus: "completed", analysisReport: report, analysisError: undefined, analysisId: undefined, content: payload.textContent || f.content } : f
       ));
+      // Tier comes from the account balance already loaded in this component. Omitted when unknown or for admin testing accounts.
+      const analyticsTier = creditBalance && !creditBalance.isAdminEntitled
+        ? (creditBalance.tier.toLowerCase() === "free" ? "free" : "paid")
+        : undefined;
+      trackEvent("analysis_completed", { pathname: "/document-analyzer", tier: analyticsTier });
       autoUploadToTemplates(report, file.name, file.id);
       // Case workspace: same extracted text and report, no model call; failures are queued and never affect this report.
       syncAnalysisToWorkspace({ mode: "basic", report, text: payload.textContent || file.content || "" }, apiFetch);
