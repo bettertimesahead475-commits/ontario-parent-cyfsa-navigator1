@@ -18,6 +18,14 @@ export const ITEM_SECTIONS: { kind: string; heading: string }[] = [
   { kind: "SUGGESTED_ACTION", heading: "Things to check" },
 ];
 
+export interface CaseDocument {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
 export interface CaseItem {
   id: string;
   kind: string;
@@ -50,6 +58,9 @@ export default function CaseItemsPanel({ matterId }: { matterId: string }) {
   const [editing, setEditing] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [documentNames, setDocumentNames] = useState<Map<string, string>>(new Map());
+  const [documents, setDocuments] = useState<CaseDocument[]>([]);
+  const [docNotice, setDocNotice] = useState<string | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -64,6 +75,7 @@ export default function CaseItemsPanel({ matterId }: { matterId: string }) {
         const docRes = await apiFetch(`/api/workspace/cases/${encodeURIComponent(matterId)}/documents`);
         const docBody = await safeReadJson(docRes);
         if (docRes.ok && Array.isArray(docBody?.items)) {
+          setDocuments(docBody.items);
           setDocumentNames(new Map(docBody.items.map((d: { id: string; filename: string }) => [d.id, d.filename])));
         }
       } catch { /* keep the default labels */ }
@@ -90,18 +102,83 @@ export default function CaseItemsPanel({ matterId }: { matterId: string }) {
     }
   };
 
+  const downloadDocument = async (doc: CaseDocument) => {
+    setDocNotice(null);
+    try {
+      const res = await apiFetch(`/api/workspace/cases/${encodeURIComponent(matterId)}/documents/${encodeURIComponent(doc.id)}/file`);
+      if (!res.ok) throw new Error("download");
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = doc.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setDocNotice("The original could not be opened. Please try again.");
+    }
+  };
+
+  const deleteDocument = async (doc: CaseDocument) => {
+    setDocNotice(null);
+    try {
+      const res = await apiFetch(`/api/workspace/cases/${encodeURIComponent(matterId)}/documents/${encodeURIComponent(doc.id)}`, { method: "DELETE" });
+      if (!res.ok) throw new Error("delete");
+      setConfirmDelete(null);
+      setDocuments(prev => prev.filter(d => d.id !== doc.id));
+      setDocumentNames(prev => { const next = new Map(prev); next.delete(doc.id); return next; });
+      // Points derived from this document are removed on the server, so reload what the case shows.
+      void load();
+      setDocNotice(`${doc.filename} and its points were removed from this case.`);
+    } catch {
+      setDocNotice("The document could not be removed. Nothing was deleted. Please try again.");
+    }
+  };
+
+  const documentSection = (documents.length > 0 || docNotice) && (
+    <section aria-labelledby="case-documents-heading" className="space-y-2">
+      <h2 id="case-documents-heading" className="text-base font-bold text-slate-900">Saved documents</h2>
+      <p className="text-xs text-slate-600">Deleting a document removes its original and the points taken from it. This cannot be undone.</p>
+      {docNotice && <p role="status" className="text-xs text-slate-700">{docNotice}</p>}
+      {documents.length > 0 && <ul className="space-y-2">
+        {documents.map(doc => (
+          <li key={doc.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3">
+            <span className="min-w-0 break-words text-sm text-slate-900">{doc.filename}</span>
+            {confirmDelete === doc.id ? (
+              <span className="flex gap-2">
+                <button type="button" onClick={() => void deleteDocument(doc)} className="rounded-lg bg-red-700 px-3 py-1.5 text-xs font-semibold text-white">Yes, delete</button>
+                <button type="button" onClick={() => setConfirmDelete(null)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs">Keep it</button>
+              </span>
+            ) : (
+              <span className="flex gap-2">
+                <button type="button" onClick={() => void downloadDocument(doc)} className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold">Download original</button>
+                <button type="button" onClick={() => setConfirmDelete(doc.id)} className="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700">Delete</button>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>}
+    </section>
+  );
+
   if (loading) return <p className="text-xs text-slate-600" aria-busy="true">Loading the points from your analyses...</p>;
   if (error) return <p role="alert" className="text-xs text-red-700">{error}</p>;
   if (items.length === 0) {
     return (
-      <p className="text-xs text-slate-600">
-        Points from your document reviews will appear here after you run a Basic Review or Deep Scan with this case selected.
-      </p>
+      <div className="space-y-4">
+        {documentSection}
+        <p className="text-xs text-slate-600">
+          Points from your document reviews will appear here after you run a Basic Review or Deep Scan with this case selected.
+        </p>
+      </div>
     );
   }
 
   return (
     <section aria-labelledby="case-items-heading" className="space-y-5">
+      {documentSection}
       <h2 id="case-items-heading" className="text-base font-bold text-slate-900">Points from your documents</h2>
       <CaseReviewSections matterId={matterId} items={items} documentNames={documentNames} today={new Date().toISOString().slice(0, 10)} />
       {ITEM_SECTIONS.map(section => {

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { handleDeleteDocument, handleDocumentFile, handleListDocuments, handleUploadDocument, type ObjectStore } from '../functions/api/_case-documents';
+import { handleDeleteDocument, handleDocumentFile, handleListDocuments, handleUploadDocument, pointDocumentKey, type ObjectStore } from '../functions/api/_case-documents';
+import { documentKeyFor } from '../src/utils/caseWorkspace/syncClient';
 
 // Offline doubles: an in-memory private object store and a PostgREST subset for the case document table.
 // This proves request shapes, ownership, type checks and the delete ordering. It does not prove the
@@ -215,6 +216,37 @@ describe('case document storage (offline)', () => {
     expect(db.tables.navigator_case_items.map((r: any) => r.id)).toEqual(['i3']);
     expect(db.tables.navigator_case_analysis_syncs.map((r: any) => r.analysis_id)).toEqual(['basic-9']);
     expect(db.tables.navigator_case_documents[0].deleted_at).toBeTruthy();
+  });
+
+  it('derives the same point key as the browser sync, so deleting a document removes the points the analyzer synced for it', async () => {
+    expect(pointDocumentKey('  Page 1 text  ')).toBe(documentKeyFor('Page 1 text'));
+    const db = fakeDb(); const s = memoryStore();
+    const text = 'Synthetic affidavit paragraph. Nothing real.';
+    await upload(db, s, { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: text });
+    const docId = db.tables.navigator_case_documents[0].id;
+    const pointKey = documentKeyFor(text);
+    db.tables.navigator_case_items.push(
+      { id: 'i1', matter_id: MATTER, account_id: 'acc-1', document_id: pointKey, analysis_id: 'basic-1', title: 'derived' },
+      { id: 'i2', matter_id: MATTER, account_id: 'acc-1', document_id: 'doc-other', analysis_id: 'basic-9', title: 'kept' },
+    );
+    db.tables.navigator_case_analysis_syncs.push({ matter_id: MATTER, account_id: 'acc-1', analysis_id: 'basic-1' });
+    const res = await handleDeleteDocument(json('DELETE'), env, MATTER, docId, { fetcher: db.fetcher, authenticate: verified(), store: s.store });
+    expect((await res.json()).removedPoints).toBe(1);
+    expect(db.tables.navigator_case_items.map((r: any) => r.id)).toEqual(['i2']);
+    expect(db.tables.navigator_case_analysis_syncs).toHaveLength(0);
+  });
+
+  it('removes the original if the extracted-text object cannot be written, so no orphaned bytes remain', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    const failingText: ObjectStore = { ...s.store, put: vi.fn(async (key, bytes) => {
+      if (key.endsWith('.txt')) throw new Error('text put failed');
+      s.objects.set(key, bytes);
+    }) };
+    const res = await handleUploadDocument(json('POST', { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: 'x' }), env, MATTER,
+      { fetcher: db.fetcher, authenticate: verified(), store: failingText });
+    expect(res.status).toBe(503);
+    expect(s.objects.size).toBe(0);
+    expect(db.tables.navigator_case_documents).toHaveLength(0);
   });
 
   it('a stranger cannot delete another account\'s document', async () => {

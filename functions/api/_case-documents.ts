@@ -19,6 +19,7 @@
  */
 import { CaseError, createRest, resolveActiveAccount, run, type CaseEnv, type Rest } from './_parent-cases';
 import { verifyFirebaseRequest } from './_auth-check';
+import { stableHash } from '../../src/utils/caseWorkspace/analysisToWorkspace';
 
 export const CASE_DOCUMENT_BUCKET = 'case_documents';
 export const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024;
@@ -157,8 +158,9 @@ export async function uploadDocument(rest: Rest, store: ObjectStore, uid: string
 
   const path = originalKey(account.id, matterId, sha);
   await store.put(path, bytes, body.mimeType);
-  if (textBytes && textPath) await store.put(textPath, textBytes, 'text/plain; charset=utf-8');
   try {
+    // Both objects exist before the record is written. Any failure after the first put removes what we wrote.
+    if (textBytes && textPath) await store.put(textPath, textBytes, 'text/plain; charset=utf-8');
     const inserted = await rest('POST', 'navigator_case_documents?select=*', {
       matter_id: matterId, account_id: account.id, filename, mime_type: body.mimeType, size_bytes: bytes.length,
       sha256: sha, storage_path: path, text_storage_path: textPath,
@@ -171,6 +173,15 @@ export async function uploadDocument(rest: Rest, store: ObjectStore, uid: string
     await store.remove([path, ...(textPath ? [textPath] : [])]).catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * The key analysis points carry for a document. The analyzer sync derives it from the extracted text
+ * (see documentKeyFor in src/utils/caseWorkspace/syncClient.ts), not from the record id, so deletion must
+ * use the same derivation to find the points. Keep this in step with documentKeyFor.
+ */
+export function pointDocumentKey(extractedText: string): string {
+  return `doc-${stableHash(extractedText.trim())}`;
 }
 
 export async function listDocuments(rest: Rest, uid: string, email: string | null, matterId: string) {
@@ -216,16 +227,28 @@ export async function removeDocumentRow(rest: Rest, store: ObjectStore, row: Rec
   const docId = String(row.id);
   const matterId = String(row.matter_id);
   const accountId = String(row.account_id);
+  // Points carry the text-derived key, not the record id. Read the extracted text before its bytes are removed.
+  const pointKeys = [docId];
+  if (row.text_storage_path) {
+    const text = await store.get(row.text_storage_path);
+    if (text) pointKeys.push(pointDocumentKey(await text.text()));
+  }
   await store.remove([row.storage_path, ...(row.text_storage_path ? [row.text_storage_path] : [])]);
-  const derived = await rest('GET', `navigator_case_items?select=analysis_id&matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(docId)}&limit=5000`);
-  const analysisIds = Array.isArray(derived) ? [...new Set(derived.map((r: { analysis_id: string }) => r.analysis_id))] : [];
-  await rest('DELETE', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(docId)}`);
+  const analysisIds = new Set<string>();
+  let removedPoints = 0;
+  for (const key of pointKeys) {
+    const derived = await rest('GET', `navigator_case_items?select=analysis_id&matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(key)}&limit=5000`);
+    if (!Array.isArray(derived)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+    removedPoints += derived.length;
+    for (const r of derived as { analysis_id: string }[]) analysisIds.add(r.analysis_id);
+    await rest('DELETE', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(key)}`);
+  }
   // A sync record left behind would stop the same analysis from being added again later.
   for (const analysisId of analysisIds) {
     await rest('DELETE', `navigator_case_analysis_syncs?matter_id=eq.${matterId}&account_id=eq.${accountId}&analysis_id=eq.${encodeURIComponent(analysisId)}`);
   }
   await rest('PATCH', `navigator_case_documents?id=eq.${docId}&account_id=eq.${accountId}&select=id`, { deleted_at: new Date().toISOString() }, 'return=representation');
-  return { removedPoints: derived?.length ?? 0 };
+  return { removedPoints };
 }
 
 // ---- Route handlers ----
