@@ -267,6 +267,12 @@ export function parseStatuteExcerpt(rawText: string): ParseResult {
   if (typeof rawText !== "string" || !rawText.trim()) return { status: "FAILED", provisions: [], warnings: ["Empty input."] };
 
   const lines = rawText.split(/\r\n|\r|\n/);
+  // In the e-Laws layout, section headers are bold (`**74 **`). A plain `74.` line is then a list item inside a
+  // section (definitions, for example), so the plain pattern is ignored for such documents.
+  const boldLayout = lines.some((l) => {
+    const t = l.trim();
+    return SECTION_HEADER_ELAWS.test(t) || SECTION_HEADER_ELAWS_SPACED.test(t);
+  });
   const provisions = new Map<string, { parentCitation: string | null; parts: string[] }>();
   const warnings: string[] = [];
   let sectionCitation: string | null = null;
@@ -286,7 +292,7 @@ export function parseStatuteExcerpt(rawText: string): ParseResult {
     const line = raw.trim();
     if (!line) continue;
     let m: RegExpMatchArray | null;
-    if ((m = line.match(SECTION_HEADER))) {
+    if (!boldLayout && (m = line.match(SECTION_HEADER))) {
       sectionCitation = normalizeSectionLabel(m[1]);
       subsectionCitation = null;
       paragraphCitation = null;

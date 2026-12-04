@@ -383,3 +383,22 @@ describe("statute line-marker patterns (S8786 rewrite)", () => {
     expect(performance.now() - t0).toBeLessThan(100);
   });
 });
+
+describe("bold e-Laws layout: numbered list items are not section headers", () => {
+  it("keeps list items inside their subsection instead of opening new sections", () => {
+    const raw = [
+      "**1 **(1)  Purpose of the Act.",
+      "**1 **(2)  In this Act, the following persons are members:",
+      "\t1.\tA person with ethnic ties in common with the child.",
+      "\t2.\tAny band of which the child is a member.",
+      "**2 **(1)  Application.",
+    ].join("\n");
+    const result = parseStatuteExcerpt(raw);
+    const citations = result.provisions.map((p) => p.citation);
+    expect(citations).not.toContain("s.2");
+    expect(citations).not.toContain("s.3");
+    const s12 = result.provisions.find((p) => p.citation === "s.1(2)");
+    expect(s12?.exactText).toContain("Any band of which the child is a member.");
+    expect(citations).toContain("s.2(1)");
+  });
+});
