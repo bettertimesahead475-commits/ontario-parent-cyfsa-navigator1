@@ -84,9 +84,18 @@ const ALLOWED_ATTRIBUTION_KEYS = new Set<string>(ATTRIBUTION_KEYS);
 // Defence in depth: even if a future caller adds a field, these names must never
 // reach analytics, and any string shaped like an email, phone number or URL is refused.
 export const FORBIDDEN_KEY_PATTERN = /(name|email|mail|phone|address|postal|sin|case|matter|doc|file|text|content|body|message|note|user|uid|session|token|cookie|ip|child|ssn|dob|birth|location|lat|lng|query|search|q|referrer|url|utm_term)/i;
-const EMAIL_PATTERN = /[^\s@]+@[^\s@]+\.[^\s@]+/;
-const PHONE_PATTERN = /(\+?\d[\s().-]*){7,}/;
-const URL_PATTERN = /https?:\/\/|www\./i;
+// Linear string checks on purpose: nested-quantifier regexes can backtrack super-linearly on crafted input.
+function looksLikeEmail(value: string): boolean {
+  return value.includes('@');
+}
+function looksLikePhone(value: string): boolean {
+  // Seven or more digits anywhere in the label, whatever separators are used.
+  return value.replace(/\D/g, '').length >= 7;
+}
+function looksLikeUrl(value: string): boolean {
+  const lower = value.toLowerCase();
+  return lower.includes('://') || lower.includes('www.');
+}
 
 export function isAnalyticsEventName(value: unknown): value is AnalyticsEventName {
   return typeof value === 'string' && (ANALYTICS_EVENTS as readonly string[]).includes(value);
@@ -102,7 +111,9 @@ export function isAnalyticsPath(value: unknown): value is AnalyticsPath {
  */
 export function normalizeAnalyticsPath(pathname: string | null | undefined): AnalyticsPath {
   if (typeof pathname !== 'string' || !pathname.startsWith('/')) return 'other';
-  const clean = pathname.split(/[?#]/)[0].replace(/\/+$/, '') || '/';
+  let clean = pathname.split(/[?#]/)[0];
+  while (clean.length > 1 && clean.endsWith('/')) clean = clean.slice(0, -1);
+  clean = clean || '/';
   if (isAnalyticsPath(clean)) return clean;
   if (/^\/lawyers\/[^/]+$/.test(clean)) return '/lawyers/:id';
   return 'other';
@@ -112,7 +123,7 @@ export function normalizeAnalyticsPath(pathname: string | null | undefined): Ana
 export function isSafeLabel(value: unknown): value is string {
   if (typeof value !== 'string') return false;
   if (value.length > 40 || !SLUG_PATTERN.test(value)) return false;
-  return !(EMAIL_PATTERN.test(value) || PHONE_PATTERN.test(value) || URL_PATTERN.test(value));
+  return !(looksLikeEmail(value) || looksLikePhone(value) || looksLikeUrl(value));
 }
 
 /** Reads only the allowlisted UTM keys from a query string. Invalid values are dropped, not coerced. */
