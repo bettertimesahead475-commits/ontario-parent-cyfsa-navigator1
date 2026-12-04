@@ -6,11 +6,13 @@
  * - Returns 404 unless LEGAL_CHAT_ENABLED is exactly "true". The existing chatbot is unaffected.
  * - Requires a verified Firebase ID token. The account is taken from the token, never from the body.
  * - Persistence and case access are wired in legalChatDeps(), behind LEGAL_CHAT_STORE_CONFIRMED === "true"
- *   and a knowledge-base loader that does not exist yet. Until both pass, the route answers 503 and writes nothing.
- *   Do not set LEGAL_CHAT_STORE_CONFIRMED until the chatbot migration is applied to a verified staging database.
+ *   and a knowledge base loaded from the LEGAL_KB_DB D1 binding. Until both pass, the route answers 503 and writes nothing.
+ *   Do not set LEGAL_CHAT_STORE_CONFIRMED until the chatbot migration is applied to a verified staging database,
+ *   and do not bind LEGAL_KB_DB until the D1 schema (d1/legal-kb/0001_init.sql) is applied to that same database.
  */
 import { verifyFirebaseRequest } from '../_auth-check';
 import { handleLegalChat, isLegalChatEnabled, type LegalChatDeps } from '../../../shared/legal-intelligence/chat-service';
+import { loadKnowledgeBaseFromD1, type D1Like, type KnowledgeBase } from '../../../shared/legal-intelligence/d1-kb';
 import { createSupabaseCaseProvider, createSupabaseChatbotStore } from '../../../shared/legal-intelligence/supabase-chat-adapters';
 import { legalModelFromGenerate } from '../../../shared/legal-intelligence/llm-port';
 import { createRest, type CaseEnv } from '../_parent-cases';
@@ -28,16 +30,34 @@ interface Env extends CaseEnv, ModelAdapterEnv {
   LEGAL_CHAT_LLM_ENABLED?: string;
   /** Set to "true" only after Chris confirms the Supabase target is staging and the chatbot tables are applied there. */
   LEGAL_CHAT_STORE_CONFIRMED?: string;
+  /** D1 binding holding the legal knowledge base (d1/legal-kb/0001_init.sql). Not bound on staging yet. */
+  LEGAL_KB_DB?: D1Like;
+}
+
+/**
+ * Loads the knowledge base from the LEGAL_KB_DB binding. Returns null when the binding is missing, the
+ * database is unreachable, or it holds no sections, so the route stays closed rather than answering with an empty corpus.
+ * Only the error name is logged, never the message or any row content.
+ */
+export async function loadLegalKnowledgeBase(env: Pick<Env, 'LEGAL_KB_DB'>): Promise<KnowledgeBase | null> {
+  if (!env.LEGAL_KB_DB) return null;
+  try {
+    const kb = await loadKnowledgeBaseFromD1(env.LEGAL_KB_DB);
+    return kb.rows.length > 0 ? kb : null;
+  } catch (e) {
+    console.error('LEGAL_KB_LOAD_FAILED', e instanceof Error ? e.name : 'unknown');
+    return null;
+  }
 }
 
 /**
  * Returns the wired dependencies, or null when anything is missing. Null means 503, with no writes.
- * Both gates must pass: the store confirmation flag and a knowledge base loader. The knowledge base
- * is not yet loaded from D1, so the second gate is always closed for now.
+ * Both gates must pass: the store confirmation flag (checked first, so no database is read while it is off)
+ * and a knowledge base loaded from D1.
  */
-function legalChatDeps(env: Env, fetcher: typeof fetch): LegalChatDeps | null {
+async function legalChatDeps(env: Env, fetcher: typeof fetch): Promise<LegalChatDeps | null> {
   if (env.LEGAL_CHAT_STORE_CONFIRMED !== 'true') return null;
-  const kb = loadLegalKnowledgeBase();
+  const kb = await loadLegalKnowledgeBase(env);
   if (!kb) return null;
   let rest: ReturnType<typeof createRest>;
   try {
@@ -57,11 +77,6 @@ function legalChatDeps(env: Env, fetcher: typeof fetch): LegalChatDeps | null {
   };
 }
 
-/** Placeholder until the D1 knowledge-base loader exists. Returns null so the route stays closed. */
-function loadLegalKnowledgeBase(): { rows: LegalChatDeps['rows']; authorityCitations: LegalChatDeps['authorityCitations'] } | null {
-  return null;
-}
-
 export const onRequestPost = async ({ request, env }: { request: Request; env: Env }): Promise<Response> => {
   if (!isLegalChatEnabled({ LEGAL_CHAT_ENABLED: env.LEGAL_CHAT_ENABLED })) {
     return Response.json({ error: 'NOT_FOUND' }, { status: 404, headers: DEFAULT_HEADERS });
@@ -75,7 +90,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     );
   }
 
-  const deps = legalChatDeps(env, fetch);
+  const deps = await legalChatDeps(env, fetch);
   if (!deps) {
     return Response.json({ error: 'CHATBOT_STORE_NOT_CONFIGURED' }, { status: 503, headers: DEFAULT_HEADERS });
   }

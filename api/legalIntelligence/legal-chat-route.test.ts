@@ -1,5 +1,10 @@
-import { describe, expect, it } from 'vitest';
-import { onRequest, onRequestPost } from '../../functions/api/v2/legal-chat';
+import fs from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { beforeEach, describe, expect, it } from 'vitest';
+import golden from '../../shared/legal-intelligence/fixtures/retrieval.golden.json';
+import type { SectionRow } from '../../shared/legal-intelligence/retrieval';
+import type { D1PreparedLike, D1Like } from '../../shared/legal-intelligence/d1-kb';
+import { loadLegalKnowledgeBase, onRequest, onRequestPost } from '../../functions/api/v2/legal-chat';
 
 const post = (env: Record<string, string | undefined>, headers: Record<string, string> = {}) =>
   onRequestPost({
@@ -33,5 +38,55 @@ describe('POST /api/v2/legal-chat', () => {
   it('answers 503 rather than writing anything when the store is not configured', async () => {
     const r = await post({ LEGAL_CHAT_ENABLED: 'true' });
     expect(r.status).toBe(503);
+  });
+});
+
+// node:sqlite stands in for the D1 binding. The production code only uses the D1Like surface.
+class TestStatement implements D1PreparedLike {
+  constructor(private db: DatabaseSync, readonly sql: string, readonly params: unknown[] = []) {}
+  bind(...values: unknown[]) { return new TestStatement(this.db, this.sql, values); }
+  async all<T>() { return { results: this.db.prepare(this.sql).all(...(this.params as never[])) as T[] }; }
+  async first<T>() { return (this.db.prepare(this.sql).get(...(this.params as never[])) as T | undefined) ?? null; }
+  async run() { return this.db.prepare(this.sql).run(...(this.params as never[])); }
+}
+const asD1 = (db: DatabaseSync): D1Like => ({
+  prepare: (sql) => new TestStatement(db, sql),
+  async batch() { throw new Error('not used'); },
+});
+
+describe('loadLegalKnowledgeBase (LEGAL_KB_DB)', () => {
+  const schema = fs.readFileSync(new URL('../../d1/legal-kb/0001_init.sql', import.meta.url), 'utf8');
+  const fixture = golden as unknown as { rows: SectionRow[]; authority_citations: string[] };
+  let db: DatabaseSync;
+  beforeEach(() => {
+    db = new DatabaseSync(':memory:');
+    db.exec('PRAGMA foreign_keys = ON');
+    db.exec(schema);
+  });
+
+  it('returns null when the binding is not present, so the route stays 503', async () => {
+    expect(await loadLegalKnowledgeBase({})).toBeNull();
+  });
+
+  it('returns null for a database with the schema but no sections', async () => {
+    expect(await loadLegalKnowledgeBase({ LEGAL_KB_DB: asD1(db) })).toBeNull();
+  });
+
+  it('returns null, not a throw, when the database cannot be read', async () => {
+    const broken = { prepare: () => { throw new Error('no such table: sections'); }, batch: async () => [] } as D1Like;
+    expect(await loadLegalKnowledgeBase({ LEGAL_KB_DB: broken })).toBeNull();
+  });
+
+  it('loads every section and authority citation from a seeded database', async () => {
+    const seen = new Map<string, SectionRow>();
+    for (const r of fixture.rows) if (!seen.has(r.authority_id)) seen.set(r.authority_id, r);
+    const insA = db.prepare('INSERT INTO authorities (id,title,short_name,tier,hierarchy_level,jurisdiction,citation,effective_date,repeal_date,source_url,source_reliability,verification_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)');
+    for (const a of seen.values()) insA.run(a.authority_id, a.authority_title, a.short_name, a.tier, a.hierarchy_level, a.jurisdiction, a.citation, a.effective_date, null, a.source_url, 'test-fixture', 'test-fixture');
+    const insS = db.prepare('INSERT INTO sections (section_id,authority_id,section_number,title,tier,hierarchy_level,effective_date,superseded_date,source_url,text,keywords_json,cross_references_json,content_hash,corpus_version) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)');
+    for (const r of fixture.rows) insS.run(r.section_id, r.authority_id, r.section_number, r.title, r.tier, r.hierarchy_level, r.effective_date, r.superseded_date, r.source_url, r.text, JSON.stringify(r.keywords), JSON.stringify(r.cross_references), r.content_hash, r.corpus_version);
+
+    const kb = await loadLegalKnowledgeBase({ LEGAL_KB_DB: asD1(db) });
+    expect(kb?.rows.map((r) => r.section_id)).toEqual(fixture.rows.map((r) => r.section_id));
+    expect(kb?.authorityCitations.length).toBeGreaterThan(0);
   });
 });
