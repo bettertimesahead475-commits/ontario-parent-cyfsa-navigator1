@@ -61,6 +61,14 @@ Also in this change:
 - Create and accept are rate limited (matterGrantCreate, matterGrantAccept), failing closed when the shared store is down.
 - A duplicate `/invitations` page was built and reverted. The existing `/accept-invitation` page is the one to use.
 
+Professional mode for invited reviewers (chat, commit e6c5d37):
+- `audience: "professional"` on POST /api/v2/legal-chat requires a case_id, and the caller must pass `isMatterReviewer`. That check (supabase-chat-adapters.ts, `isInvitedMatterReviewer`) requires an active caller account, exactly one REVIEWER membership on the matter, and at least one ACCEPTED grant for that account with `revoked_at` null. It runs on every request.
+- An invited reviewer can read the owner's case only in professional mode. Parent audience still returns 404 for that case, and the professional view is removed from every parent response.
+- Fails closed: a failed reviewer check returns 503 REVIEWER_CHECK_UNAVAILABLE. A non-reviewer gets 403 PROFESSIONAL_MODE_REQUIRES_REVIEWER, and a request without a case gets 403 PROFESSIONAL_MODE_REQUIRES_CASE.
+- The LegalChatPanel toggle is enabled only with a case selected. It shows the professional view as escaped text.
+- Not built: product entitlement for professional mode (requested in the coordinator's note). Owner decision needed on whether a paid or entitled plan is a condition, in addition to the reviewer grant.
+- Lawyer Case Brief access for invited reviewers is still owner-only. This needs a decision.
+
 Still missing before this can be enabled:
 - Delivery decision for the owner: the existing panel is copy-link, and this port adds email as well. Confirm both, or copy-link only.
 - The Express access-audit route (GET /api/matters/:id/access-audit) is not ported. It has a different response shape from access-events.

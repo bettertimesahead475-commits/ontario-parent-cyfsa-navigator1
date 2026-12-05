@@ -44,6 +44,8 @@ interface ChatAnalysis {
   unverified_authorities?: string[];
   missing_information?: string[];
   disclaimer?: string;
+  /** Present only for a verified reviewer of the case. Its shape varies by mode, so it is rendered generically. */
+  professional_legal_view?: unknown;
 }
 
 type Narrative =
@@ -67,6 +69,9 @@ const ERROR_MESSAGES: Record<string, string> = {
   CHATBOT_STORE_NOT_CONFIGURED: "The assistant is not set up yet.",
   CHATBOT_STORE_UNAVAILABLE: "The assistant could not save this conversation. Try again in a moment.",
   ENGINE_ERROR: "The assistant could not answer this question. Try again.",
+  PROFESSIONAL_MODE_REQUIRES_CASE: "Professional view needs a case to be selected.",
+  PROFESSIONAL_MODE_REQUIRES_REVIEWER: "Professional view is available only to lawyers invited to review this case.",
+  REVIEWER_CHECK_UNAVAILABLE: "The professional view could not be checked right now. Try again in a moment.",
 };
 const FALLBACK_ERROR = "Something went wrong. Please try again.";
 
@@ -86,6 +91,7 @@ export default function LegalChatPanel() {
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const controllerRef = useRef<AbortController | null>(null);
   const [caseId, setCaseId] = useState<string>("");
+  const [professional, setProfessional] = useState(false);
   const [cases, setCases] = useState<Array<{ id: string; title: string }>>([]);
   const [sessions, setSessions] = useState<HistorySession[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
@@ -124,6 +130,8 @@ export default function LegalChatPanel() {
     // A conversation belongs to one case, so changing the case starts a new conversation.
     controllerRef.current?.abort();
     setCaseId(value);
+    // Professional view needs a case, so clearing the case turns it off.
+    if (!value) setProfessional(false);
     setSessionId(null);
     setPhase({ kind: "idle" });
   };
@@ -170,7 +178,13 @@ export default function LegalChatPanel() {
       const res = await apiFetch("/api/v2/legal-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: question, mode, ...(session ? { session_id: session } : {}), ...(caseId ? { case_id: caseId } : {}) }),
+        body: JSON.stringify({
+          query: question,
+          mode,
+          ...(session ? { session_id: session } : {}),
+          ...(caseId ? { case_id: caseId } : {}),
+          ...(caseId && professional ? { audience: "professional" } : {}),
+        }),
         signal: controller.signal,
       });
       const body = await res.json().catch(() => null);
@@ -250,6 +264,17 @@ export default function LegalChatPanel() {
           <p className="mt-1 text-xs text-slate-500">
             With a case selected, answers use that case's saved documents and analysis.
           </p>
+          <label htmlFor="legal-chat-professional" className={`mt-3 flex min-h-11 items-start gap-3 text-sm ${caseId ? "text-slate-800" : "text-slate-400"}`}>
+            <input id="legal-chat-professional" type="checkbox" checked={professional} disabled={!caseId}
+              onChange={(e) => setProfessional(e.target.checked)}
+              className="mt-1 h-4 w-4 rounded border-slate-300" />
+            <span>
+              Professional view (invited lawyers only)
+              <span className="mt-0.5 block text-xs text-slate-500">
+                Adds a legal analysis for the case. Available only to a lawyer you have invited to review this case.
+              </span>
+            </span>
+          </label>
         </div>
         <div>
           <label htmlFor="legal-chat-mode" className="block text-sm font-medium text-slate-700">Answer type</label>
@@ -393,6 +418,8 @@ function Answer({ response, question }: { response: ChatResponse; question: stri
         </section>
       )}
 
+      <ProfessionalView value={response.analysis.professional_legal_view} />
+
       {(view.practical_next_steps?.length ?? 0) > 0 && (
         <section aria-labelledby="legal-chat-next">
           <h3 id="legal-chat-next" className="font-semibold text-slate-900">Practical next steps</h3>
@@ -408,4 +435,58 @@ function Answer({ response, question }: { response: ChatResponse; question: stri
       </p>
     </article>
   );
+}
+
+const MAX_VIEW_DEPTH = 5;
+
+function humanizeKey(key: string): string {
+  const spaced = key.replace(/_/g, " ").trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+/** Renders the professional view without knowing its shape. Every value is rendered as text, so React escapes it. */
+function ProfessionalView({ value }: { value: unknown }) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length === 0) return null;
+  return (
+    <section aria-labelledby="legal-chat-professional-title" className="space-y-4 rounded-md border border-slate-300 p-4">
+      <h3 id="legal-chat-professional-title" className="font-semibold text-slate-900">Professional view</h3>
+      <p className="text-xs text-slate-600">
+        Analysis for the invited lawyer. It is not a court finding, and nothing in it has been verified by a court.
+      </p>
+      {entries.map(([key, item]) => (
+        <div key={key}>
+          <h4 className="text-sm font-medium text-slate-900">{humanizeKey(key)}</h4>
+          <ProfessionalValue value={item} depth={0} />
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function ProfessionalValue({ value, depth }: { value: unknown; depth: number }) {
+  if (depth > MAX_VIEW_DEPTH || value === null || value === undefined) return null;
+  if (typeof value === "string") return <p className="mt-1 text-sm text-slate-800">{value}</p>;
+  if (typeof value === "number" || typeof value === "boolean") return <p className="mt-1 text-sm text-slate-800">{String(value)}</p>;
+  if (Array.isArray(value)) {
+    return (
+      <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-800">
+        {value.map((item, i) => <li key={i}><ProfessionalValue value={item} depth={depth + 1} /></li>)}
+      </ul>
+    );
+  }
+  if (typeof value === "object") {
+    return (
+      <dl className="mt-1 space-y-2 pl-2">
+        {Object.entries(value as Record<string, unknown>).map(([key, item]) => (
+          <div key={key}>
+            <dt className="text-xs font-medium text-slate-600">{humanizeKey(key)}</dt>
+            <dd><ProfessionalValue value={item} depth={depth + 1} /></dd>
+          </div>
+        ))}
+      </dl>
+    );
+  }
+  return null;
 }

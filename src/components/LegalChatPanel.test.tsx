@@ -200,4 +200,95 @@ describe("LegalChatPanel", () => {
     expect(general.case_id).toBeUndefined();
     expect(general.session_id).toBeUndefined();
   });
+
+  it("keeps the professional toggle off and disabled until a case is selected", async () => {
+    const CASE = "33333333-3333-4333-8333-333333333333";
+    routeApi(answer());
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
+      if (url === "/api/workspace/cases") return json({ items: [{ id: CASE, title: "My case" }], next: null });
+      if (url.startsWith("/api/v2/legal-chat-history")) return json({ sessions: [] });
+      return json(answer());
+    });
+    render(<LegalChatPanel />);
+    const toggle = (await screen.findByLabelText(/professional view/i)) as HTMLInputElement;
+    expect(toggle.disabled).toBe(true);
+    expect(toggle.checked).toBe(false);
+    await screen.findByRole("option", { name: "My case" });
+    fireEvent.change(screen.getByLabelText(/^case$/i), { target: { value: CASE } });
+    expect(toggle.disabled).toBe(false);
+  });
+
+  it("sends audience professional only when a case is selected and the toggle is on", async () => {
+    const CASE = "33333333-3333-4333-8333-333333333333";
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
+      if (url === "/api/workspace/cases") return json({ items: [{ id: CASE, title: "My case" }], next: null });
+      if (url.startsWith("/api/v2/legal-chat-history")) return json({ sessions: [] });
+      return json(answer());
+    });
+    render(<LegalChatPanel />);
+    await screen.findByRole("option", { name: "My case" });
+    fireEvent.change(screen.getByLabelText(/^case$/i), { target: { value: CASE } });
+    fireEvent.click(screen.getByLabelText(/professional view/i));
+    ask("Professional question");
+    await screen.findByText("Detailed written answer.");
+    const body = JSON.parse(String(chatCalls()[0][1]?.body));
+    expect(body).toMatchObject({ case_id: CASE, audience: "professional" });
+  });
+
+  it("turns the professional toggle off when the case is cleared", async () => {
+    const CASE = "33333333-3333-4333-8333-333333333333";
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
+      if (url === "/api/workspace/cases") return json({ items: [{ id: CASE, title: "My case" }], next: null });
+      if (url.startsWith("/api/v2/legal-chat-history")) return json({ sessions: [] });
+      return json(answer());
+    });
+    render(<LegalChatPanel />);
+    await screen.findByRole("option", { name: "My case" });
+    const select = screen.getByLabelText(/^case$/i);
+    fireEvent.change(select, { target: { value: CASE } });
+    const toggle = screen.getByLabelText(/professional view/i) as HTMLInputElement;
+    fireEvent.click(toggle);
+    expect(toggle.checked).toBe(true);
+    fireEvent.change(select, { target: { value: "" } });
+    expect(toggle.checked).toBe(false);
+    ask("General");
+    await waitFor(() => expect(chatCalls().length).toBe(1));
+    expect(JSON.parse(String(chatCalls()[0][1]?.body)).audience).toBeUndefined();
+  });
+
+  it("explains a refusal for professional view without showing the raw code", async () => {
+    const CASE = "33333333-3333-4333-8333-333333333333";
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
+      if (url === "/api/workspace/cases") return json({ items: [{ id: CASE, title: "My case" }], next: null });
+      if (url.startsWith("/api/v2/legal-chat-history")) return json({ sessions: [] });
+      return json({ error: "PROFESSIONAL_MODE_REQUIRES_REVIEWER" }, 403);
+    });
+    render(<LegalChatPanel />);
+    await screen.findByRole("option", { name: "My case" });
+    fireEvent.change(screen.getByLabelText(/^case$/i), { target: { value: CASE } });
+    fireEvent.click(screen.getByLabelText(/professional view/i));
+    ask("Question");
+    expect(await screen.findByText(/available only to lawyers invited/i)).toBeTruthy();
+    expect(screen.queryByText(/PROFESSIONAL_MODE_REQUIRES_REVIEWER/)).toBeNull();
+  });
+
+  it("renders the professional view as escaped text, never as markup", async () => {
+    const hostile = "<img src=x onerror=alert(1)>";
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/v2/legal-chat-history")) return json({ sessions: [] });
+      return json(answer({
+        analysis: {
+          ...answer().analysis,
+          professional_legal_view: { procedural_risks: [hostile], nested_note: { summary_text: "Bounded view" } },
+        },
+      }));
+    });
+    const { container } = render(<LegalChatPanel />);
+    ask("Question");
+    expect(await screen.findByText("Professional view")).toBeTruthy();
+    expect(screen.getByText(hostile)).toBeTruthy();
+    expect(screen.getByText("Bounded view")).toBeTruthy();
+    expect(screen.getByText("Procedural risks")).toBeTruthy();
+    expect(container.querySelector("img")).toBeNull();
+  });
 });
