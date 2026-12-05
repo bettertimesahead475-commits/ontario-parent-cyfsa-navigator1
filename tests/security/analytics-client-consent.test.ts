@@ -122,3 +122,30 @@ describe('analytics failure never reaches the user flow', () => {
     expect(localStorage.getItem('cyfsa_analytics_consent')).toBe('denied');
   });
 });
+
+ describe('internal browser exclusion', () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+  it('blocks consented events and attribution until explicitly cleared', async () => {
+    vi.resetModules();
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    const { localStorage, sendBeacon, fetchSpy } = installBrowser();
+    const mod = await import('../../src/lib/analytics');
+    mod.setAnalyticsConsent(true);
+    mod.captureFirstTouch('?utm_source=facebook');
+    mod.setInternalAnalyticsExcluded(true);
+    mod.captureFirstTouch('?utm_source=youtube');
+    mod.trackEvent('page_view');
+    mod.trackEvent('analysis_completed');
+    expect(localStorage.getItem('cyfsa_first_touch')).toBeNull();
+    expect(sendBeacon).not.toHaveBeenCalled();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    vi.resetModules();
+    const reloaded = await import('../../src/lib/analytics');
+    expect(reloaded.isInternalAnalyticsExcluded()).toBe(true);
+    reloaded.trackEvent('page_view');
+    expect(sendBeacon).not.toHaveBeenCalled();
+    reloaded.setInternalAnalyticsExcluded(false);
+    reloaded.trackEvent('page_view');
+    expect(sendBeacon).toHaveBeenCalledTimes(1);
+  });
+});

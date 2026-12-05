@@ -22,6 +22,7 @@ import {
 
 const CONSENT_KEY = 'cyfsa_analytics_consent';
 const ATTRIBUTION_KEY = 'cyfsa_first_touch';
+const INTERNAL_KEY = 'cyfsa_analytics_internal';
 const ENDPOINT = '/api/analytics-event';
 
 function storage(): Storage | null {
@@ -34,6 +35,21 @@ function storage(): Storage | null {
 
 export function isAnalyticsBuildEnabled(): boolean {
   return import.meta.env.VITE_ANALYTICS_ENABLED === 'true';
+}
+
+/** Persistent browser opt-out for owner and internal testing, independent of consent. */
+export function setInternalAnalyticsExcluded(excluded: boolean): void {
+  try {
+    const s = storage();
+    if (!s) return;
+    if (excluded) { s.setItem(INTERNAL_KEY, 'true'); s.removeItem(ATTRIBUTION_KEY); }
+    else s.removeItem(INTERNAL_KEY);
+  } catch { /* Analytics must not interrupt the application. */ }
+}
+
+export function isInternalAnalyticsExcluded(): boolean {
+  try { return storage()?.getItem(INTERNAL_KEY) === 'true'; }
+  catch { return true; }
 }
 
 export function hasAnalyticsConsent(): boolean {
@@ -71,7 +87,7 @@ function readStoredAttribution(): Attribution | undefined {
 
 /** Stores the first campaign that brought this browser to the site. Later visits never overwrite it. */
 export function captureFirstTouch(search: string = typeof window !== 'undefined' ? window.location.search : ''): void {
-  if (!isAnalyticsBuildEnabled() || !hasAnalyticsConsent()) return;
+  if (!isAnalyticsBuildEnabled() || isInternalAnalyticsExcluded() || !hasAnalyticsConsent()) return;
   const incoming = parseAttribution(search);
   if (!incoming) return;
   const merged = mergeFirstTouch(readStoredAttribution(), incoming);
@@ -85,7 +101,7 @@ export function captureFirstTouch(search: string = typeof window !== 'undefined'
 export function trackEvent(event: AnalyticsEventName, options: { pathname?: string; valueCents?: number; tier?: AnalyticsTier } = {}): void {
   // Fire-and-forget: every failure is swallowed so a user flow can never depend on analytics.
   try {
-    if (!isAnalyticsBuildEnabled() || !hasAnalyticsConsent()) return;
+    if (!isAnalyticsBuildEnabled() || isInternalAnalyticsExcluded() || !hasAnalyticsConsent()) return;
     if (typeof window === 'undefined') return;
 
     const payload = sanitizeAnalyticsEvent({
