@@ -167,7 +167,7 @@ describe('POST /api/analytics-event', () => {
     const res = await onRequestPost({ request: postRequest(ok), env: {} });
     expect(res.status).toBe(204);
     const prepare = vi.fn();
-    const off = await onRequestPost({ request: postRequest(ok), env: { ANALYTICS_ENABLED: 'false', CAMPAIGN_DB: { prepare } } });
+    const off = await onRequestPost({ request: postRequest(ok), env: { ...productionEnv, ANALYTICS_ENABLED: 'false', CAMPAIGN_DB: { prepare } } });
     expect(off.status).toBe(204);
     expect(prepare).not.toHaveBeenCalled();
   });
@@ -178,5 +178,21 @@ describe('POST /api/analytics-event', () => {
       env: { ...productionEnv, CAMPAIGN_DB: { prepare: () => { throw new Error('quota'); } } },
     });
     expect(res.status).toBe(204);
+  });
+});
+
+ describe('production analytics isolation', () => {
+  it.each([{}, { ANALYTICS_ENABLED: 'true' }, { ...productionEnv, APP_ENVIRONMENT: 'staging' }, { ...productionEnv, ANALYTICS_ENABLED: 'false' }])('drops events without explicit production opt-in: %j', async (flags) => {
+    const prepare = vi.fn();
+    const res = await onRequestPost({ request: postRequest(ok), env: { ...flags, CAMPAIGN_DB: { prepare } } });
+    expect(res.status).toBe(204);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+  it('drops preview host traffic even with production flags', async () => {
+    const prepare = vi.fn();
+    const request = new Request('https://preview.pages.dev/api/analytics-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ok) });
+    const res = await onRequestPost({ request, env: { ...productionEnv, CAMPAIGN_DB: { prepare } } });
+    expect(res.status).toBe(204);
+    expect(prepare).not.toHaveBeenCalled();
   });
 });
