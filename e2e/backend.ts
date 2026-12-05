@@ -35,11 +35,22 @@ const ENV: AssessmentEnv & CaseEnv = {
 
 const SEEDED_TEXT = "[Page 1]\nThe applicant states the parent missed visits in March.\n\nNo warrant was produced to the respondent.\n";
 
-const GOOD_ASSESSMENT = JSON.stringify({
-  rights_concerns: [{ text: "No warrant is shown in the record.", basis: "legal_concern", sources: ["S2"] }],
-  verified_facts: [{ text: "The affidavit says no warrant was produced.", basis: "verified", sources: ["S2"], quote: "No warrant was produced" }],
-  outstanding_requirements: [{ text: "Produce the signed warrant and the date it was served on the Respondent", basis: "analysis", sources: ["S2"] }],
-});
+/**
+ * A valid scripted assessment for whatever packet the request carries. Source ids are per paragraph ([S1], [S2], ...
+ * in document order), so the warrant paragraph is S2 for the seeded document but has another id in the customer
+ * journey, whose own upload holds it. The answer cites the paragraph that actually contains the quotation, exactly as a
+ * correct model would; the server's validator still checks it against the packet.
+ */
+function goodAssessment(prompt: string): string {
+  const blocks = prompt.split(/\n(?=\[S\d+\] )/);
+  const hit = blocks.find((b) => /no warrant was produced/i.test(b));
+  const id = /^\[(S\d+)\]/.exec(hit?.trim() ?? "")?.[1] ?? "S2";
+  return JSON.stringify({
+    rights_concerns: [{ text: "No warrant is shown in the record.", basis: "legal_concern", sources: [id] }],
+    verified_facts: [{ text: "The affidavit says no warrant was produced.", basis: "verified", sources: [id], quote: "No warrant was produced" }],
+    outstanding_requirements: [{ text: "Produce the signed warrant and the date it was served on the Respondent", basis: "analysis", sources: [id] }],
+  });
+}
 
 export type ModelMode = "good" | "invalid" | "down";
 type Row = Record<string, any>;
@@ -284,10 +295,12 @@ export class E2EBackend {
         }
         : { status: "denied" as const }),
       rpc: this.rpc,
-      generate: async () => {
+      generate: async (params: { messages?: Array<{ content?: Array<{ text?: string }> | string }> }) => {
         this.modelCalls++;
         if (this.modelMode === "down") throw new Error("e2e: model unavailable");
-        const text = this.modelMode === "invalid" ? "not json" : GOOD_ASSESSMENT;
+        const first = params?.messages?.[0]?.content;
+        const prompt = typeof first === "string" ? first : (first ?? []).map((c) => c.text ?? "").join("\n");
+        const text = this.modelMode === "invalid" ? "not json" : goodAssessment(prompt);
         return { text, model: "e2e-scripted", durationMs: 1 };
       },
     };
