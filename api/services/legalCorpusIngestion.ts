@@ -240,6 +240,8 @@ export const SECTION_HEADER = /^(\d+[a-zA-Z]?)\.\s+(\S.*|(?=\s).)$/;
 // `74. Heading` shape the M2-B synthetic fixture used. Both forms are recognized; neither
 // replaces the other, so M2-B's own fixtures/tests are unaffected.
 export const SECTION_HEADER_ELAWS = /^\*\*(\d+[a-zA-Z]?)\s*\*\*\s*(?:\((\d{1,3})\)\s*)?((?:\S.*)?)$/;
+/** Some e-Laws sections print the bold marker inside the subsection, e.g. `**172 (**1)  A peace officer ...`. */
+export const SECTION_HEADER_ELAWS_SPACED = /^\*\*(\d+[a-zA-Z]?)\s+\(\*\*(\d{1,3})\)\s*((?:\S.*)?)$/;
 export const SUBSECTION_MARKER = /^\((\d{1,3})\)\s*((?:\S.*)?)$/;
 export const PARAGRAPH_MARKER = /^\(([a-z])\)\s*((?:\S.*)?)$/;
 export const CLAUSE_MARKER = /^\(([ivxlcdm]{2,})\)\s*((?:\S.*)?)$/i;
@@ -265,6 +267,12 @@ export function parseStatuteExcerpt(rawText: string): ParseResult {
   if (typeof rawText !== "string" || !rawText.trim()) return { status: "FAILED", provisions: [], warnings: ["Empty input."] };
 
   const lines = rawText.split(/\r\n|\r|\n/);
+  // In the e-Laws layout, section headers are bold (`**74 **`). A plain `74.` line is then a list item inside a
+  // section (definitions, for example), so the plain pattern is ignored for such documents.
+  const boldLayout = lines.some((l) => {
+    const t = l.trim();
+    return SECTION_HEADER_ELAWS.test(t) || SECTION_HEADER_ELAWS_SPACED.test(t);
+  });
   const provisions = new Map<string, { parentCitation: string | null; parts: string[] }>();
   const warnings: string[] = [];
   let sectionCitation: string | null = null;
@@ -284,14 +292,14 @@ export function parseStatuteExcerpt(rawText: string): ParseResult {
     const line = raw.trim();
     if (!line) continue;
     let m: RegExpMatchArray | null;
-    if ((m = line.match(SECTION_HEADER))) {
+    if (!boldLayout && (m = line.match(SECTION_HEADER))) {
       sectionCitation = normalizeSectionLabel(m[1]);
       subsectionCitation = null;
       paragraphCitation = null;
       ensure(sectionCitation, null);
       append(sectionCitation, m[2]);
       sawAnyMarker = true;
-    } else if ((m = line.match(SECTION_HEADER_ELAWS))) {
+    } else if ((m = line.match(SECTION_HEADER_ELAWS) ?? line.match(SECTION_HEADER_ELAWS_SPACED))) {
       sectionCitation = normalizeSectionLabel(m[1]);
       paragraphCitation = null;
       ensure(sectionCitation, null);
