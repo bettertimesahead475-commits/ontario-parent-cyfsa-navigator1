@@ -6,9 +6,10 @@
  * session. Answers are analytical perspectives on Ontario child protection law, not legal advice and not a judicial
  * decision. Each answer shows its verified citations, the authorities that could not be verified, and what is missing.
  */
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, Loader2, Send, XCircle } from "lucide-react";
 import { apiFetch } from "../utils/api";
+import LegalChatHistory, { type HistorySession } from "./LegalChatHistory";
 
 // Mirrors OperatingMode and MODE_LABELS in shared/legal-intelligence/engine.ts. Kept local so the chat screen does not
 // pull the server engine into the browser bundle. A test checks these values against the engine.
@@ -73,7 +74,10 @@ type Phase =
   | { kind: "idle" }
   | { kind: "loading" }
   | { kind: "answered"; response: ChatResponse; question: string }
-  | { kind: "error"; message: string; question: string };
+  | { kind: "error"; message: string; question: string }
+  | { kind: "transcript"; title: string | null; messages: StoredMessage[] };
+
+interface StoredMessage { id: string; role: string; mode: string | null; content: string; createdAt: string }
 
 export default function LegalChatPanel() {
   const [mode, setMode] = useState<string>(CHAT_MODES[0].value);
@@ -81,6 +85,58 @@ export default function LegalChatPanel() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const controllerRef = useRef<AbortController | null>(null);
+  const [sessions, setSessions] = useState<HistorySession[]>([]);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
+  const loadSessions = async () => {
+    try {
+      const res = await apiFetch("/api/v2/legal-chat-history");
+      const body = await res.json().catch(() => null);
+      if (res.ok && Array.isArray(body?.sessions)) {
+        setSessions(body.sessions.map((s: any) => ({ id: String(s.id), title: s.title ?? null, updatedAt: String(s.updatedAt) })));
+        setHistoryError(null);
+      } else {
+        setHistoryError(res.status === 503 ? "Saved conversations are not available right now." : "Your conversations could not be loaded.");
+      }
+    } catch {
+      setHistoryError("Your conversations could not be loaded.");
+    }
+  };
+
+  useEffect(() => { void loadSessions(); }, []);
+
+  const openSession = async (id: string) => {
+    try {
+      const res = await apiFetch(`/api/v2/legal-chat-history?session=${encodeURIComponent(id)}`);
+      const body = await res.json().catch(() => null);
+      if (res.ok && body?.session && Array.isArray(body.messages)) {
+        setSessionId(id);
+        setPhase({ kind: "transcript", title: body.session.title ?? null, messages: body.messages });
+        return;
+      }
+      setHistoryError("That conversation could not be opened.");
+    } catch {
+      setHistoryError("That conversation could not be opened.");
+    }
+  };
+
+  const renameSession = async (id: string, title: string) => {
+    const res = await apiFetch("/api/v2/legal-chat-history", {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: id, title }),
+    });
+    await loadSessions();
+    if (!res.ok) setHistoryError("The conversation could not be renamed.");
+  };
+
+  const deleteSession = async (id: string) => {
+    const res = await apiFetch(`/api/v2/legal-chat-history?session=${encodeURIComponent(id)}`, { method: "DELETE" });
+    if (id === sessionId && res.ok) {
+      setSessionId(null);
+      setPhase({ kind: "idle" });
+    }
+    await loadSessions();
+    if (!res.ok) setHistoryError("The conversation could not be deleted.");
+  };
 
   const send = async (question: string, session: string | null) => {
     controllerRef.current?.abort();
@@ -98,6 +154,7 @@ export default function LegalChatPanel() {
       if (res.ok && body && typeof body.session_id === "string" && body.analysis) {
         setSessionId(body.session_id);
         setPhase({ kind: "answered", response: body as ChatResponse, question });
+        void loadSessions();
         return;
       }
       const code = typeof body?.error === "string" ? body.error : "";
@@ -148,6 +205,17 @@ export default function LegalChatPanel() {
         and not a court decision. Confirm anything important with a lawyer.
       </p>
 
+      <div className="mt-6">
+        <LegalChatHistory
+          sessions={sessions}
+          activeId={sessionId}
+          error={historyError}
+          onOpen={(id) => void openSession(id)}
+          onRename={renameSession}
+          onDelete={deleteSession}
+        />
+      </div>
+
       <form onSubmit={submit} className="mt-6 space-y-3" aria-label="Ask a question">
         <div>
           <label htmlFor="legal-chat-mode" className="block text-sm font-medium text-slate-700">Answer type</label>
@@ -197,6 +265,21 @@ export default function LegalChatPanel() {
         )}
 
         {phase.kind === "answered" && <Answer response={phase.response} question={phase.question} />}
+
+        {phase.kind === "transcript" && (
+          <article className="space-y-4 rounded-md border border-slate-200 bg-white p-5" aria-labelledby="legal-chat-transcript">
+            <h2 id="legal-chat-transcript" className="text-base font-semibold text-slate-900">{phase.title || "Saved conversation"}</h2>
+            <p className="text-xs text-slate-600">
+              This is the saved transcript. The full analysis, sources and next steps were shown when each answer was first given.
+            </p>
+            {phase.messages.map((m) => (
+              <div key={m.id} className={m.role === "user" ? "text-slate-900" : "whitespace-pre-line text-slate-800"}>
+                <p className="text-xs uppercase tracking-wide text-slate-500">{m.role === "user" ? "You" : "Assistant"}</p>
+                <p className="mt-1">{m.content}</p>
+              </div>
+            ))}
+          </article>
+        )}
       </section>
     </main>
   );

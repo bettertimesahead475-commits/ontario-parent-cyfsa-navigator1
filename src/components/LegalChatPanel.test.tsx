@@ -33,6 +33,15 @@ const answer = (over: Record<string, unknown> = {}) => ({
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
+/** Answers history requests with an empty list and chat requests with the given response. */
+function routeApi(chat: unknown, chatStatus = 200) {
+  vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
+    if (url.startsWith("/api/v2/legal-chat-history")) return json({ sessions: [] });
+    return json(chat, chatStatus);
+  });
+}
+const chatCalls = () => vi.mocked(apiModule.apiFetch).mock.calls.filter((c) => c[0] === "/api/v2/legal-chat");
+
 function ask(text: string) {
   fireEvent.change(screen.getByLabelText(/your question/i), { target: { value: text } });
   fireEvent.click(screen.getByRole("button", { name: /^ask$/i }));
@@ -52,11 +61,11 @@ describe("LegalChatPanel", () => {
   });
 
   it("posts the question and mode to the v2 route and shows the verified answer", async () => {
-    vi.mocked(apiModule.apiFetch).mockResolvedValue(json(answer()));
+    routeApi(answer());
     render(<LegalChatPanel />);
     ask("What must CAS prove?");
     expect(await screen.findByText("Detailed written answer.")).toBeTruthy();
-    const [url, init] = vi.mocked(apiModule.apiFetch).mock.calls[0];
+    const [url, init] = chatCalls()[0];
     expect(url).toBe("/api/v2/legal-chat");
     expect(JSON.parse(String(init?.body))).toEqual({ query: "What must CAS prove?", mode: CHAT_MODES[0].value });
     expect(screen.getByText("Not verified, do not rely on these yet")).toBeTruthy();
@@ -66,21 +75,21 @@ describe("LegalChatPanel", () => {
   });
 
   it("continues the same conversation with the session id, and a new conversation drops it", async () => {
-    vi.mocked(apiModule.apiFetch).mockResolvedValue(json(answer()));
+    routeApi(answer());
     render(<LegalChatPanel />);
     ask("First question");
     await screen.findByText("Detailed written answer.");
     ask("Follow-up");
-    await waitFor(() => expect(vi.mocked(apiModule.apiFetch).mock.calls.length).toBe(2));
-    expect(JSON.parse(String(vi.mocked(apiModule.apiFetch).mock.calls[1][1]?.body)).session_id).toBe(SESSION);
+    await waitFor(() => expect(chatCalls().length).toBe(2));
+    expect(JSON.parse(String(chatCalls()[1][1]?.body)).session_id).toBe(SESSION);
     fireEvent.click(screen.getByRole("button", { name: /new conversation/i }));
     ask("Fresh start");
-    await waitFor(() => expect(vi.mocked(apiModule.apiFetch).mock.calls.length).toBe(3));
-    expect(JSON.parse(String(vi.mocked(apiModule.apiFetch).mock.calls[2][1]?.body)).session_id).toBeUndefined();
+    await waitFor(() => expect(chatCalls().length).toBe(3));
+    expect(JSON.parse(String(chatCalls()[2][1]?.body)).session_id).toBeUndefined();
   });
 
   it("says when the detailed answer was withheld, and still shows the verified rules", async () => {
-    vi.mocked(apiModule.apiFetch).mockResolvedValue(json(answer({ narrative: { status: "withheld_unverified_citations", unverified_citations: ["x"] } })));
+    routeApi(answer({ narrative: { status: "withheld_unverified_citations", unverified_citations: ["x"] } }));
     render(<LegalChatPanel />);
     ask("Question");
     expect(await screen.findByText(/withheld because some of its citations/i)).toBeTruthy();
@@ -88,15 +97,18 @@ describe("LegalChatPanel", () => {
   });
 
   it("maps a known error code to its message, and retries the same question", async () => {
-    vi.mocked(apiModule.apiFetch)
-      .mockResolvedValueOnce(json({ error: "ENGINE_ERROR" }, 500))
-      .mockResolvedValueOnce(json(answer()));
+    let chatAttempts = 0;
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
+      if (url.startsWith("/api/v2/legal-chat-history")) return json({ sessions: [] });
+      chatAttempts += 1;
+      return chatAttempts === 1 ? json({ error: "ENGINE_ERROR" }, 500) : json(answer());
+    });
     render(<LegalChatPanel />);
     ask("Question");
     expect(await screen.findByText(/could not answer this question/i)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /try again/i }));
     expect(await screen.findByText("Detailed written answer.")).toBeTruthy();
-    expect(JSON.parse(String(vi.mocked(apiModule.apiFetch).mock.calls[1][1]?.body)).query).toBe("Question");
+    expect(JSON.parse(String(chatCalls()[1][1]?.body)).query).toBe("Question");
   });
 
   it("shows a generic message for an unknown error, never the raw code", async () => {
@@ -116,5 +128,50 @@ describe("LegalChatPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: /cancel/i }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("lists previous conversations and reopens one with its saved transcript", async () => {
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
+      if (url === "/api/v2/legal-chat-history") return json({ sessions: [{ id: SESSION, title: "CAS visit", caseId: null, updatedAt: "2026-12-05T00:00:00Z" }] });
+      if (url.startsWith("/api/v2/legal-chat-history?session=")) return json({
+        session: { id: SESSION, title: "CAS visit", caseId: null, updatedAt: "2026-12-05T00:00:00Z" },
+        messages: [
+          { id: "m1", role: "user", mode: null, content: "What must CAS prove?", createdAt: "t1", promptInjectionDetected: false },
+          { id: "m2", role: "assistant", mode: "mode_1_ask_legal_question", content: "A stored answer.", createdAt: "t2", promptInjectionDetected: false },
+        ],
+      });
+      return json({});
+    });
+    render(<LegalChatPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "CAS visit" }));
+    expect(await screen.findByText("A stored answer.")).toBeTruthy();
+    expect(screen.getByText(/saved transcript/i)).toBeTruthy();
+  });
+
+  it("renames a conversation through the owner route and reloads the list", async () => {
+    const calls: Array<{ url: string; method?: string }> = [];
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string, init?: RequestInit) => {
+      calls.push({ url, method: init?.method });
+      if (url === "/api/v2/legal-chat-history" && init?.method === "PATCH") return json({ renamed: true });
+      if (url === "/api/v2/legal-chat-history") return json({ sessions: [{ id: SESSION, title: "Old", caseId: null, updatedAt: "t" }] });
+      return json({});
+    });
+    render(<LegalChatPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /^rename$/i }));
+    fireEvent.change(screen.getByLabelText(/new name/i), { target: { value: "New name" } });
+    fireEvent.click(screen.getByRole("button", { name: /^save$/i }));
+    await waitFor(() => expect(calls.some((c) => c.method === "PATCH")).toBe(true));
+  });
+
+  it("deletes only after a second press, and says so when deletion fails", async () => {
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string, init?: RequestInit) => {
+      if (init?.method === "DELETE") return json({ error: "NOT_FOUND" }, 404);
+      return json({ sessions: [{ id: SESSION, title: "Keep me", caseId: null, updatedAt: "t" }] });
+    });
+    render(<LegalChatPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: /^delete$/i }));
+    expect(vi.mocked(apiModule.apiFetch).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
+    expect(await screen.findByText(/could not be deleted/i)).toBeTruthy();
   });
 });
