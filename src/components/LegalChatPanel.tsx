@@ -1,0 +1,294 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Legal intelligence chat (POST /api/v2/legal-chat). Single conversation per visit: a new conversation starts a new
+ * session. Answers are analytical perspectives on Ontario child protection law, not legal advice and not a judicial
+ * decision. Each answer shows its verified citations, the authorities that could not be verified, and what is missing.
+ */
+import { useRef, useState, type FormEvent } from "react";
+import { AlertTriangle, Loader2, Send, XCircle } from "lucide-react";
+import { apiFetch } from "../utils/api";
+
+// Mirrors OperatingMode and MODE_LABELS in shared/legal-intelligence/engine.ts. Kept local so the chat screen does not
+// pull the server engine into the browser bundle. A test checks these values against the engine.
+export const CHAT_MODES: Array<{ value: string; label: string }> = [
+  { value: "mode_1_ask_legal_question", label: "Ask a legal question" },
+  { value: "mode_2_society_counsel", label: "Society counsel perspective" },
+  { value: "mode_3_parent_counsel", label: "Parent counsel perspective" },
+  { value: "mode_4_neutral_judicial", label: "Neutral judicial assessment" },
+  { value: "mode_5_compliance_review", label: "Society compliance review" },
+  { value: "mode_6_comprehensive_assessment", label: "Comprehensive assessment" },
+  { value: "mode_7_explain_documents", label: "Explain my documents" },
+];
+
+const MAX_QUERY_CHARS = 4000;
+
+interface Citation {
+  section_number: string;
+  authority_name: string;
+  title: string;
+  source_url: string;
+}
+
+interface ChatAnalysis {
+  active_mode_label?: string;
+  applicable_law_date?: string;
+  parent_friendly_view?: {
+    what_this_means_for_you?: string;
+    key_points?: string[];
+    practical_next_steps?: string[];
+  };
+  citations?: Citation[];
+  unverified_authorities?: string[];
+  missing_information?: string[];
+  disclaimer?: string;
+}
+
+type Narrative =
+  | { status: "not_requested" }
+  | { status: "model_unavailable" }
+  | { status: "ok"; text: string; verified_citations: string[] }
+  | { status: "withheld_unverified_citations"; unverified_citations: string[] };
+
+interface ChatResponse {
+  session_id: string;
+  analysis: ChatAnalysis;
+  narrative: Narrative;
+  disclaimer: string;
+}
+
+const ERROR_MESSAGES: Record<string, string> = {
+  NOT_FOUND: "This assistant is not available right now.",
+  SIGN_IN_REQUIRED: "Please sign in to use the assistant.",
+  INVALID_REQUEST: "Your question could not be sent. Check it and try again.",
+  CASE_SOURCE_UNAVAILABLE: "Your case documents could not be loaded. Try again in a moment.",
+  CHATBOT_STORE_NOT_CONFIGURED: "The assistant is not set up yet.",
+  CHATBOT_STORE_UNAVAILABLE: "The assistant could not save this conversation. Try again in a moment.",
+  ENGINE_ERROR: "The assistant could not answer this question. Try again.",
+};
+const FALLBACK_ERROR = "Something went wrong. Please try again.";
+
+type Phase =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "answered"; response: ChatResponse; question: string }
+  | { kind: "error"; message: string; question: string };
+
+export default function LegalChatPanel() {
+  const [mode, setMode] = useState<string>(CHAT_MODES[0].value);
+  const [query, setQuery] = useState("");
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [phase, setPhase] = useState<Phase>({ kind: "idle" });
+  const controllerRef = useRef<AbortController | null>(null);
+
+  const send = async (question: string, session: string | null) => {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setPhase({ kind: "loading" });
+    try {
+      const res = await apiFetch("/api/v2/legal-chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: question, mode, ...(session ? { session_id: session } : {}) }),
+        signal: controller.signal,
+      });
+      const body = await res.json().catch(() => null);
+      if (res.ok && body && typeof body.session_id === "string" && body.analysis) {
+        setSessionId(body.session_id);
+        setPhase({ kind: "answered", response: body as ChatResponse, question });
+        return;
+      }
+      const code = typeof body?.error === "string" ? body.error : "";
+      setPhase({ kind: "error", message: ERROR_MESSAGES[code] ?? FALLBACK_ERROR, question });
+    } catch (error) {
+      if ((error as { name?: string })?.name === "AbortError") {
+        setPhase({ kind: "idle" });
+        return;
+      }
+      setPhase({ kind: "error", message: FALLBACK_ERROR, question });
+    } finally {
+      if (controllerRef.current === controller) controllerRef.current = null;
+    }
+  };
+
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    const question = query.trim();
+    if (!question || phase.kind === "loading") return;
+    void send(question, sessionId);
+    setQuery("");
+  };
+
+  const cancel = () => controllerRef.current?.abort();
+
+  const newConversation = () => {
+    controllerRef.current?.abort();
+    setSessionId(null);
+    setPhase({ kind: "idle" });
+  };
+
+  const remaining = MAX_QUERY_CHARS - Array.from(query).length;
+
+  return (
+    <main className="mx-auto max-w-3xl px-4 py-8 font-sans text-slate-800" aria-labelledby="legal-chat-title">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <h1 id="legal-chat-title" className="text-2xl font-semibold text-slate-900">Legal assistant</h1>
+        {sessionId && (
+          <button type="button" onClick={newConversation}
+            className="min-h-11 rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+            New conversation
+          </button>
+        )}
+      </header>
+
+      <p className="mt-2 text-sm text-slate-600">
+        This assistant explains Ontario child protection law. Its answers are analytical perspectives, not legal advice
+        and not a court decision. Confirm anything important with a lawyer.
+      </p>
+
+      <form onSubmit={submit} className="mt-6 space-y-3" aria-label="Ask a question">
+        <div>
+          <label htmlFor="legal-chat-mode" className="block text-sm font-medium text-slate-700">Answer type</label>
+          <select id="legal-chat-mode" value={mode} onChange={(e) => setMode(e.target.value)}
+            className="mt-1 min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2">
+            {CHAT_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+          </select>
+        </div>
+        <div>
+          <label htmlFor="legal-chat-query" className="block text-sm font-medium text-slate-700">Your question</label>
+          <textarea id="legal-chat-query" value={query} onChange={(e) => setQuery(e.target.value)} rows={4} maxLength={MAX_QUERY_CHARS}
+            aria-describedby="legal-chat-count"
+            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" placeholder="For example: What must CAS prove before a child can be removed?" />
+          <p id="legal-chat-count" className="mt-1 text-xs text-slate-500">{remaining} characters left</p>
+        </div>
+        <div className="flex gap-3">
+          <button type="submit" disabled={!query.trim() || phase.kind === "loading"}
+            className="inline-flex min-h-11 items-center gap-2 rounded-md bg-brand-600 px-5 py-2 font-medium text-white hover:bg-brand-700 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+            <Send className="h-4 w-4" aria-hidden="true" /> Ask
+          </button>
+          {phase.kind === "loading" && (
+            <button type="button" onClick={cancel}
+              className="min-h-11 rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+              Cancel
+            </button>
+          )}
+        </div>
+      </form>
+
+      <section aria-live="polite" className="mt-8 space-y-4">
+        {phase.kind === "loading" && (
+          <p className="flex items-center gap-2 text-slate-700" role="status">
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> Checking the legal sources and drafting an answer...
+          </p>
+        )}
+
+        {phase.kind === "error" && (
+          <div className="space-y-3 rounded-md border border-red-200 bg-red-50 p-4" role="alert">
+            <p className="flex items-start gap-2 text-red-800">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" aria-hidden="true" /> <span>{phase.message}</span>
+            </p>
+            <button type="button" onClick={() => void send(phase.question, sessionId)}
+              className="min-h-11 rounded-md border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-800 hover:bg-red-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-red-500">
+              Try again
+            </button>
+          </div>
+        )}
+
+        {phase.kind === "answered" && <Answer response={phase.response} question={phase.question} />}
+      </section>
+    </main>
+  );
+}
+
+function Answer({ response, question }: { response: ChatResponse; question: string }) {
+  const view = response.analysis.parent_friendly_view ?? {};
+  const narrative = response.narrative;
+  const unverified = response.analysis.unverified_authorities ?? [];
+  const missing = response.analysis.missing_information ?? [];
+  const citations = response.analysis.citations ?? [];
+
+  return (
+    <article className="space-y-5 rounded-md border border-slate-200 bg-white p-5" aria-labelledby="legal-chat-answer">
+      <div>
+        <p className="text-xs uppercase tracking-wide text-slate-500">{response.analysis.active_mode_label}</p>
+        <h2 id="legal-chat-answer" className="mt-1 text-base font-semibold text-slate-900">You asked: {question}</h2>
+      </div>
+
+      {view.what_this_means_for_you && <p className="text-slate-800">{view.what_this_means_for_you}</p>}
+
+      {narrative.status === "ok" && (
+        <div className="whitespace-pre-line text-slate-800">{narrative.text}</div>
+      )}
+      {narrative.status === "withheld_unverified_citations" && (
+        <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+          A detailed answer was withheld because some of its citations could not be verified. The verified rules and
+          steps below still apply.
+        </p>
+      )}
+      {narrative.status === "model_unavailable" && (
+        <p className="rounded-md bg-slate-50 p-3 text-sm text-slate-700">
+          A detailed written answer is not available right now. The verified rules and steps below still apply.
+        </p>
+      )}
+
+      {(view.key_points?.length ?? 0) > 0 && (
+        <section aria-labelledby="legal-chat-points">
+          <h3 id="legal-chat-points" className="font-semibold text-slate-900">Key points</h3>
+          <ul className="mt-2 list-disc space-y-1 pl-5 text-slate-800">
+            {view.key_points!.map((p, i) => <li key={i}>{p}</li>)}
+          </ul>
+        </section>
+      )}
+
+      {citations.length > 0 && (
+        <section aria-labelledby="legal-chat-citations">
+          <h3 id="legal-chat-citations" className="font-semibold text-slate-900">Verified legal sources</h3>
+          <ul className="mt-2 space-y-2">
+            {citations.map((c, i) => (
+              <li key={i} className="text-sm text-slate-800">
+                <span className="font-medium">{c.authority_name}, {c.section_number}</span> ({c.title})
+                {c.source_url.startsWith("https://") && (
+                  <> — <a className="text-brand-700 underline" href={c.source_url} target="_blank" rel="noopener noreferrer">official text</a></>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {unverified.length > 0 && (
+        <section aria-labelledby="legal-chat-unverified" className="rounded-md bg-amber-50 p-3">
+          <h3 id="legal-chat-unverified" className="font-semibold text-amber-900">Not verified, do not rely on these yet</h3>
+          <ul className="mt-2 list-disc pl-5 text-sm text-amber-900">
+            {unverified.map((u, i) => <li key={i}>{u}</li>)}
+          </ul>
+        </section>
+      )}
+
+      {missing.length > 0 && (
+        <section aria-labelledby="legal-chat-missing">
+          <h3 id="legal-chat-missing" className="font-semibold text-slate-900">Information that would help</h3>
+          <ul className="mt-2 list-disc pl-5 text-slate-800">
+            {missing.map((m, i) => <li key={i}>{m}</li>)}
+          </ul>
+        </section>
+      )}
+
+      {(view.practical_next_steps?.length ?? 0) > 0 && (
+        <section aria-labelledby="legal-chat-next">
+          <h3 id="legal-chat-next" className="font-semibold text-slate-900">Practical next steps</h3>
+          <ul className="mt-2 list-disc pl-5 text-slate-800">
+            {view.practical_next_steps!.map((s, i) => <li key={i}>{s}</li>)}
+          </ul>
+        </section>
+      )}
+
+      <p className="flex items-start gap-2 border-t border-slate-200 pt-4 text-xs text-slate-600">
+        <XCircle className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" aria-hidden="true" />
+        <span>{response.disclaimer || response.analysis.disclaimer}</span>
+      </p>
+    </article>
+  );
+}
