@@ -184,3 +184,40 @@ export async function revokeMatterGrant(
   }
   return { membershipRemoved: data.membership_removed };
 }
+
+export interface MatterAccessEventPage {
+  scope: 'MATTER' | 'SELF';
+  events: unknown[];
+}
+
+/**
+ * Reads the access event log through the database's least-privilege reader (list_matter_access_events).
+ * The OWNER sees every event of the matter; a REVIEWER sees only events about itself; anyone else is refused.
+ * That scoping happens in the database, so this function passes the caller's uid and nothing more.
+ */
+export async function listMatterAccessEvents(
+  rpc: RpcFn,
+  input: { firebaseUid: string; matterId: string; afterSequence: number; limit: number },
+): Promise<MatterAccessEventPage> {
+  if (!UUID.test(input.matterId)) throw new MatterAccessError(400, 'INVALID_MATTER_ID');
+  if (!Number.isSafeInteger(input.afterSequence) || input.afterSequence < 0) throw new MatterAccessError(400, 'INVALID_CURSOR');
+  if (!Number.isSafeInteger(input.limit) || input.limit < 1 || input.limit > 200) throw new MatterAccessError(400, 'INVALID_LIMIT');
+
+  await requireContract(rpc);
+  let data: any;
+  try {
+    data = await rpc('list_matter_access_events', {
+      p_firebase_uid: input.firebaseUid,
+      p_matter_id: input.matterId.toLowerCase(),
+      p_after_sequence: input.afterSequence,
+      p_limit: input.limit,
+    });
+  } catch (error) {
+    throw mapDatabaseError(error, { NOT_AUTHORIZED: [403, 'NOT_AUTHORIZED'], INVALID_REQUEST: [400, 'INVALID_REQUEST'] },
+      [500, 'EVENTS_READ_FAILED']);
+  }
+  if (!data || (data.scope !== 'MATTER' && data.scope !== 'SELF') || !Array.isArray(data.events)) {
+    throw new MatterAccessError(500, 'EVENTS_READ_FAILED');
+  }
+  return { scope: data.scope, events: data.events };
+}

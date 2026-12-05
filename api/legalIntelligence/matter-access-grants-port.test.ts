@@ -151,10 +151,12 @@ describe('route', () => {
     expect(authenticate).not.toHaveBeenCalled();
   });
 
-  it('answers 405 with Allow: POST to other methods once enabled', async () => {
+  it('answers 405 to methods other than POST, and GET only on the events route', async () => {
     const res = await handleMatterAccess(req('/api/matter-access/accept', {}, 'GET'), ENABLED, { authenticate: verified });
     expect(res.status).toBe(405);
-    expect(res.headers.get('Allow')).toBe('POST');
+    expect(res.headers.get('Allow')).toBe('POST, GET');
+    const put = await handleMatterAccess(req(`/api/matter-access/matters/${MATTER}/grants`, {}, 'PUT'), ENABLED, { authenticate: verified });
+    expect(put.status).toBe(405);
   });
 
   it('refuses unauthenticated requests with 401', async () => {
@@ -162,14 +164,49 @@ describe('route', () => {
     expect(res.status).toBe(401);
   });
 
-  it('creates a grant and returns the raw token but not the digest', async () => {
-    const { rpc } = fakeRpc({ create_recipient_bound_matter_grant: createdRow() });
+  it('queues the invitation through the outbox and never returns the token to the owner', async () => {
+    const { rpc, calls } = fakeRpc({ create_recipient_bound_matter_grant: createdRow() });
+    const queued: Array<{ kind: string; accessCode?: string; email: string; dedupeKey: string }> = [];
     const res = await handleMatterAccess(req(`/api/matter-access/matters/${MATTER}/grants`, { recipientEmail: 'pro@example.test' }),
-      ENABLED, { authenticate: verified, rpc });
+      ENABLED, { authenticate: async () => ({ status: 'verified' as const, uid: 'uid-owner-q', email: null, emailVerified: false }), rpc,
+        enqueue: async (item) => { queued.push(item as never); return true; } });
     expect(res.status).toBe(201);
     const body = await res.json() as Record<string, unknown>;
-    expect(typeof body.rawToken).toBe('string');
-    expect(JSON.stringify(body)).not.toContain('token_digest');
+    expect(JSON.stringify(body)).not.toMatch(/rawToken|token_digest/);
+    expect(queued).toHaveLength(1);
+    expect(queued[0]).toMatchObject({ kind: 'matter_invitation', email: 'pro@example.test', dedupeKey: GRANT });
+    const create = calls.find((c) => c.name === 'create_recipient_bound_matter_grant')!;
+    expect(create.body.p_token_digest).toBe(await sha256Hex(queued[0].accessCode!));
+  });
+
+  it('withdraws the grant and refuses when the invitation email cannot be queued', async () => {
+    const { rpc, calls } = fakeRpc({
+      create_recipient_bound_matter_grant: createdRow(),
+      revoke_matter_grant: { grant_id: GRANT, status: 'REVOKED', membership_removed: false },
+    });
+    const res = await handleMatterAccess(req(`/api/matter-access/matters/${MATTER}/grants`, { recipientEmail: 'pro@example.test' }),
+      ENABLED, { authenticate: async () => ({ status: 'verified' as const, uid: 'uid-owner-noq', email: null, emailVerified: false }), rpc,
+        enqueue: async () => false });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toEqual({ error: 'INVITATION_EMAIL_UNAVAILABLE' });
+    expect(calls.map((c) => c.name)).toContain('revoke_matter_grant');
+  });
+
+  it('serves the event log page through the database reader, with bounded paging', async () => {
+    const { rpc, calls } = fakeRpc({ list_matter_access_events: { scope: 'MATTER', events: [{ event_sequence: 1, event_type: 'GRANT_CREATED' }] } });
+    const res = await handleMatterAccess(new Request(`https://example.test/api/matter-access/matters/${MATTER}/events?after=0&limit=50`),
+      ENABLED, { authenticate: verified, rpc });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ scope: 'MATTER' });
+    expect(calls.find((c) => c.name === 'list_matter_access_events')!.body).toMatchObject({ p_firebase_uid: 'uid-pro', p_limit: 50, p_after_sequence: 0 });
+    const bad = await handleMatterAccess(new Request(`https://example.test/api/matter-access/matters/${MATTER}/events?limit=9999`), ENABLED, { authenticate: verified, rpc });
+    expect(bad.status).toBe(400);
+  });
+
+  it('refuses the event log to a caller the database does not authorize', async () => {
+    const { rpc } = fakeRpc({ list_matter_access_events: new RpcError('NOT_AUTHORIZED') });
+    const res = await handleMatterAccess(new Request(`https://example.test/api/matter-access/matters/${MATTER}/events`), ENABLED, { authenticate: verified, rpc });
+    expect(res.status).toBe(403);
   });
 
   it('accepts a grant using token claims only, and ignores any identity in the body', async () => {

@@ -10,6 +10,7 @@ export const TRANSACTIONAL_KINDS = [
   'access_code',
   'renewal_reminder',
   'refund_confirmation',
+  'matter_invitation',
 ] as const;
 export type TransactionalKind = (typeof TRANSACTIONAL_KINDS)[number];
 
@@ -96,6 +97,17 @@ export function renderTransactionalEmail(kind: TransactionalKind, data: Template
         `Your ${plan} access ends on ${day(data.expiresAt)}.`,
         '',
         `If you want to keep it, you can renew at ${SITE}/pricing. Your saved reports stay in your account either way.`,
+      ];
+      break;
+    case 'matter_invitation':
+      if (!accessCode) throw new Error('matter_invitation email needs the invitation token');
+      subject = 'You have been invited to review a matter on CYFSA Navigator';
+      body = [
+        'A parent has invited you to review a matter on CYFSA Navigator. The invitation is for this email address only.',
+        '',
+        `Open this link while signed in with this email address to accept or decline it: ${SITE}/invitations#token=${accessCode}`,
+        `The link expires on ${day(data.expiresAt)}. If you did not expect this invitation, ignore this email.`,
+        'Do not forward this link. It works once.',
       ];
       break;
     case 'refund_confirmation':

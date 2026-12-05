@@ -64,8 +64,8 @@ const fakeMailer = (impl?: (m: any) => Promise<{ id: string }>) => {
 };
 
 describe('transactional email templates', () => {
-  it('covers exactly the six transactional kinds and contains no marketing content', () => {
-    expect([...TRANSACTIONAL_KINDS].sort()).toEqual(['access_code', 'payment_confirmation', 'payment_instructions', 'purchase_receipt', 'refund_confirmation', 'renewal_reminder']);
+  it('covers exactly the seven transactional kinds and contains no marketing content', () => {
+    expect([...TRANSACTIONAL_KINDS].sort()).toEqual(['access_code', 'matter_invitation', 'payment_confirmation', 'payment_instructions', 'purchase_receipt', 'refund_confirmation', 'renewal_reminder']);
     for (const kind of TRANSACTIONAL_KINDS) {
       const { subject, text } = renderTransactionalEmail(kind, { reference: 'PS-TEST0001', plan: 'Premium', amount: 49.99, payTo: 'pay@example.test', approvedAt: NOW.toISOString(), expiresAt: '2026-12-09T00:00:00Z' }, 'ABCD-EFGH-JKMN');
       expect(subject).not.toMatch(/[\r\n]/);
