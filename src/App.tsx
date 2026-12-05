@@ -6,6 +6,7 @@
 import React, { lazy, Suspense, useState, useEffect } from "react";
 import { Link, Route, Switch, useLocation, Redirect } from "wouter";
 import { PUBLISHED_LEARN_ARTICLES } from "./data/learnArticles";
+import AnalyticsConsentBanner from "./components/AnalyticsConsentBanner";
 import ParentJourney from "./components/ParentJourney";
 import { useGlobalResetListener } from "./hooks/useAppReset";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -331,6 +332,9 @@ export default function App() {
 
       <Suspense fallback={null}>
         <MigrationNotice />
+      </Suspense>
+      <Suspense fallback={null}>
+        <AnalyticsConsentBanner />
       </Suspense>
 
       {/* Main Secondary Sub-header: Navigation Rail (Desktop) */}
