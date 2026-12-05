@@ -1,0 +1,61 @@
+# PR #232 staging plan: migrations, rollback, dependencies, reviewer design
+
+Status: plan only. Nothing here is applied. No production change, no paid call, no seed, no D1 binding, no flag change.
+Written 2026-12-05 against branch claude/project-thread-40uj94 (head 8975bba). Owner decision required before any step.
+
+## 1. Pending migrations for this PR (supabase/migrations_pending_approval/)
+
+Apply order, each with its own `.down.sql`:
+
+| Order | File | Creates / changes | Depends on |
+|---|---|---|---|
+| 1 | create_accounts_foundation.sql | accounts (firebase_uid, status) | none |
+| 2 | create_navigator_matters_foundation.sql | navigator_matters, navigator_matter_members | accounts |
+| 3 | create_navigator_case_items.sql | navigator_case_documents, navigator_case_items, navigator_case_analysis_syncs | matters, accounts |
+| 4 | create_navigator_document_analysis_versions.sql | navigator_document_analysis_versions (append-only, request_id unique, RLS on, no anon/authenticated grants) | accounts |
+
+Notes:
+- Step 4 has no foreign key to navigator_case_documents. document_id is a plain uuid, so a document delete cannot cascade into version history. This is intentional: versions are kept.
+- Step 3 is also the schema for PR #243 (the case-workspace branch). Do not apply it twice. Confirm which copy the live file is before applying.
+- The reanalysis loader (functions/api/_reanalysis-adapters.ts) reads navigator_case_documents, so it cannot run before step 3.
+- I have not confirmed that accounts and navigator_matters already exist in staging. The applied migrations directory does not create them. Verify this first, with a read-only list_tables query on the staging project only.
+
+## 2. Rollback
+
+- Rollback runs in reverse order: 4, then 3, then 2 and 1 only if they were created by this change, never on an existing table.
+- Step 4 rollback: drop table navigator_document_analysis_versions. Safe while the route is off, because nothing reads it. After the route is on, dropping it deletes reanalysis history. Take a backup first.
+- Step 3 rollback drops customer case data. Do not run it on any environment that holds real documents.
+- Before any apply: a verified backup of the target project, and a row count check before and after.
+
+## 3. Staging-only gates (all must pass before any apply)
+
+1. Isolated target. The Cloudflare Pages project cyfsa-navigator-git-staging serves cyfsanavigator.com and www.cyfsanavigator.com, per the owner's read-only check on 2026-12-05. So it is not isolated staging. Its production env points at nxfhvebzzobegubefcda. A separate project, cyfsa-navigator-staging.pages.dev, has STAGING_SUPABASE_URL set to unconfigured.invalid. No target is confirmed as isolated staging yet.
+2. Credentials verified for the chosen target, with a service role key that is not the production key.
+3. D1 cyfsa-legal-kb-staging: schema present, counts zero. Do not seed or bind until gate 1 passes.
+4. Flags stay off: DOCUMENT_REANALYSIS_ENABLED, LEGAL_CHAT_ENABLED, LEGAL_CHAT_STORE_CONFIRMED, LEGAL_CHAT_LLM_ENABLED.
+5. Paid LLM stays off until the owner approves the $5-capped run.
+
+## 4. PRs #242 and #243
+
+- #242 (claude/trust-interac-flagged): payments_trust_confirmation.sql and its .down. Not reviewed in depth here. Its flag is off. It should be applied only after its own dependency and rollback review.
+- #243 (claude/project-thread-4tlhfa): the same create_navigator_case_items migration as step 3. Its rollback is in the same file set.
+
+## 5. Reviewer invitation and case-sharing (design only, not built)
+
+Owner direction (2026-12-05): a parent or case owner invites a reviewer by verified identity, with a matter-scoped role, revocable access, an audit trail, and read-only access by default. Professional mode checks active reviewer membership on every request. There is no owner impersonation, no shared credentials, and no cross-matter access. The existing self-reviewer route stays until the new flow passes authorization tests.
+
+Proposed shape:
+- Table navigator_matter_invitations: matter_id, invitee_email_hash (never the raw address), invited_by_account_id, role (REVIEWER, read-only), status (pending, accepted, revoked, expired), expires_at, created_at, decided_at.
+- Accepting an invitation creates a navigator_matter_members row with role REVIEWER for the invitee's own verified account. Revoking sets status and deletes the membership in one transaction.
+- Audit table navigator_matter_access_events: append-only, records invite, accept, revoke, and each professional-mode read (matter, account, time).
+- Authorization on every request: the caller's verified uid maps to the caller's account, that account holds an active REVIEWER row on the matter, and the membership is not revoked. This reuses isCallerMatterReviewer, which already names the caller.
+- Tests before any route: invite, accept, revoke, expired invitation, reviewer on another matter, owner impersonation attempt, and a revoked reviewer's read.
+
+Status: design only. Building it adds two new tables and changes access control, so it needs its own migration, approval, and tests. I have not written it.
+
+## 6. Open items for the owner
+
+1. Choose the isolated staging Supabase target. Until one is confirmed, no migration runs.
+2. Approve applying migrations 1 to 4 to that target, after a backup.
+3. Approve or change the invitation design in section 5 before I build it.
+4. Approve the $5-capped LLM run separately. It is not part of this plan.
