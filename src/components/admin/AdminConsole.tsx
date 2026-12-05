@@ -7,9 +7,9 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "../../utils/api";
 import { setInternalAnalyticsExcluded } from "../../lib/analytics";
 
-type Section = "overview" | "payments" | "customers" | "codes" | "jobs" | "audit";
+type Section = "overview" | "payments" | "trust" | "customers" | "codes" | "jobs" | "audit";
 const SECTIONS: Array<[Section, string]> = [
-  ["overview", "Overview"], ["payments", "Payments"], ["customers", "Customers"],
+  ["overview", "Overview"], ["payments", "Payments"], ["trust", "Trust e-Transfer"], ["customers", "Customers"],
   ["codes", "Access codes"], ["jobs", "Analysis jobs"], ["audit", "Audit log"],
 ];
 
@@ -94,7 +94,7 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
         const [monitoring, usage, revenue] = await Promise.all([adminGet("monitoring/status"), adminGet("usage"), adminGet("revenue")]);
         setData((d) => ({ ...d, monitoring, usage, revenue }));
       } else {
-        const path = which === "payments" ? "payments/overview" : which === "codes" ? "access-codes" : which === "jobs" ? `jobs?status=${jobStatus}` : "audit";
+        const path = which === "payments" ? "payments/overview" : which === "codes" ? "access-codes" : which === "jobs" ? `jobs?status=${jobStatus}` : which === "trust" ? "trust-interac" : "audit";
         const result = await adminGet(path);
         setData((d) => ({ ...d, [which]: result }));
       }
@@ -243,6 +243,20 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
         <Table head={["When", "Action", "Target"]} rows={customer.auditTrail.map((a: any) => [when(a.at), a.action, a.target])} />
       </div>}
     </Card>}
+
+    {section === "trust" && <Card title="Trust e-Transfer (flagged path)">{data.trust ? <>
+      <p className="mb-2 text-xs text-slate-600">Verified revenue and pending verification are kept apart. Pending money is not revenue. Access granted is counted separately. Every action asks for a reason and is written to the audit log.</p>
+      <Table head={["Measure", "Value"]} rows={[
+        ["Verified revenue (CAD)", money(data.trust.summary.verifiedRevenueCad)], ["Verified orders", count(data.trust.summary.verifiedOrderCount)],
+        ["Pending verification (CAD, not revenue)", money(data.trust.summary.pendingVerificationCad)], ["Pending verification orders", count(data.trust.summary.pendingVerificationOrderCount)],
+        ["Pending, not yet confirmed by customer", count(data.trust.summary.unconfirmedPendingOrderCount)], ["Suspended orders", count(data.trust.summary.suspendedOrderCount)],
+        ["Refunded orders", count(data.trust.summary.refundedOrderCount)], ["Access codes issued", count(data.trust.summary.accessCodesIssued)], ["Access codes redeemed", count(data.trust.summary.accessCodesRedeemed)],
+      ]} />
+      <h3 className="mt-4 mb-2 text-xs font-bold uppercase text-slate-600">Open confirmations</h3>
+      <Table head={["Reference", "Package", "Amount", "Confirmed", "Actions"]} rows={data.trust.openConfirmations.map((o: any) => [o.referenceNumber, o.plan, money(o.amountCad), when(o.confirmedAt),
+        <span key="a"><ActionButton label="Suspend" danger onClick={() => void act(`Suspend ${o.referenceNumber}? This blocks further confirmation and expires its unused codes. The payment status does not change.`, "trust-interac", { action: "suspend", referenceNumber: o.referenceNumber }, { reason: true })} /></span>])} />
+      <div className="mt-3"><ActionButton label="Unsuspend an order…" onClick={() => { const ref = window.prompt("Payment reference to unsuspend (PS-…):", ""); if (ref?.trim()) void act(`Unsuspend ${ref.trim().toUpperCase()}? This allows confirmation again.`, "trust-interac", { action: "unsuspend", referenceNumber: ref.trim().toUpperCase() }, { reason: true }); }} /></div>
+    </> : <p className="text-sm">Loading…</p>}</Card>}
 
     {section === "codes" && <Card title="Access codes">{data.codes ? <Table head={["Email", "Package", "Reference", "State", "Used", "Expires", "Actions"]}
       rows={data.codes.accessCodes.map((c: any) => [c.email ?? "—", c.tier, c.referenceNumber ?? "—", c.state, when(c.usedAt), when(c.expiresAt),
