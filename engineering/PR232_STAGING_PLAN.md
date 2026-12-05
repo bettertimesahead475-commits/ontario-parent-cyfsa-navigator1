@@ -55,12 +55,15 @@ Built (branch feat/legal-intelligence-engine, uncommitted at time of writing):
 - functions/api/matter-access/[[path]].ts: three POST routes. Off unless MATTER_ACCESS_ENABLED is exactly "true". Identity comes only from the verified Firebase token. Bodies are capped at 4096 bytes.
 - api/legalIntelligence/matter-access-grants-port.test.ts: 20 tests, all passing. They cover owner-only creation, digest-only storage, verified-recipient-only acceptance, expiry, owner-cannot-accept, revocation, the contract gate, body and method limits, and the flag gate.
 
-Not yet built (gaps before this can be enabled):
-- Delivering the invitation to the recipient. The Node side uses the transactional email outbox; the Cloudflare port returns the raw token to the owner only.
-- An audit-history read route. The events are written by the database; no Cloudflare read path exists yet.
-- Rate limiting on create and accept.
-- The v4 migration and the v2/v3 functions it depends on are still in migrations_pending_approval. Nothing is applied. Applying them needs the isolated staging target and approval.
-- Professional-mode reads on Cloudflare use the existing REVIEWER read path in functions/api/professional-workspace; that path has not been re-verified against this port.
+Added in e154b13:
+- The invitation email is queued through the transactional outbox as kind matter_invitation. The raw token is sealed like an access code and never returned to the owner. If the email cannot be queued, the grant is revoked and the owner gets 503.
+- GET /api/matter-access/matters/{id}/events reads the access log through list_matter_access_events, which scopes OWNER and REVIEWER in the database.
+- Create and accept are rate limited (buckets matterGrantCreate and matterGrantAccept), and both fail closed when the shared store is down.
+
+Still missing before this can be enabled:
+- A frontend page at /invitations that reads the token from the URL fragment and calls accept. Not built.
+- The v4 migration, the event-log migration, and the outbox kind change are all still unapplied in migrations_pending_approval. Applying them needs the isolated staging target and your approval.
+- The Cloudflare port of the event log and outbox has not been run against a database. Unit tests use fakes only.
 
 ## 6. Open items for the owner
 
