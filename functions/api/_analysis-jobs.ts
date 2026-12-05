@@ -7,6 +7,7 @@
  * recovered after a refresh. A failed save is now logged (job id and status only, never report content).
  */
 import { normalizeSupabaseKey } from './_supabase-key';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 export const ANALYSIS_JOBS_BUCKET = 'analysis_jobs';
 
@@ -35,14 +36,14 @@ export async function saveJobState(
   job: { jobId: string; uid: string } & JobState,
   fetcher: typeof fetch = fetch
 ): Promise<boolean> {
-  const key = normalizeSupabaseKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY);
-  if (!env.STAGING_SUPABASE_URL || !key) return false;
+  const key = normalizeSupabaseKey(resolveSupabaseTarget(env).serviceRoleKey);
+  if (!resolveSupabaseTarget(env).url || !key) return false;
   const body: Record<string, unknown> = { jobId: job.jobId, uid: job.uid, status: job.status, updatedAt: Date.now() };
   if (job.status === 'running') Object.assign(body, { currentStage: 'running', percent: job.percent, message: job.message });
   if (job.status === 'completed') Object.assign(body, { currentStage: 'complete', percent: 100, report: job.report });
   if (job.status === 'failed') Object.assign(body, { currentStage: 'failed', percent: 100, error: job.error });
   try {
-    const res = await fetcher(jobObjectUrl(env.STAGING_SUPABASE_URL, job.jobId, 'write'), {
+    const res = await fetcher(jobObjectUrl(resolveSupabaseTarget(env).url, job.jobId, 'write'), {
       method: 'POST',
       headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'x-upsert': 'true' },
       body: JSON.stringify(body),
@@ -68,10 +69,10 @@ export async function claimJobRecord(
   uid: string,
   fetcher: typeof fetch = fetch,
 ): Promise<'claimed' | 'conflict' | 'unavailable'> {
-  const key = normalizeSupabaseKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY);
-  if (!env.STAGING_SUPABASE_URL || !key) return 'unavailable';
+  const key = normalizeSupabaseKey(resolveSupabaseTarget(env).serviceRoleKey);
+  if (!resolveSupabaseTarget(env).url || !key) return 'unavailable';
   try {
-    const res = await fetcher(jobObjectUrl(env.STAGING_SUPABASE_URL, jobId, 'write'), {
+    const res = await fetcher(jobObjectUrl(resolveSupabaseTarget(env).url, jobId, 'write'), {
       method: 'POST',
       headers: { apikey: key, Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'x-upsert': 'false' },
       body: JSON.stringify({ jobId, uid, status: 'running', currentStage: 'running', percent: 5, message: 'Analysis starting.', updatedAt: Date.now() }),
@@ -82,7 +83,7 @@ export async function claimJobRecord(
     // Supabase Storage reports "already exists" as 409, or as 400 with statusCode "409" in the body.
     const body = await res.json().catch(() => null) as { statusCode?: unknown } | null;
     if (res.status !== 409 && String(body?.statusCode) !== '409') return 'unavailable';
-    const existing = await fetcher(jobObjectUrl(env.STAGING_SUPABASE_URL, jobId, 'read'), {
+    const existing = await fetcher(jobObjectUrl(resolveSupabaseTarget(env).url, jobId, 'read'), {
       headers: { apikey: key, Authorization: `Bearer ${key}` },
       redirect: 'manual',
       signal: AbortSignal.timeout(5000),

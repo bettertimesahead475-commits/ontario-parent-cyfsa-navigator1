@@ -19,6 +19,7 @@
  */
 import { CaseError, createRest, resolveActiveAccount, run, type CaseEnv, type Rest } from './_parent-cases';
 import { verifyFirebaseRequest } from './_auth-check';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 export const CASE_DOCUMENT_BUCKET = 'case_documents';
 export const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024;
@@ -36,8 +37,8 @@ export interface ObjectStore {
 }
 
 export function supabaseObjectStore(env: CaseEnv, fetcher: typeof fetch): ObjectStore {
-  const base = env.STAGING_SUPABASE_URL;
-  const key = (env.STAGING_SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  const base = resolveSupabaseTarget(env).url;
+  const key = (resolveSupabaseTarget(env).serviceRoleKey ?? '').trim();
   if (!base || !key) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
   const headers = { apikey: key, Authorization: `Bearer ${key}` };
   const url = (path: string) => new URL(`/storage/v1/object/${CASE_DOCUMENT_BUCKET}/${path}`, base).toString();

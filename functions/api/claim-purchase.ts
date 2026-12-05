@@ -13,6 +13,7 @@ import { RATE_LIMITS, rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse
 import { acquireOnce, appendAudit, rest, safeSegment, type AdminStoreEnv } from './_admin-store';
 import { amountOf, codesOf, notesEmail, PAYMENT_REFERENCE, refundedReferences, type CustomerPayment } from './_customer-payments';
 import { signSessionToken } from './activate-code';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -54,7 +55,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
   if (retryAfter) return rateLimitedResponse(retryAfter);
   const email = identity.emailVerified ? identity.email?.trim().toLowerCase() : '';
   if (!email) return fail(403, 'EMAIL_NOT_VERIFIED', 'Verify your email address before activating a purchase.');
-  if (!env.SESSION_SECRET || !env.STAGING_SUPABASE_URL || !env.STAGING_SUPABASE_SERVICE_ROLE_KEY) {
+  if (!env.SESSION_SECRET || !resolveSupabaseTarget(env).url || !resolveSupabaseTarget(env).serviceRoleKey) {
     return fail(503, 'ACTIVATION_NOT_READY', 'Activation is not available right now.');
   }
 

@@ -8,6 +8,7 @@ import { verifyFirebaseRequest } from '../../_auth-check';
 import { effectiveJob, jobObjectUrl, secretEquals } from '../../_analysis-jobs';
 import { DurableJobStorageError, latestOwnAttempt, loadPersistedReport, readDurableJob } from '../../_durable-analysis-jobs';
 import { apiKeyHygiene, normalizeApiKey } from '../../_supabase-key';
+import { resolveSupabaseTarget } from '../../_supabase-target';
 
 const DEFAULT_HEADERS = {
   'Cache-Control': 'no-store',
@@ -82,7 +83,7 @@ const handleJobStatus = async ({
 
   // New queue jobs use the transactional Postgres ledger for status and ownership. The report
   // remains in the private Storage bucket and is fetched only after checking the owner's UID.
-  if (env?.STAGING_SUPABASE_URL && env?.STAGING_SUPABASE_SERVICE_ROLE_KEY) {
+  if (resolveSupabaseTarget(env).url && resolveSupabaseTarget(env).serviceRoleKey) {
     try {
       let job = await readDurableJob(env, jobId);
       if (job) {
@@ -115,13 +116,13 @@ const handleJobStatus = async ({
       // never the job id, user id, key material, URL or upstream text.
       const storage = error instanceof DurableJobStorageError ? error : null;
       const notConfigured = Boolean(storage && /not configured/i.test(storage.message));
-      const hygiene = apiKeyHygiene(env?.STAGING_SUPABASE_SERVICE_ROLE_KEY);
+      const hygiene = apiKeyHygiene(resolveSupabaseTarget(env).serviceRoleKey);
       console.error('[JOB_STATUS_UNAVAILABLE]', JSON.stringify({
         errorClass: error instanceof Error ? error.name : 'unknown',
         storageStatus: storage?.status ?? null,
         storageRetryable: storage?.retryable ?? null,
         notConfigured,
-        configuredKey: { present: Boolean(env?.STAGING_SUPABASE_SERVICE_ROLE_KEY), usableLength: normalizeApiKey(env?.STAGING_SUPABASE_SERVICE_ROLE_KEY)?.length ?? 0, ...hygiene },
+        configuredKey: { present: Boolean(resolveSupabaseTarget(env).serviceRoleKey), usableLength: normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey)?.length ?? 0, ...hygiene },
       }));
       // A missing or unusable credential will not fix itself by polling; tell the client to stop.
       const retryable = !notConfigured && (storage?.retryable ?? true);
@@ -133,8 +134,8 @@ const handleJobStatus = async ({
   }
 
   // 2. Fetch durable job from Supabase Storage if configured
-  const supabaseUrl = env?.STAGING_SUPABASE_URL;
-  const supabaseKey = normalizeApiKey(env?.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? normalizeApiKey(env?.STAGING_SUPABASE_READ_KEY);
+  const supabaseUrl = resolveSupabaseTarget(env).url;
+  const supabaseKey = normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? normalizeApiKey(resolveSupabaseTarget(env).readKey);
   if (supabaseUrl && supabaseKey) {
     try {
       const res = await fetch(jobObjectUrl(supabaseUrl, jobId, 'read'), {

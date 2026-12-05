@@ -12,6 +12,7 @@ import { verifyFirebaseRequest } from './_auth-check';
 import { normalizeApiKey } from './_supabase-key';
 import { RATE_LIMITS, rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse } from './_rate-limit';
 import { trimCharacters } from '../../shared/linearText';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 const DEFAULT_HEADERS = {
   'Cache-Control': 'no-store',
@@ -95,7 +96,7 @@ export const onRequestPost = async ({
     );
   }
 
-  if (!env.STAGING_SUPABASE_URL || !env.STAGING_SUPABASE_SERVICE_ROLE_KEY) {
+  if (!resolveSupabaseTarget(env).url || !resolveSupabaseTarget(env).serviceRoleKey) {
     return Response.json(
       { error: 'Activation service is not configured.', code: 'ACTIVATION_NOT_READY' },
       { status: 503, headers: DEFAULT_HEADERS }
@@ -150,14 +151,14 @@ export const onRequestPost = async ({
   }
 
   // ATOMIC RPC: Call PostgreSQL stored procedure redeem_access_code_atomic
-  const rpcUrl = new URL('/rest/v1/rpc/redeem_access_code_atomic', env.STAGING_SUPABASE_URL);
+  const rpcUrl = new URL('/rest/v1/rpc/redeem_access_code_atomic', resolveSupabaseTarget(env).url);
 
   try {
     const rpcRes = await fetch(rpcUrl.toString(), {
       method: 'POST',
       headers: {
-        apikey: (normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? ''),
-        Authorization: `Bearer ${(normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '')}`,
+        apikey: (normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? ''),
+        Authorization: `Bearer ${(normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? '')}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
@@ -238,11 +239,11 @@ async function readCodePurchase(env: Env, normalizedCode: string): Promise<{ ema
   try {
     const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalizedCode));
     const hash = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
-    const url = new URL('/rest/v1/access_codes', env.STAGING_SUPABASE_URL);
+    const url = new URL('/rest/v1/access_codes', resolveSupabaseTarget(env).url);
     url.searchParams.set('select', 'email,reference_number');
     url.searchParams.set('code_hash', 'eq.' + hash);
     url.searchParams.set('limit', '1');
-    const key = normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '';
+    const key = normalizeApiKey(resolveSupabaseTarget(env).serviceRoleKey) ?? '';
     const res = await fetch(url.toString(), { headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(5000) });
     if (!res.ok) return 'unavailable';
     const rows = await res.json() as Array<{ email: string | null; reference_number: string | null }>;

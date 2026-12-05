@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
-import { resolveSupabaseTarget, withResolvedSupabaseTarget, supabaseEnvironment, PRODUCTION_SUPABASE_ORIGIN, STAGING_SUPABASE_ORIGIN } from '../functions/api/_supabase-target';
+import { readFileSync, readdirSync } from 'node:fs';
+import { resolveSupabaseTarget, supabaseEnvironment, PRODUCTION_SUPABASE_ORIGIN, STAGING_SUPABASE_ORIGIN } from '../functions/api/_supabase-target';
 import { createStagingCreditRpc } from '../functions/api/_staging-credit-rpc';
 import { readCounter } from '../functions/api/_free-trial';
 import { onRequestGet } from '../functions/api/_supabase-reachability';
@@ -37,17 +37,20 @@ describe('per-environment Supabase target', () => {
   it('never falls back to staging credentials when production values are missing', () => {
     const target = resolveSupabaseTarget({ APP_ENVIRONMENT: 'production', STAGING_SUPABASE_URL: STAGING_URL, STAGING_SUPABASE_SERVICE_ROLE_KEY: STAGING_KEY });
     expect(target).toEqual({ environment: 'production', url: undefined, serviceRoleKey: undefined });
-    const scoped = withResolvedSupabaseTarget({ APP_ENVIRONMENT: 'production', STAGING_SUPABASE_URL: STAGING_URL, STAGING_SUPABASE_SERVICE_ROLE_KEY: STAGING_KEY });
-    expect(scoped.STAGING_SUPABASE_URL).toBeUndefined();
-    expect(scoped.STAGING_SUPABASE_SERVICE_ROLE_KEY).toBeUndefined();
   });
 
-  it('withResolvedSupabaseTarget maps the production pair for downstream readers and leaves staging unchanged', () => {
-    const prod = withResolvedSupabaseTarget({ ...both, APP_ENVIRONMENT: 'production' });
-    expect(prod.STAGING_SUPABASE_URL).toBe(PROD_URL);
-    expect(prod.STAGING_SUPABASE_SERVICE_ROLE_KEY).toBe(PROD_KEY);
-    const staging = withResolvedSupabaseTarget({ ...both });
-    expect(staging).toEqual({ ...both });
+  it('resolves the read key per environment and keeps staging unchanged', () => {
+    expect(resolveSupabaseTarget({ ...both, APP_ENVIRONMENT: 'production', PRODUCTION_SUPABASE_READ_KEY: 'prod-read' }).readKey).toBe('prod-read');
+    expect(resolveSupabaseTarget({ ...both, APP_ENVIRONMENT: 'production' }).readKey).toBeUndefined();
+    expect(resolveSupabaseTarget({ ...both, STAGING_SUPABASE_READ_KEY: 'stg-read' }).readKey).toBe('stg-read');
+  });
+
+  it('no function source reads STAGING_SUPABASE_* directly outside the resolver', () => {
+    const files = readdirSync(new URL('../functions/', import.meta.url), { recursive: true }) as string[];
+    const offenders = files
+      .filter(f => f.endsWith('.ts') && !f.includes('.test.') && !f.endsWith('_supabase-target.ts'))
+      .filter(f => /\benv\??\.(STAGING|PRODUCTION)_SUPABASE_/.test(readFileSync(new URL(`../functions/${f}`, import.meta.url), 'utf8')));
+    expect(offenders).toEqual([]);
   });
 
   it('credit RPC transport calls the production project only in production', async () => {
