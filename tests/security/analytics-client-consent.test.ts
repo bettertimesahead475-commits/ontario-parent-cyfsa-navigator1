@@ -1,0 +1,85 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+class MemoryStorage {
+  private data = new Map<string, string>();
+  getItem(k: string) { return this.data.has(k) ? this.data.get(k)! : null; }
+  setItem(k: string, v: string) { this.data.set(k, String(v)); }
+  removeItem(k: string) { this.data.delete(k); }
+}
+
+function installBrowser(pathname = '/pricing', search = '') {
+  const localStorage = new MemoryStorage();
+  const sendBeacon = vi.fn(() => true);
+  const fetchSpy = vi.fn(() => Promise.resolve(new Response(null, { status: 204 })));
+  vi.stubGlobal('window', { localStorage, location: { pathname, search } });
+  vi.stubGlobal('navigator', { sendBeacon });
+  vi.stubGlobal('fetch', fetchSpy);
+  return { localStorage, sendBeacon, fetchSpy };
+}
+
+describe('browser analytics client', () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  });
+
+  it('sends nothing when the build flag is off, even with consent', async () => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'false');
+    const { localStorage, sendBeacon } = installBrowser();
+    const mod = await import('../../src/lib/analytics');
+    localStorage.setItem('cyfsa_analytics_consent', 'granted');
+    mod.trackEvent('page_view');
+    expect(sendBeacon).not.toHaveBeenCalled();
+  });
+
+  it('sends nothing without consent, even when the build flag is on', async () => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    const { sendBeacon } = installBrowser();
+    const mod = await import('../../src/lib/analytics');
+    mod.trackEvent('page_view');
+    expect(mod.hasAnalyticsConsent()).toBe(false);
+    expect(sendBeacon).not.toHaveBeenCalled();
+  });
+
+  it('sends one sanitized event with path only and no query string once consent is granted', async () => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    const { sendBeacon } = installBrowser('/document-analyzer', '?file=affidavit.pdf');
+    const mod = await import('../../src/lib/analytics');
+    mod.setAnalyticsConsent(true);
+    mod.trackEvent('analysis_completed');
+    expect(sendBeacon).toHaveBeenCalledTimes(1);
+    const blob = (sendBeacon.mock.calls[0] as unknown as [string, Blob])[1];
+    const body = JSON.parse(await blob.text());
+    expect(body).toEqual({ event: 'analysis_completed', path: '/document-analyzer' });
+  });
+
+  it('keeps first-touch attribution and attaches it to later events', async () => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    const env = installBrowser('/', '?utm_source=facebook&utm_campaign=spring');
+    const mod = await import('../../src/lib/analytics');
+    mod.setAnalyticsConsent(true);
+    mod.captureFirstTouch('?utm_source=facebook&utm_campaign=spring');
+    mod.captureFirstTouch('?utm_source=tiktok&utm_campaign=later');
+    mod.trackEvent('signup_completed', { pathname: '/signup' });
+    const blob = (env.sendBeacon.mock.calls[0] as unknown as [string, Blob])[1];
+    const body = JSON.parse(await blob.text());
+    expect(body.attribution).toEqual({ utm_source: 'facebook', utm_campaign: 'spring' });
+    expect(body.path).toBe('/signup');
+  });
+
+  it('withdrawing consent erases stored attribution and stops sending', async () => {
+    vi.stubEnv('VITE_ANALYTICS_ENABLED', 'true');
+    const { localStorage, sendBeacon } = installBrowser();
+    const mod = await import('../../src/lib/analytics');
+    mod.setAnalyticsConsent(true);
+    mod.captureFirstTouch('?utm_source=youtube');
+    expect(localStorage.getItem('cyfsa_first_touch')).not.toBeNull();
+    mod.setAnalyticsConsent(false);
+    expect(localStorage.getItem('cyfsa_first_touch')).toBeNull();
+    mod.trackEvent('page_view');
+    expect(sendBeacon).not.toHaveBeenCalled();
+  });
+});
