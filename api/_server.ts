@@ -109,7 +109,7 @@ function getAnthropicClient(): Anthropic {
   if (anthropicClient) return anthropicClient;
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey || !apiKey.trim()) {
-    throw new Error("ANTHROPIC_API_KEY environment variable is not configured. Add the Claude API key in Vercel project environment variables and redeploy.");
+    throw new Error("ANTHROPIC_API_KEY environment variable is not configured. Add the Claude API key to the hosting platform's environment variables and redeploy.");
   }
   anthropicClient = new Anthropic({ apiKey, maxRetries: 1 });
   return anthropicClient;
@@ -1085,7 +1085,7 @@ For any other section number, including s.70, s.81, and CLRA s.8(1), say the gen
       }
       const refreshToken = await exchangeGmailAuthCode(code);
       res.type("text/plain").send(
-        `Success. Copy everything between the quotes below into Vercel -> Project -> Settings -> Environment Variables -> GMAIL_REFRESH_TOKEN, then redeploy:\n\n"${refreshToken}"\n\nThis token is shown only once and is not stored anywhere by this server.`
+        `Success. Copy everything between the quotes below into the hosting platform's environment variables as GMAIL_REFRESH_TOKEN, then redeploy:\n\n"${refreshToken}"\n\nThis token is shown only once and is not stored anywhere by this server.`
       );
     } catch (err: any) {
       console.error("[/api/admin/gmail-callback]", err);
@@ -1134,7 +1134,7 @@ For any other section number, including s.70, s.81, and CLRA s.8(1), say the gen
 
   // API 1f: Runs the actual payment-detection scan. Callable two ways:
   //   - Manually, with header x-admin-secret: <ADMIN_SECRET>
-  //   - By a Vercel Cron job, which Vercel automatically calls with
+  //   - By a scheduled cron job, which the platform calls with
   //     Authorization: Bearer <CRON_SECRET> when CRON_SECRET is set - see
   //     vercel.json's `crons` entry.
   app.get("/api/admin/check-payments", async (req: Request, res: Response) => {

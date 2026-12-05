@@ -265,7 +265,7 @@ export function getSupabase(): SupabaseClient {
   if (!url || !key) {
     throw Object.assign(
       new Error(
-        "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY or integration sb_secret_*_SERVICE_ROLE_KEY) are not configured. Set them in Vercel → Project → Settings → Environment Variables, then redeploy."
+        "SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY (or SUPABASE_SERVICE_KEY or integration sb_secret_*_SERVICE_ROLE_KEY) are not configured. Set them in the hosting platform's environment variables, then redeploy."
       ),
       { statusCode: 503 }
     );
