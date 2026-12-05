@@ -100,6 +100,7 @@ describe("LegalChatPanel", () => {
     let chatAttempts = 0;
     vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
       if (url.startsWith("/api/v2/legal-chat-history")) return json({ sessions: [] });
+      if (url === "/api/workspace/cases") return json({ items: [] });
       chatAttempts += 1;
       return chatAttempts === 1 ? json({ error: "ENGINE_ERROR" }, 500) : json(answer());
     });
@@ -173,5 +174,30 @@ describe("LegalChatPanel", () => {
     expect(vi.mocked(apiModule.apiFetch).mock.calls.some((c) => (c[1] as RequestInit | undefined)?.method === "DELETE")).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: /confirm delete/i }));
     expect(await screen.findByText(/could not be deleted/i)).toBeTruthy();
+  });
+
+  it("sends the selected case and starts a new conversation when the case changes", async () => {
+    const CASE = "33333333-3333-4333-8333-333333333333";
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string) => {
+      if (url === "/api/workspace/cases") return json({ items: [{ id: CASE, title: "My case" }], next: null });
+      if (url.startsWith("/api/v2/legal-chat-history")) return json({ sessions: [] });
+      return json(answer());
+    });
+    render(<LegalChatPanel />);
+    const select = await screen.findByLabelText(/^case$/i);
+    await screen.findByRole("option", { name: "My case" });
+    fireEvent.change(select, { target: { value: CASE } });
+    ask("About this case");
+    await screen.findByText("Detailed written answer.");
+    expect(JSON.parse(String(chatCalls()[0][1]?.body)).case_id).toBe(CASE);
+    ask("Follow-up");
+    await waitFor(() => expect(chatCalls().length).toBe(2));
+    expect(JSON.parse(String(chatCalls()[1][1]?.body)).session_id).toBe(SESSION);
+    fireEvent.change(select, { target: { value: "" } });
+    ask("General again");
+    await waitFor(() => expect(chatCalls().length).toBe(3));
+    const general = JSON.parse(String(chatCalls()[2][1]?.body));
+    expect(general.case_id).toBeUndefined();
+    expect(general.session_id).toBeUndefined();
   });
 });

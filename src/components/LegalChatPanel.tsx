@@ -85,6 +85,8 @@ export default function LegalChatPanel() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const controllerRef = useRef<AbortController | null>(null);
+  const [caseId, setCaseId] = useState<string>("");
+  const [cases, setCases] = useState<Array<{ id: string; title: string }>>([]);
   const [sessions, setSessions] = useState<HistorySession[]>([]);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
@@ -103,7 +105,28 @@ export default function LegalChatPanel() {
     }
   };
 
-  useEffect(() => { void loadSessions(); }, []);
+  useEffect(() => {
+    void loadSessions();
+    void (async () => {
+      try {
+        const res = await apiFetch("/api/workspace/cases");
+        const body = await res.json().catch(() => null);
+        if (res.ok && Array.isArray(body?.items)) {
+          setCases(body.items.map((c: any) => ({ id: String(c.id), title: String(c.title || "Untitled case") })));
+        }
+      } catch {
+        /* Cases are optional: the assistant still answers general questions without one. */
+      }
+    })();
+  }, []);
+
+  const chooseCase = (value: string) => {
+    // A conversation belongs to one case, so changing the case starts a new conversation.
+    controllerRef.current?.abort();
+    setCaseId(value);
+    setSessionId(null);
+    setPhase({ kind: "idle" });
+  };
 
   const openSession = async (id: string) => {
     try {
@@ -147,7 +170,7 @@ export default function LegalChatPanel() {
       const res = await apiFetch("/api/v2/legal-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ query: question, mode, ...(session ? { session_id: session } : {}) }),
+        body: JSON.stringify({ query: question, mode, ...(session ? { session_id: session } : {}), ...(caseId ? { case_id: caseId } : {}) }),
         signal: controller.signal,
       });
       const body = await res.json().catch(() => null);
@@ -217,6 +240,17 @@ export default function LegalChatPanel() {
       </div>
 
       <form onSubmit={submit} className="mt-6 space-y-3" aria-label="Ask a question">
+        <div>
+          <label htmlFor="legal-chat-case" className="block text-sm font-medium text-slate-700">Case</label>
+          <select id="legal-chat-case" value={caseId} onChange={(e) => chooseCase(e.target.value)}
+            className="mt-1 min-h-11 w-full rounded-md border border-slate-300 bg-white px-3 py-2">
+            <option value="">General question (no case)</option>
+            {cases.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+          </select>
+          <p className="mt-1 text-xs text-slate-500">
+            With a case selected, answers use that case's saved documents and analysis.
+          </p>
+        </div>
         <div>
           <label htmlFor="legal-chat-mode" className="block text-sm font-medium text-slate-700">Answer type</label>
           <select id="legal-chat-mode" value={mode} onChange={(e) => setMode(e.target.value)}

@@ -31,7 +31,7 @@ export const NATIVE_API_ROUTES: Record<string, readonly string[]> = {
   '/api/v2/legal-chat': ['ALL'],
   '/api/v2/legal-chat-history': ['ALL'],
   '/api/document-reanalysis': ['ALL'],
-  '/api/workspace/cases': ['POST'],
+  '/api/workspace/cases': ['GET', 'POST'],
 };
 
 /** Allowed methods for a native route path (ignoring a trailing slash), or null when not native. */
