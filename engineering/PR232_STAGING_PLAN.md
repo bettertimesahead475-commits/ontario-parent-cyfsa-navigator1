@@ -13,9 +13,13 @@ Apply order, each with its own `.down.sql`:
 | 2 | create_navigator_matters_foundation.sql | navigator_matters, navigator_matter_members | accounts |
 | 3 | create_navigator_case_items.sql | navigator_case_documents, navigator_case_items, navigator_case_analysis_syncs | matters, accounts |
 | 4 | create_navigator_document_analysis_versions.sql | navigator_document_analysis_versions (append-only, request_id unique, RLS on, no anon/authenticated grants) | accounts |
+| 5 | create_legal_chatbot_tables.sql | chatbot_sessions, chatbot_messages, chatbot_usage_metrics (persistent case-aware conversations) | accounts; chatbot_messages and usage reference sessions |
+
+Rollback for step 5: create_legal_chatbot_tables_rollback.sql (draft, not applied). It drops only the three chatbot tables and touches no case, analyzer, payment or access table. Like the others, it loses data and needs a backup first.
 
 Notes:
 - Step 4 has no foreign key to navigator_case_documents. document_id is a plain uuid, so a document delete cannot cascade into version history. This is intentional: versions are kept.
+- Step 5 (chatbot tables) must run after step 1, because sessions reference the account. It is independent of the case tables.
 - Step 3 is also the schema for PR #243 (the case-workspace branch). Do not apply it twice. Confirm which copy the live file is before applying.
 - The reanalysis loader (functions/api/_reanalysis-adapters.ts) reads navigator_case_documents, so it cannot run before step 3.
 - I have not confirmed that accounts and navigator_matters already exist in staging. The applied migrations directory does not create them. Verify this first, with a read-only list_tables query on the staging project only.
@@ -33,7 +37,7 @@ Notes:
 2. Credentials verified for the chosen target, with a service role key that is not the production key.
 3. D1 cyfsa-legal-kb-staging: schema present, counts zero. Do not seed or bind until gate 1 passes.
 4. Flags stay off: DOCUMENT_REANALYSIS_ENABLED, LEGAL_CHAT_ENABLED, LEGAL_CHAT_STORE_CONFIRMED, LEGAL_CHAT_LLM_ENABLED.
-5. Paid LLM stays off until the owner approves the $5-capped run.
+5. Paid LLM stays off. The owner approves a specific run. The code cap of $5 is a ceiling enforced in code, not the amount being spent. The run requested is up to $0.25 (worst case $0.22 with one retry on every call).
 
 ## 4. PRs #242 and #243
 
@@ -58,4 +62,4 @@ Status: design only. Building it adds two new tables and changes access control,
 1. Choose the isolated staging Supabase target. Until one is confirmed, no migration runs.
 2. Approve applying migrations 1 to 4 to that target, after a backup.
 3. Approve or change the invitation design in section 5 before I build it.
-4. Approve the $5-capped LLM run separately. It is not part of this plan.
+4. Approve the live LLM run separately: up to $0.25 worst case, inside a $5 code-enforced cap. It is not part of this plan.
