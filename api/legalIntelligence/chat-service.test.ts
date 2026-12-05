@@ -248,3 +248,83 @@ describe('handleLegalChat: sessions, persistence and usage', () => {
     expect(userMsg?.promptInjectionDetected).toBe((r.body.analysis as { prompt_injection_detected: boolean }).prompt_injection_detected);
   });
 });
+
+describe('handleLegalChat: professional mode and invited reviewers', () => {
+  // An invited reviewer reads the owner's matter through an accepted, unrevoked grant.
+  const invitedSnapshot: CaseSnapshot = { ...ownedByAlice, ownerId: 'uid-owner', accessedAs: 'INVITED_REVIEWER' };
+  const reviewerDeps = (reviewer: boolean | Error, cases = new Map<string, CaseSnapshot>([[CASE_ID, invitedSnapshot]])) =>
+    deps({
+      isMatterReviewer: async () => {
+        if (reviewer instanceof Error) throw reviewer;
+        return reviewer;
+      },
+    }, cases);
+
+  it('refuses professional mode without a case, before any read or write', async () => {
+    const d = reviewerDeps(true);
+    const r = await handleLegalChat(ALICE, { query: 'q', audience: 'professional' }, d);
+    expect(r.status).toBe(403);
+    expect(r.body).toEqual({ error: 'PROFESSIONAL_MODE_REQUIRES_CASE' });
+    expect(d.cases.calls).toHaveLength(0);
+    expect(d.store.messages).toHaveLength(0);
+  });
+
+  it('refuses professional mode for a caller who is not a reviewer of the case', async () => {
+    const d = reviewerDeps(false);
+    const r = await handleLegalChat(ALICE, { query: 'q', case_id: CASE_ID, audience: 'professional' }, d);
+    expect(r.status).toBe(403);
+    expect(r.body).toEqual({ error: 'PROFESSIONAL_MODE_REQUIRES_REVIEWER' });
+    expect(JSON.stringify(r.body)).not.toContain('Notice timing');
+    expect(d.store.messages).toHaveLength(0);
+  });
+
+  it('fails closed when the reviewer check is unavailable', async () => {
+    const d = reviewerDeps(new Error('db down'));
+    const r = await handleLegalChat(ALICE, { query: 'q', case_id: CASE_ID, audience: 'professional' }, d);
+    expect(r.status).toBe(503);
+    expect(r.body).toEqual({ error: 'REVIEWER_CHECK_UNAVAILABLE' });
+    expect(d.store.messages).toHaveLength(0);
+  });
+
+  it('refuses professional mode when no reviewer check is wired', async () => {
+    const d = deps({}, new Map([[CASE_ID, invitedSnapshot]]));
+    const r = await handleLegalChat(ALICE, { query: 'q', case_id: CASE_ID, audience: 'professional' }, d);
+    expect(r.status).toBe(403);
+  });
+
+  it('gives a verified reviewer the professional view for an invited case', async () => {
+    const d = reviewerDeps(true);
+    const r = await handleLegalChat(ALICE, { query: 'What does the notice timing mean?', case_id: CASE_ID, audience: 'professional' }, d);
+    expect(r.status).toBe(200);
+    expect(r.body.analysis).toHaveProperty('professional_legal_view');
+    expect(r.body.case_context).toMatchObject({ case_id: CASE_ID });
+  });
+
+  it('does not let a reviewer read an invited case as a parent', async () => {
+    const d = reviewerDeps(true);
+    const r = await handleLegalChat(ALICE, { query: 'q', case_id: CASE_ID, audience: 'parent' }, d);
+    expect(r.status).toBe(404);
+    expect(JSON.stringify(r.body)).not.toContain('Notice timing');
+    expect(d.store.messages).toHaveLength(0);
+  });
+
+  it('does not let a reviewer read an invited case without asking for the audience', async () => {
+    const d = reviewerDeps(true);
+    const r = await handleLegalChat(ALICE, { query: 'q', case_id: CASE_ID }, d);
+    expect(r.status).toBe(404);
+  });
+
+  it('withholds the professional view from a parent even when the case is the owner\'s own', async () => {
+    const d = reviewerDeps(true, new Map([[CASE_ID, ownedByAlice]]));
+    const r = await handleLegalChat(ALICE, { query: 'q', case_id: CASE_ID, audience: 'parent' }, d);
+    expect(r.status).toBe(200);
+    expect(r.body.analysis).not.toHaveProperty('professional_legal_view');
+  });
+
+  it('rejects an unknown audience value', async () => {
+    const d = reviewerDeps(true);
+    const r = await handleLegalChat(ALICE, { query: 'q', case_id: CASE_ID, audience: 'admin' }, d);
+    expect(r.status).toBe(400);
+    expect(d.store.messages).toHaveLength(0);
+  });
+});

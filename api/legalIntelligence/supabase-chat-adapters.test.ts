@@ -74,10 +74,41 @@ describe('createSupabaseCaseProvider', () => {
     expect(calls[0].path).toContain(`id=eq.${CASE}`);
   });
 
-  it('returns null when no matter is owned by the caller, and reads nothing else', async () => {
-    const { rest, calls } = fakeRest([[]]);
+  it('returns null for a caller with neither ownership nor an accepted grant, and reads no case data', async () => {
+    // owner lookup: none; candidate lookup: none. No document, item or assessment is read.
+    const { rest, calls } = fakeRest([[], []]);
     expect(await createSupabaseCaseProvider(rest).getCase(CASE, { uid: 'uid-b' })).toBeNull();
-    expect(calls).toHaveLength(1);
+    expect(calls).toHaveLength(2);
+    expect(calls.some((c) => c.path.includes('navigator_case_documents') || c.path.includes('navigator_case_items'))).toBe(false);
+  });
+
+  it('lets an invited reviewer with an accepted, unrevoked grant read the case, marked as a reviewer read', async () => {
+    const REVIEWER_ACCOUNT = '66666666-6666-4666-8666-666666666666';
+    const OWNER_ACCOUNT = '55555555-5555-4555-8555-555555555555';
+    const { rest } = fakeRest([
+      [],                                                                                   // owner lookup
+      [{ id: CASE, account_id: OWNER_ACCOUNT, accounts: { firebase_uid: 'uid-owner' } }],   // candidate matter
+      [{ id: REVIEWER_ACCOUNT, status: 'active' }],                                         // caller account
+      [{ role: 'REVIEWER' }],                                                               // membership
+      [{ id: 'grant-1' }],                                                                  // accepted, unrevoked grant
+      [], [], [],                                                                           // documents, items, assessments
+    ]);
+    const snap = await createSupabaseCaseProvider(rest).getCase(CASE, { uid: 'uid-reviewer' });
+    expect(snap?.accessedAs).toBe('INVITED_REVIEWER');
+    expect(snap?.ownerId).toBe('uid-owner');
+  });
+
+  it('refuses a reviewer whose grant is no longer accepted or active', async () => {
+    const REVIEWER_ACCOUNT = '66666666-6666-4666-8666-666666666666';
+    const OWNER_ACCOUNT = '55555555-5555-4555-8555-555555555555';
+    const { rest } = fakeRest([
+      [],
+      [{ id: CASE, account_id: OWNER_ACCOUNT, accounts: { firebase_uid: 'uid-owner' } }],
+      [{ id: REVIEWER_ACCOUNT, status: 'active' }],
+      [{ role: 'REVIEWER' }],
+      [],                                                                                   // no accepted, unrevoked grant
+    ]);
+    expect(await createSupabaseCaseProvider(rest).getCase(CASE, { uid: 'uid-reviewer' })).toBeNull();
   });
 
   it('returns null for a malformed case id without querying', async () => {

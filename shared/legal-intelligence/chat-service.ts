@@ -25,6 +25,7 @@ import {
   type ReasoningInputs,
 } from './engine';
 import { validateCaseAccess } from './evidence';
+import { resolveResponseAudience, ResponseAudience } from './response-audience';
 import {
   buildAssistantUserMessage,
   guardNarrative,
@@ -89,6 +90,8 @@ export interface CaseSnapshot {
   readonly ownerId: string;
   readonly documentText: string | null;
   readonly analyzerFindings: ReadonlyArray<CaseFinding>;
+  /** OWNER, or INVITED_REVIEWER when the caller reads through an accepted, unrevoked grant. Reviewer reads are professional only. */
+  readonly accessedAs?: 'OWNER' | 'INVITED_REVIEWER';
 }
 
 /** Read-only access to case data. Implementations must not write. */
@@ -132,6 +135,8 @@ export interface LegalChatDeps {
   store: ChatbotStore;
   /** Optional. Absent means the deterministic engine answer only. */
   model?: LegalModel;
+  /** Professional mode gate: true only for a verified reviewer of this matter, checked on every request. */
+  isMatterReviewer?: (uid: string, matterId: string) => Promise<boolean>;
   /** Overall deadline for the model call, including waiting. Defaults to MODEL_TIMEOUT_MS. */
   modelTimeoutMs?: number;
 }
@@ -157,7 +162,7 @@ export interface LegalChatResult {
 }
 
 type Validated =
-  | { ok: true; value: { query: string; mode: OperatingMode | undefined; stage: ProceduralStage | undefined; eventDate: string | null; caseId: string | null; sessionId: string | null; clientDocument: string | null } }
+  | { ok: true; value: { query: string; mode: OperatingMode | undefined; stage: ProceduralStage | undefined; eventDate: string | null; caseId: string | null; sessionId: string | null; clientDocument: string | null; audience: string | undefined } }
   | { ok: false; message: string };
 
 const MODES = new Set<string>(Object.values(OperatingMode));
@@ -215,7 +220,13 @@ function validateBody(raw: unknown): Validated {
     return { ok: false, message: 'Send either case_id (its stored document is used) or document_text, not both.' };
   }
 
-  return { ok: true, value: { query, mode, stage, eventDate, caseId, sessionId, clientDocument } };
+  let audience: string | undefined;
+  if (r.audience !== undefined && r.audience !== null) {
+    if (r.audience !== 'parent' && r.audience !== 'professional') return { ok: false, message: 'audience must be parent or professional.' };
+    audience = r.audience;
+  }
+
+  return { ok: true, value: { query, mode, stage, eventDate, caseId, sessionId, clientDocument, audience } };
 }
 
 function titleFrom(query: string): string {
@@ -245,6 +256,21 @@ export async function handleLegalChat(
   if (parsed.ok === false) return { status: 400, body: { error: 'INVALID_REQUEST', message: parsed.message } };
   const v = parsed.value;
 
+  // Professional mode is decided on every request: a verified reviewer of the named case, never a default.
+  let audience: ResponseAudience = ResponseAudience.PARENT;
+  if (v.audience === ResponseAudience.PROFESSIONAL) {
+    if (!v.caseId) return { status: 403, body: { error: 'PROFESSIONAL_MODE_REQUIRES_CASE' } };
+    let reviewer = false;
+    try {
+      reviewer = deps.isMatterReviewer ? (await deps.isMatterReviewer(auth.uid, v.caseId)) === true : false;
+    } catch {
+      return { status: 503, body: { error: 'REVIEWER_CHECK_UNAVAILABLE' } };
+    }
+    const decision = resolveResponseAudience(v.audience, reviewer);
+    if (decision.ok === false) return { status: 403, body: { error: decision.reason } };
+    audience = decision.audience;
+  }
+
   // Load the case first, so an unauthorized case cannot reveal anything through later steps.
   let documentText: string | null = v.clientDocument;
   let analyzerFindings: CaseSnapshot['analyzerFindings'] = [];
@@ -256,7 +282,8 @@ export async function handleLegalChat(
     } catch {
       return { status: 503, body: { error: 'CASE_SOURCE_UNAVAILABLE' } };
     }
-    if (!snapshot || !validateCaseAccess(auth.uid, snapshot.ownerId, snapshot.id)) return NOT_FOUND;
+    const reviewerRead = snapshot?.accessedAs === 'INVITED_REVIEWER' && audience === ResponseAudience.PROFESSIONAL;
+    if (!snapshot || !(validateCaseAccess(auth.uid, snapshot.ownerId, snapshot.id) || reviewerRead)) return NOT_FOUND;
     caseId = snapshot.id;
     documentText = snapshot.documentText;
     analyzerFindings = snapshot.analyzerFindings;
@@ -359,7 +386,7 @@ export async function handleLegalChat(
       session_id: session.id,
       // Default-deny: the professional view is withheld from every response until the reviewer gate for professional
       // mode is decided (response-audience.ts). Parents never receive it through this route.
-      analysis: withoutProfessionalView(response),
+      analysis: audience === ResponseAudience.PROFESSIONAL ? response : withoutProfessionalView(response),
       narrative,
       disclaimer: LEGAL_DISCLAIMER,
       case_context: caseId
