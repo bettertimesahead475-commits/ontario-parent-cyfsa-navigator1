@@ -27,6 +27,11 @@
 
 ## Permanent infrastructure directive (2026-11-26)
 
+- CYFSA Navigator (https://cyfsanavigator.com) is the only authorized production application. Never modify or deploy Navigator One.
+- Work autonomously on development branches and Cloudflare staging: coding, testing, pull requests.
+- Never merge into `main`, deploy to production, or apply production database migrations without the owner's explicit approval.
+- Preserve the Supabase and Firebase integrations, analyzer behaviour, access controls, AI provider integrations and payment logic.
+- Verify current production routing before disconnecting any legacy infrastructure, so service is not interrupted.
 - Cloudflare is the designated production and staging infrastructure. Production domain: https://cyfsanavigator.com.
   Cloudflare Pages project: `cyfsa-navigator-git-staging`.
 - Vercel is obsolete and is NOT an authorized deployment platform. Do not repair, reactivate, fund, configure or deploy
