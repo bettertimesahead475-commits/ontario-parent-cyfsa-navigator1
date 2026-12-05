@@ -33,6 +33,13 @@ function storage(): Storage | null {
   }
 }
 
+/** Local, preview and staging hosts are never customer traffic. Production is cyfsanavigator.com only. */
+export function isNonProductionHost(hostname: string | null | undefined): boolean {
+  if (!hostname) return true;
+  const h = hostname.toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '[::1]' || h.endsWith('.pages.dev') || h.endsWith('.workers.dev') || h.endsWith('.local');
+}
+
 export function isAnalyticsBuildEnabled(): boolean {
   return import.meta.env.VITE_ANALYTICS_ENABLED === 'true';
 }
@@ -88,6 +95,7 @@ function readStoredAttribution(): Attribution | undefined {
 /** Stores the first campaign that brought this browser to the site. Later visits never overwrite it. */
 export function captureFirstTouch(search: string = typeof window !== 'undefined' ? window.location.search : ''): void {
   if (!isAnalyticsBuildEnabled() || isInternalAnalyticsExcluded() || !hasAnalyticsConsent()) return;
+  if (typeof window !== 'undefined' && isNonProductionHost(window.location.hostname)) return;
   const incoming = parseAttribution(search);
   if (!incoming) return;
   const merged = mergeFirstTouch(readStoredAttribution(), incoming);
@@ -102,7 +110,7 @@ export function trackEvent(event: AnalyticsEventName, options: { pathname?: stri
   // Fire-and-forget: every failure is swallowed so a user flow can never depend on analytics.
   try {
     if (!isAnalyticsBuildEnabled() || isInternalAnalyticsExcluded() || !hasAnalyticsConsent()) return;
-    if (typeof window === 'undefined') return;
+    if (typeof window === 'undefined' || isNonProductionHost(window.location.hostname)) return;
 
     const payload = sanitizeAnalyticsEvent({
       event,

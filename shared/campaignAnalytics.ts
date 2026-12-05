@@ -19,6 +19,7 @@
 export const ANALYTICS_EVENTS = [
   'page_view',
   'analysis_completed',
+  'analysis_failed',
   'signup_completed',
   'purchase_completed',
 ] as const;

@@ -183,16 +183,16 @@ describe('POST /api/analytics-event', () => {
 
  describe('production analytics isolation', () => {
   it.each([{}, { ANALYTICS_ENABLED: 'true' }, { ...productionEnv, APP_ENVIRONMENT: 'staging' }, { ...productionEnv, ANALYTICS_ENABLED: 'false' }])('drops events without explicit production opt-in: %j', async (flags) => {
-    const writeDataPoint = vi.fn();
-    const res = await onRequestPost({ request: postRequest(ok), env: { ...flags, CAMPAIGN_ANALYTICS: { writeDataPoint } } });
+    const prepare = vi.fn();
+    const res = await onRequestPost({ request: postRequest(ok), env: { ...flags, CAMPAIGN_DB: { prepare } } });
     expect(res.status).toBe(204);
-    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
   });
   it('drops preview host traffic even with production flags', async () => {
-    const writeDataPoint = vi.fn();
+    const prepare = vi.fn();
     const request = new Request('https://preview.pages.dev/api/analytics-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ok) });
-    const res = await onRequestPost({ request, env: { ...productionEnv, CAMPAIGN_ANALYTICS: { writeDataPoint } } });
+    const res = await onRequestPost({ request, env: { ...productionEnv, CAMPAIGN_DB: { prepare } } });
     expect(res.status).toBe(204);
-    expect(writeDataPoint).not.toHaveBeenCalled();
+    expect(prepare).not.toHaveBeenCalled();
   });
 });
