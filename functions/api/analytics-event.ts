@@ -3,19 +3,24 @@
  *
  * Accepts only the allowlisted schema in shared/campaignAnalytics.ts. Any unknown
  * key, free-text value, PII-shaped string or out-of-range number is rejected with
- * 400 and nothing is stored. Accepted events are written to a Workers Analytics
- * Engine dataset bound as CAMPAIGN_ANALYTICS (no personal data, no cookies, no
- * IP or user identifiers are stored). If the binding is absent the endpoint is a
- * no-op that still returns 204, so it is safe to ship before the dataset exists.
+ * 400 and nothing is stored. Accepted events from customer browsers are inserted into the
+ * D1 table campaign_events through the CAMPAIGN_DB binding (no personal data, no cookies,
+ * no IP or user identifiers). Automated, monitoring and tool traffic is accepted and dropped.
+ * If the binding is absent the endpoint is a no-op that still returns 204, so it is safe to
+ * ship before the database is provisioned.
  */
 import {
   MAX_PAYLOAD_BYTES,
+  isAutomatedUserAgent,
   sanitizeAnalyticsEvent,
-  toStorageRecord,
+  toInsertParams,
 } from '../../shared/campaignAnalytics';
 
+export const INSERT_SQL = 'INSERT INTO campaign_events (event, path, tier, utm_source, utm_medium, utm_campaign, utm_content, value_cents) VALUES (?, ?, ?, ?, ?, ?, ?, ?)';
+
 export interface AnalyticsEnv {
-  CAMPAIGN_ANALYTICS?: { writeDataPoint: (point: { blobs?: string[]; doubles?: number[]; indexes?: string[] }) => void };
+  /** Cloudflare D1 database holding campaign_events (see d1/analytics/0001_campaign_events.sql). */
+  CAMPAIGN_DB?: { prepare: (sql: string) => { bind: (...values: unknown[]) => { run: () => Promise<unknown> } } };
   /** Explicit opt-in; only production on the canonical domain may record customer events. */
   ANALYTICS_ENABLED?: string;
   APP_ENVIRONMENT?: string;
@@ -28,6 +33,7 @@ function reject(status: number, error: string): Response {
 }
 
 export const onRequestPost = async ({ request, env }: { request: Request; env: AnalyticsEnv }): Promise<Response> => {
+  // Fail closed: nothing is recorded unless this is explicitly production on the canonical domain (see #241).
   if (env.ANALYTICS_ENABLED !== 'true' || env.APP_ENVIRONMENT !== 'production' || new URL(request.url).hostname !== 'cyfsanavigator.com') return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 
   const contentType = request.headers.get('content-type') || '';
@@ -56,8 +62,11 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: A
   const event = sanitizeAnalyticsEvent(parsed);
   if (!event) return reject(400, 'Event rejected by schema.');
 
+  // Crawlers, uptime checks, headless browsers and tools are not customer traffic: accept and drop.
+  if (isAutomatedUserAgent(request.headers.get('user-agent'))) return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+
   try {
-    env.CAMPAIGN_ANALYTICS?.writeDataPoint(toStorageRecord(event));
+    await env.CAMPAIGN_DB?.prepare(INSERT_SQL).bind(...toInsertParams(event)).run();
   } catch {
     // Analytics must never break a user flow; a failed write is simply dropped.
   }
