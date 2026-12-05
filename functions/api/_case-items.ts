@@ -96,9 +96,10 @@ export async function requireOwnedMatter(rest: Rest, accountId: string, matterId
   if (!Array.isArray(rows) || rows.length !== 1) throw new CaseError(404, 'CASE_NOT_FOUND', 'Case not found.');
 }
 
-function toRow(item: ReturnType<typeof validateItem>, matterId: string, accountId: string, conflictOf: string | null) {
+function toRow(item: ReturnType<typeof validateItem>, matterId: string, accountId: string, conflictOf: string | null, documentRecordId: string | null) {
   return {
     matter_id: matterId,
+    document_record_id: documentRecordId,
     account_id: accountId,
     kind: item.kind,
     title: item.title,
@@ -161,8 +162,17 @@ export async function syncAnalysis(rest: Rest, uid: string, email: string | null
     batch.add(key);
     const other = firstByFingerprint.get(item.fingerprint);
     if (other) conflicts += 1;
-    toInsert.push(toRow(item, matterId, account.id, other ?? null));
+    toInsert.push(toRow(item, matterId, account.id, other ?? null, null));
   }
+
+  // Link each point to the live record with the same text key, if one exists (a point may precede its original).
+  const documentKeys = [...new Set(toInsert.map(r => String(r.document_id)))];
+  const recordByKey = new Map<string, string>();
+  for (const key of documentKeys) {
+    const rows = await rest('GET', `navigator_case_documents?select=id&matter_id=eq.${matterId}&point_key=eq.${encodeURIComponent(key)}&deleted_at=is.null&order=created_at.asc&limit=1`);
+    if (Array.isArray(rows) && rows[0]?.id) recordByKey.set(key, rows[0].id);
+  }
+  for (const row of toInsert) row.document_record_id = recordByKey.get(String(row.document_id)) ?? null;
 
   if (toInsert.length > 0) {
     // The unique key (matter_id, fingerprint, content_hash) makes a concurrent duplicate a no-op.

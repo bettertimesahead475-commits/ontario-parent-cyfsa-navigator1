@@ -35,12 +35,9 @@ export const NATIVE_API_ROUTES: Record<string, readonly string[]> = {
   '/api/status': ['GET'],
   '/api/transcribe-audio': ['POST'],
   '/api/transcribe': ['POST'],
-<<<<<<< HEAD
   '/api/v2/legal-chat': ['ALL'],
   '/api/document-reanalysis': ['ALL'],
-=======
   '/api/trust-interac-confirm': ['POST'],
->>>>>>> pr242
   '/api/workspace/cases': ['POST'],
 };
 
