@@ -21,8 +21,9 @@ export const INSERT_SQL = 'INSERT INTO campaign_events (event, path, tier, utm_s
 export interface AnalyticsEnv {
   /** Cloudflare D1 database holding campaign_events (see d1/analytics/0001_campaign_events.sql). */
   CAMPAIGN_DB?: { prepare: (sql: string) => { bind: (...values: unknown[]) => { run: () => Promise<unknown> } } };
-  /** Set to "false" to switch intake off without a redeploy of other code. */
+  /** Explicit opt-in; only production on the canonical domain may record customer events. */
   ANALYTICS_ENABLED?: string;
+  APP_ENVIRONMENT?: string;
 }
 
 const JSON_HEADERS = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' };
@@ -32,7 +33,8 @@ function reject(status: number, error: string): Response {
 }
 
 export const onRequestPost = async ({ request, env }: { request: Request; env: AnalyticsEnv }): Promise<Response> => {
-  if (env.ANALYTICS_ENABLED === 'false') return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+  // Fail closed: nothing is recorded unless this is explicitly production on the canonical domain (see #241).
+  if (env.ANALYTICS_ENABLED !== 'true' || env.APP_ENVIRONMENT !== 'production' || new URL(request.url).hostname !== 'cyfsanavigator.com') return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 
   const contentType = request.headers.get('content-type') || '';
   if (!contentType.toLowerCase().startsWith('application/json') && !contentType.toLowerCase().startsWith('text/plain')) {

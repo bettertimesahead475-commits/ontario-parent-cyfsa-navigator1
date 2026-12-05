@@ -11,6 +11,7 @@ import {
 } from '../../shared/campaignAnalytics';
 import { onRequestPost, INSERT_SQL, type AnalyticsEnv } from '../../functions/api/analytics-event';
 
+const productionEnv = { ANALYTICS_ENABLED: 'true', APP_ENVIRONMENT: 'production' };
 const ok = { event: 'page_view', path: '/' } as const;
 
 function postRequest(body: unknown, headers: Record<string, string> = {}): Request {
@@ -124,7 +125,7 @@ describe('POST /api/analytics-event', () => {
     const run = vi.fn(() => Promise.resolve({}));
     const bind = vi.fn(() => ({ run }));
     const prepare = vi.fn(() => ({ bind }));
-    const res = await onRequestPost({ request: postRequest({ event: 'page_view', path: '/rights', attribution: { utm_source: 'youtube' } }), env: { CAMPAIGN_DB: { prepare } } });
+    const res = await onRequestPost({ request: postRequest({ event: 'page_view', path: '/rights', attribution: { utm_source: 'youtube' } }), env: { ...productionEnv, CAMPAIGN_DB: { prepare } } });
     expect(res.status).toBe(204);
     expect(prepare).toHaveBeenCalledWith(INSERT_SQL);
     expect(bind).toHaveBeenCalledWith('page_view', '/rights', null, 'youtube', '', '', '', 0);
@@ -134,7 +135,7 @@ describe('POST /api/analytics-event', () => {
   it('drops automated and monitoring traffic without writing', async () => {
     const prepare = vi.fn();
     for (const ua of ['Mozilla/5.0 (compatible; Googlebot/2.1)', 'UptimeRobot/2.0', 'HeadlessChrome/120', 'curl/8.4.0', '']) {
-      const res = await onRequestPost({ request: postRequest(ok, { 'user-agent': ua }), env: { CAMPAIGN_DB: { prepare } } });
+      const res = await onRequestPost({ request: postRequest(ok, { 'user-agent': ua }), env: { ...productionEnv, CAMPAIGN_DB: { prepare } } });
       expect(res.status).toBe(204);
     }
     expect(prepare).not.toHaveBeenCalled();
@@ -144,15 +145,15 @@ describe('POST /api/analytics-event', () => {
     const prepare = vi.fn();
     const res = await onRequestPost({
       request: postRequest({ event: 'signup_completed', path: '/signup', parent_name: 'Jane Doe', email: 'jane@example.com' }),
-      env: { CAMPAIGN_DB: { prepare } },
+      env: { ...productionEnv, CAMPAIGN_DB: { prepare } },
     });
     expect(res.status).toBe(400);
     expect(prepare).not.toHaveBeenCalled();
   });
 
   it('rejects non-JSON content types, invalid JSON and oversized bodies', async () => {
-    const env: AnalyticsEnv = {};
-    const form = await onRequestPost({ request: new Request('https://x.test/', { method: 'POST', headers: { 'content-type': 'multipart/form-data' }, body: 'x' }), env });
+    const env: AnalyticsEnv = productionEnv;
+    const form = await onRequestPost({ request: new Request('https://cyfsanavigator.com/api/analytics-event', { method: 'POST', headers: { 'content-type': 'multipart/form-data' }, body: 'x' }), env });
     expect(form.status).toBe(415);
     const badJson = await onRequestPost({ request: postRequest('{nope'), env });
     expect(badJson.status).toBe(400);
@@ -166,7 +167,7 @@ describe('POST /api/analytics-event', () => {
     const res = await onRequestPost({ request: postRequest(ok), env: {} });
     expect(res.status).toBe(204);
     const prepare = vi.fn();
-    const off = await onRequestPost({ request: postRequest(ok), env: { ANALYTICS_ENABLED: 'false', CAMPAIGN_DB: { prepare } } });
+    const off = await onRequestPost({ request: postRequest(ok), env: { ...productionEnv, ANALYTICS_ENABLED: 'false', CAMPAIGN_DB: { prepare } } });
     expect(off.status).toBe(204);
     expect(prepare).not.toHaveBeenCalled();
   });
@@ -174,8 +175,24 @@ describe('POST /api/analytics-event', () => {
   it('never fails the caller when the database write throws', async () => {
     const res = await onRequestPost({
       request: postRequest(ok),
-      env: { CAMPAIGN_DB: { prepare: () => { throw new Error('quota'); } } },
+      env: { ...productionEnv, CAMPAIGN_DB: { prepare: () => { throw new Error('quota'); } } },
     });
     expect(res.status).toBe(204);
+  });
+});
+
+ describe('production analytics isolation', () => {
+  it.each([{}, { ANALYTICS_ENABLED: 'true' }, { ...productionEnv, APP_ENVIRONMENT: 'staging' }, { ...productionEnv, ANALYTICS_ENABLED: 'false' }])('drops events without explicit production opt-in: %j', async (flags) => {
+    const writeDataPoint = vi.fn();
+    const res = await onRequestPost({ request: postRequest(ok), env: { ...flags, CAMPAIGN_ANALYTICS: { writeDataPoint } } });
+    expect(res.status).toBe(204);
+    expect(writeDataPoint).not.toHaveBeenCalled();
+  });
+  it('drops preview host traffic even with production flags', async () => {
+    const writeDataPoint = vi.fn();
+    const request = new Request('https://preview.pages.dev/api/analytics-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ok) });
+    const res = await onRequestPost({ request, env: { ...productionEnv, CAMPAIGN_ANALYTICS: { writeDataPoint } } });
+    expect(res.status).toBe(204);
+    expect(writeDataPoint).not.toHaveBeenCalled();
   });
 });
