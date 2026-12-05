@@ -105,7 +105,7 @@ export function renderTransactionalEmail(kind: TransactionalKind, data: Template
       body = [
         'A parent has invited you to review a matter on CYFSA Navigator. The invitation is for this email address only.',
         '',
-        `Open this link while signed in with this email address to accept or decline it: ${SITE}/invitations#token=${accessCode}`,
+        `Open this link while signed in with this email address to accept or decline it: ${SITE}/accept-invitation#t=${accessCode}`,
         `The link expires on ${day(data.expiresAt)}. If you did not expect this invitation, ignore this email.`,
         'Do not forward this link. It works once.',
       ];

@@ -1,21 +1,22 @@
 /**
- * Cloudflare routes for matter access grants.
+ * Request handler for matter access grants, shared by the three Pages catch-all routes that serve the paths the
+ * existing frontend already calls (ProfessionalAccessPanel and AcceptInvitation):
+ *   POST /api/matters/{matterId}/access-grants     owner invites one verified-email recipient
+ *   POST /api/access-invitations/accept            verified recipient accepts with the token from the link
+ *   POST /api/access-grants/{grantId}/revoke       owner revokes a grant
+ *   GET  /api/matters/{matterId}/access-events     access event log (OWNER: all; REVIEWER: its own events)
  *
- * Off by default: returns 404 unless MATTER_ACCESS_ENABLED is exactly "true", and it is checked before any
- * dependency is built. Identity comes only from the verified Firebase token. Routes:
- *   POST /api/matter-access/matters/{matterId}/grants   owner invites one verified-email recipient; the invitation
- *                                                       is sent by the transactional outbox, never returned here
- *   POST /api/matter-access/accept                      verified recipient accepts with the token from the email
- *   POST /api/matter-access/grants/{grantId}/revoke     owner revokes a grant
- *   GET  /api/matter-access/matters/{matterId}/events   access event log (OWNER: all; REVIEWER: its own events)
+ * Off by default: returns 404 unless MATTER_ACCESS_ENABLED is exactly "true", and that check runs before any
+ * dependency is built. Identity comes only from the verified Firebase token.
  *
- * If the invitation email cannot be queued, the new grant is revoked and the owner gets an error, so no
- * invitation exists that nobody can use.
+ * The owner's create response carries the invitation token, because the existing panel shows the link to the
+ * owner to copy. The same link is also queued by email through the transactional outbox. If the email cannot be
+ * queued, the grant still exists, and the response says emailQueued: false so the owner can share the link.
  */
-import { verifyFirebaseRequest } from '../_auth-check';
-import { normalizeApiKey } from '../_supabase-key';
-import { enqueueTransactionalEmail, type OutboxEnv, type EnqueueItem } from '../_email-outbox';
-import { persistentRateLimitDecision, persistentRateLimitResponse, type PersistentRateLimitEnv } from '../_persistent-rate-limit';
+import { verifyFirebaseRequest } from './_auth-check';
+import { normalizeApiKey } from './_supabase-key';
+import { enqueueTransactionalEmail, type OutboxEnv, type EnqueueItem } from './_email-outbox';
+import { persistentRateLimitDecision, persistentRateLimitResponse, type PersistentRateLimitEnv } from './_persistent-rate-limit';
 import {
   acceptMatterGrant,
   createMatterGrant,
@@ -24,16 +25,16 @@ import {
   RpcError,
   revokeMatterGrant,
   type RpcFn,
-} from '../_matter-access-grants';
+} from './_matter-access-grants';
 
-interface Env extends PersistentRateLimitEnv {
+export interface MatterAccessEnv extends PersistentRateLimitEnv {
   MATTER_ACCESS_ENABLED?: string;
   FIREBASE_PROJECT_ID?: string;
   STAGING_SUPABASE_URL?: string;
   STAGING_SUPABASE_SERVICE_ROLE_KEY?: string;
 }
 
-interface Dependencies {
+export interface MatterAccessDependencies {
   fetcher?: typeof fetch;
   authenticate?: typeof verifyFirebaseRequest;
   rpc?: RpcFn;
@@ -45,8 +46,16 @@ const json = (body: unknown, status = 200) =>
   Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 const fail = (status: number, code: string) => json({ error: code }, status);
 
+type Operation = 'create' | 'accept' | 'revoke' | 'events';
+const ROUTES: Array<{ method: 'GET' | 'POST'; pattern: RegExp; op: Operation; params: number }> = [
+  { method: 'POST', pattern: /^\/api\/matters\/([^/]+)\/access-grants\/?$/, op: 'create', params: 1 },
+  { method: 'POST', pattern: /^\/api\/access-invitations\/accept\/?$/, op: 'accept', params: 0 },
+  { method: 'POST', pattern: /^\/api\/access-grants\/([^/]+)\/revoke\/?$/, op: 'revoke', params: 1 },
+  { method: 'GET', pattern: /^\/api\/matters\/([^/]+)\/access-events\/?$/, op: 'events', params: 1 },
+];
+
 /** PostgREST RPC call with the service role. Redirects and slow answers fail closed. */
-export function supabaseRpc(env: Env, fetcher: typeof fetch): RpcFn {
+export function supabaseRpc(env: MatterAccessEnv, fetcher: typeof fetch): RpcFn {
   const key = normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '';
   return async (name, body) => {
     if (!env.STAGING_SUPABASE_URL || !key) throw new Error('ACCESS_DATABASE_UNAVAILABLE');
@@ -85,29 +94,38 @@ function queryNumber(url: URL, name: string, fallback: number): number {
   return Number(raw);
 }
 
-export async function handleMatterAccess(request: Request, env: Env, deps: Dependencies = {}): Promise<Response> {
-  // Off by default: nothing is built and nothing is revealed while the flag is not exactly "true".
+export async function handleMatterAccess(request: Request, env: MatterAccessEnv, deps: MatterAccessDependencies = {}): Promise<Response> {
   if (env.MATTER_ACCESS_ENABLED !== 'true') return fail(404, 'NOT_FOUND');
   const url = new URL(request.url);
-  const path = url.pathname.replace(/^\/api\/matter-access\/?/, '').split('/').filter(Boolean);
-  const isEvents = request.method === 'GET' && path.length === 3 && path[0] === 'matters' && path[2] === 'events';
-  if (request.method !== 'POST' && !isEvents) {
-    return new Response(JSON.stringify({ error: 'METHOD_NOT_ALLOWED' }), {
-      status: 405, headers: { Allow: 'POST, GET', 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
-    });
+
+  let matched: { op: Operation; params: string[] } | null = null;
+  let methodMismatch: string[] = [];
+  for (const route of ROUTES) {
+    const m = route.pattern.exec(url.pathname);
+    if (!m) continue;
+    if (route.method === request.method) { matched = { op: route.op, params: m.slice(1, 1 + route.params) }; break; }
+    methodMismatch.push(route.method);
+  }
+  if (!matched) {
+    if (methodMismatch.length) {
+      return new Response(JSON.stringify({ error: 'METHOD_NOT_ALLOWED' }), {
+        status: 405, headers: { Allow: methodMismatch.join(', '), 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+      });
+    }
+    return fail(404, 'NOT_FOUND');
   }
 
   try {
     const identity = await (deps.authenticate || verifyFirebaseRequest)(request, env);
     if (identity.status === 'denied') return fail(401, 'SIGN_IN_REQUIRED');
     if (identity.status !== 'verified') return fail(503, 'AUTH_UNAVAILABLE');
-
     const rpc = deps.rpc ?? supabaseRpc(env, deps.fetcher || fetch);
+    const [param] = matched.params;
 
-    if (isEvents) {
+    if (matched.op === 'events') {
       const page = await listMatterAccessEvents(rpc, {
         firebaseUid: identity.uid,
-        matterId: path[1],
+        matterId: param,
         afterSequence: queryNumber(url, 'after', 0),
         limit: queryNumber(url, 'limit', 100),
       });
@@ -116,31 +134,36 @@ export async function handleMatterAccess(request: Request, env: Env, deps: Depen
 
     const body = await readJsonBody(request);
 
-    if (path.length === 3 && path[0] === 'matters' && path[2] === 'grants') {
+    if (matched.op === 'create') {
       const limited = await persistentRateLimitDecision(env, 'matterGrantCreate', 'uid:' + identity.uid, { fetcher: deps.fetcher });
       if (limited.allowed === false) return persistentRateLimitResponse(limited);
       const created = await createMatterGrant(rpc, {
         firebaseUid: identity.uid,
-        matterId: path[1],
+        matterId: param,
         recipientEmail: body.recipientEmail,
         expiresInDays: body.expiresInDays,
       });
-      const queued = await (deps.enqueue ?? ((item) => enqueueTransactionalEmail(env as unknown as OutboxEnv, item, deps.fetcher || fetch)))({
-        kind: 'matter_invitation',
-        dedupeKey: created.grant.id,
-        email: created.grant.recipientEmail,
-        data: { expiresAt: created.grant.expiresAt },
-        accessCode: created.rawToken,
-      });
-      if (!queued) {
-        // No email, no invitation: the grant is withdrawn so nobody holds a token that was never delivered.
-        await revokeMatterGrant(rpc, { firebaseUid: identity.uid, grantId: created.grant.id });
-        return fail(503, 'INVITATION_EMAIL_UNAVAILABLE');
+      let emailQueued = false;
+      try {
+        const enqueue = deps.enqueue ?? ((item: EnqueueItem) => enqueueTransactionalEmail(env as unknown as OutboxEnv, item, deps.fetcher || fetch));
+        emailQueued = await enqueue({
+          kind: 'matter_invitation',
+          dedupeKey: created.grant.id,
+          email: created.grant.recipientEmail,
+          data: { expiresAt: created.grant.expiresAt },
+          accessCode: created.rawToken,
+        });
+      } catch {
+        emailQueued = false;
       }
-      return json({ grant: { id: created.grant.id, matterId: created.grant.matterId, status: created.grant.status, expiresAt: created.grant.expiresAt, emailQueued: true } }, 201);
+      return json({
+        invitationToken: created.rawToken,
+        grant: { id: created.grant.id, matterId: created.grant.matterId, status: created.grant.status, expiresAt: created.grant.expiresAt, recipientEmail: created.grant.recipientEmail },
+        emailQueued,
+      }, 201);
     }
 
-    if (path.length === 1 && path[0] === 'accept') {
+    if (matched.op === 'accept') {
       const limited = await persistentRateLimitDecision(env, 'matterGrantAccept', 'uid:' + identity.uid, { fetcher: deps.fetcher });
       if (limited.allowed === false) return persistentRateLimitResponse(limited);
       const accepted = await acceptMatterGrant(rpc, {
@@ -150,15 +173,10 @@ export async function handleMatterAccess(request: Request, env: Env, deps: Depen
       return json({ matterId: accepted.matterId });
     }
 
-    if (path.length === 3 && path[0] === 'grants' && path[2] === 'revoke') {
-      const revoked = await revokeMatterGrant(rpc, { firebaseUid: identity.uid, grantId: path[1] });
-      return json({ status: 'REVOKED', membershipRemoved: revoked.membershipRemoved });
-    }
-    return fail(404, 'NOT_FOUND');
+    const revoked = await revokeMatterGrant(rpc, { firebaseUid: identity.uid, grantId: param });
+    return json({ status: 'REVOKED', membershipRemoved: revoked.membershipRemoved });
   } catch (error) {
     if (error instanceof MatterAccessError) return fail(error.status, error.code);
     return fail(500, 'MATTER_ACCESS_FAILED');
   }
 }
-
-export const onRequest = (context: { request: Request; env: Env }) => handleMatterAccess(context.request, context.env);

@@ -13,6 +13,7 @@
  * accepts an identity from a request body.
  */
 import { canonicalRecipientEmail } from '../../api/services/recipientEmail';
+import { trimCharacters } from '../../shared/linearText';
 
 export const ACCESS_LIFECYCLE_CONTRACT = 'navigator_matter_access_lifecycle_v4';
 
@@ -58,7 +59,7 @@ function newRawToken(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   let binary = '';
   for (const b of bytes) binary += String.fromCharCode(b);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  return trimCharacters(btoa(binary).replace(/\+/g, '-').replace(/\//g, '_'), '=', { end: true });
 }
 
 /** Refuses to continue unless the database reports exactly the contract version this code was written for. */

@@ -48,22 +48,24 @@ Notes:
 
 Owner direction (2026-12-05): a parent or case owner invites a reviewer by verified identity, with a matter-scoped role, revocable access, an audit trail, and read-only access by default. Professional mode checks active reviewer membership on every request. There is no owner impersonation, no shared credentials, and no cross-matter access.
 
-This section supersedes the earlier email-hash design. The repo already has a matter access grant model (api/services/professionalMatterAccess.ts, contract v4 in `supabase/migrations_pending_approval/create_navigator_matter_access_lifecycle_recipient_v4.sql`). That model already covers the requirements: token-hashed invitations, a recipient bound to one canonical verified email, expiry, owner-only revocation, and an append-only event log. The Cloudflare port reuses it and adds no new tables.
+The repo already has a matter access grant model (api/services/professionalMatterAccess.ts, contract v4 in `supabase/migrations_pending_approval/create_navigator_matter_access_lifecycle_recipient_v4.sql`). It covers token-hashed invitations, a recipient bound to one canonical verified email, expiry, owner-only revocation, and an append-only event log. The Cloudflare port reuses it and adds no new tables. The frontend was already built against this model: ProfessionalAccessPanel (owner) and AcceptInvitation at `/accept-invitation#t=<token>` (recipient, with telemetry scrubbing in src/utils/invitationFragment.ts).
 
-Built (branch feat/legal-intelligence-engine, uncommitted at time of writing):
-- functions/api/_matter-access-grants.ts: create, accept, and revoke. Calls the same v4 RPCs, checks the contract version first, sends only the token digest, and maps database errors to fixed codes.
-- functions/api/matter-access/[[path]].ts: three POST routes. Off unless MATTER_ACCESS_ENABLED is exactly "true". Identity comes only from the verified Firebase token. Bodies are capped at 4096 bytes.
-- api/legalIntelligence/matter-access-grants-port.test.ts: 20 tests, all passing. They cover owner-only creation, digest-only storage, verified-recipient-only acceptance, expiry, owner-cannot-accept, revocation, the contract gate, body and method limits, and the flag gate.
+Cloudflare routes (functions/api/_matter-access-handler.ts, flag MATTER_ACCESS_ENABLED, default off), at the paths the existing frontend calls:
+- POST /api/matters/{matterId}/access-grants: owner invites one verified-email recipient. Returns 201 with `invitationToken` (the panel shows the link to the owner), `grant`, and `emailQueued`.
+- POST /api/access-invitations/accept: verified recipient accepts with the token. Returns `{matterId}`.
+- POST /api/access-grants/{grantId}/revoke: owner revokes.
+- GET /api/matters/{matterId}/access-events: event log via list_matter_access_events, scoped in the database (OWNER all, REVIEWER own events).
 
-Added in e154b13:
-- The invitation email is queued through the transactional outbox as kind matter_invitation. The raw token is sealed like an access code and never returned to the owner. If the email cannot be queued, the grant is revoked and the owner gets 503.
-- GET /api/matter-access/matters/{id}/events reads the access log through list_matter_access_events, which scopes OWNER and REVIEWER in the database.
-- Create and accept are rate limited (buckets matterGrantCreate and matterGrantAccept), and both fail closed when the shared store is down.
+Also in this change:
+- The invitation email is queued through the transactional outbox as kind matter_invitation. The link is `/accept-invitation#t=<token>`. The token is sealed and sent only at send time. If the email cannot be queued, the grant still exists and the response says emailQueued false.
+- Create and accept are rate limited (matterGrantCreate, matterGrantAccept), failing closed when the shared store is down.
+- A duplicate `/invitations` page was built and reverted. The existing `/accept-invitation` page is the one to use.
 
 Still missing before this can be enabled:
-- A frontend page at /invitations that reads the token from the URL fragment and calls accept. Not built.
-- The v4 migration, the event-log migration, and the outbox kind change are all still unapplied in migrations_pending_approval. Applying them needs the isolated staging target and your approval.
-- The Cloudflare port of the event log and outbox has not been run against a database. Unit tests use fakes only.
+- Delivery decision for the owner: the existing panel is copy-link, and this port adds email as well. Confirm both, or copy-link only.
+- The Express access-audit route (GET /api/matters/:id/access-audit) is not ported. It has a different response shape from access-events.
+- The v4 migration, the event-log migration, and the outbox kind change are unapplied in migrations_pending_approval. Applying them needs the isolated staging target and approval.
+- Nothing has run against a database. Tests use fakes only.
 
 ## 6. Open items for the owner
 
