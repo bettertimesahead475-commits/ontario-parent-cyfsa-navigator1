@@ -39,6 +39,8 @@ export function isAnalyticsBuildEnabled(): boolean {
 
 /** Persistent browser opt-out for owner and internal testing, independent of consent. */
 export function setInternalAnalyticsExcluded(excluded: boolean): void {
+  // With analytics off in this build there is nothing to opt out of: write nothing (the admin console stores nothing in the browser).
+  if (excluded && !isAnalyticsBuildEnabled()) return;
   try {
     const s = storage();
     if (!s) return;
