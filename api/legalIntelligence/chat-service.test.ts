@@ -121,6 +121,16 @@ describe('handleLegalChat: authentication and validation', () => {
     expect(r.status).toBe(200);
     expect(d.store.sessions.get(r.body.session_id as string)?.userId).toBe('uid-alice');
   });
+
+  it('never returns the professional view to a parent, and keeps the parent view', async () => {
+    const d = deps();
+    const r = await handleLegalChat(ALICE, { query: 'What is a protection application?' }, d);
+    expect(r.status).toBe(200);
+    const analysis = r.body.analysis as Record<string, unknown>;
+    expect(analysis).not.toHaveProperty('professional_legal_view');
+    expect(analysis).toHaveProperty('parent_friendly_view');
+    expect(JSON.stringify(r.body)).not.toContain('professional_legal_view');
+  });
 });
 
 describe('handleLegalChat: case isolation', () => {

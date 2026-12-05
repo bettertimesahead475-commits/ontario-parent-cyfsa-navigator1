@@ -222,6 +222,12 @@ function titleFrom(query: string): string {
   return Array.from(query).slice(0, MAX_TITLE_CHARS).join('');
 }
 
+/** Removes the professional view from an engine response. Exported so the route contract can be tested directly. */
+export function withoutProfessionalView(response: ChatResponse): Omit<ChatResponse, 'professional_legal_view'> {
+  const { professional_legal_view: _withheld, ...parentView } = response;
+  return parentView;
+}
+
 const NOT_FOUND: LegalChatResult = { status: 404, body: { error: 'NOT_FOUND' } };
 
 /**
@@ -351,7 +357,9 @@ export async function handleLegalChat(
     status: 200,
     body: {
       session_id: session.id,
-      analysis: response,
+      // Default-deny: the professional view is withheld from every response until the reviewer gate for professional
+      // mode is decided (response-audience.ts). Parents never receive it through this route.
+      analysis: withoutProfessionalView(response),
       narrative,
       disclaimer: LEGAL_DISCLAIMER,
       case_context: caseId
