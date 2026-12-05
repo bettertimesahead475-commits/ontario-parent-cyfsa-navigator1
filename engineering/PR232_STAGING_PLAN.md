@@ -44,18 +44,23 @@ Notes:
 - #242 (claude/trust-interac-flagged): payments_trust_confirmation.sql and its .down. Not reviewed in depth here. Its flag is off. It should be applied only after its own dependency and rollback review.
 - #243 (claude/project-thread-4tlhfa): the same create_navigator_case_items migration as step 3. Its rollback is in the same file set.
 
-## 5. Reviewer invitation and case-sharing (design only, not built)
+## 5. Reviewer invitation and case-sharing (ported to Cloudflare, flag off)
 
-Owner direction (2026-12-05): a parent or case owner invites a reviewer by verified identity, with a matter-scoped role, revocable access, an audit trail, and read-only access by default. Professional mode checks active reviewer membership on every request. There is no owner impersonation, no shared credentials, and no cross-matter access. The existing self-reviewer route stays until the new flow passes authorization tests.
+Owner direction (2026-12-05): a parent or case owner invites a reviewer by verified identity, with a matter-scoped role, revocable access, an audit trail, and read-only access by default. Professional mode checks active reviewer membership on every request. There is no owner impersonation, no shared credentials, and no cross-matter access.
 
-Proposed shape:
-- Table navigator_matter_invitations: matter_id, invitee_email_hash (never the raw address), invited_by_account_id, role (REVIEWER, read-only), status (pending, accepted, revoked, expired), expires_at, created_at, decided_at.
-- Accepting an invitation creates a navigator_matter_members row with role REVIEWER for the invitee's own verified account. Revoking sets status and deletes the membership in one transaction.
-- Audit table navigator_matter_access_events: append-only, records invite, accept, revoke, and each professional-mode read (matter, account, time).
-- Authorization on every request: the caller's verified uid maps to the caller's account, that account holds an active REVIEWER row on the matter, and the membership is not revoked. This reuses isCallerMatterReviewer, which already names the caller.
-- Tests before any route: invite, accept, revoke, expired invitation, reviewer on another matter, owner impersonation attempt, and a revoked reviewer's read.
+This section supersedes the earlier email-hash design. The repo already has a matter access grant model (api/services/professionalMatterAccess.ts, contract v4 in `supabase/migrations_pending_approval/create_navigator_matter_access_lifecycle_recipient_v4.sql`). That model already covers the requirements: token-hashed invitations, a recipient bound to one canonical verified email, expiry, owner-only revocation, and an append-only event log. The Cloudflare port reuses it and adds no new tables.
 
-Status: design only. Building it adds two new tables and changes access control, so it needs its own migration, approval, and tests. I have not written it.
+Built (branch feat/legal-intelligence-engine, uncommitted at time of writing):
+- functions/api/_matter-access-grants.ts: create, accept, and revoke. Calls the same v4 RPCs, checks the contract version first, sends only the token digest, and maps database errors to fixed codes.
+- functions/api/matter-access/[[path]].ts: three POST routes. Off unless MATTER_ACCESS_ENABLED is exactly "true". Identity comes only from the verified Firebase token. Bodies are capped at 4096 bytes.
+- api/legalIntelligence/matter-access-grants-port.test.ts: 20 tests, all passing. They cover owner-only creation, digest-only storage, verified-recipient-only acceptance, expiry, owner-cannot-accept, revocation, the contract gate, body and method limits, and the flag gate.
+
+Not yet built (gaps before this can be enabled):
+- Delivering the invitation to the recipient. The Node side uses the transactional email outbox; the Cloudflare port returns the raw token to the owner only.
+- An audit-history read route. The events are written by the database; no Cloudflare read path exists yet.
+- Rate limiting on create and accept.
+- The v4 migration and the v2/v3 functions it depends on are still in migrations_pending_approval. Nothing is applied. Applying them needs the isolated staging target and approval.
+- Professional-mode reads on Cloudflare use the existing REVIEWER read path in functions/api/professional-workspace; that path has not been re-verified against this port.
 
 ## 6. Open items for the owner
 
