@@ -66,8 +66,8 @@ Professional mode for invited reviewers (chat, commit e6c5d37):
 - An invited reviewer can read the owner's case only in professional mode. Parent audience still returns 404 for that case, and the professional view is removed from every parent response.
 - Fails closed: a failed reviewer check returns 503 REVIEWER_CHECK_UNAVAILABLE. A non-reviewer gets 403 PROFESSIONAL_MODE_REQUIRES_REVIEWER, and a request without a case gets 403 PROFESSIONAL_MODE_REQUIRES_CASE.
 - The LegalChatPanel toggle is enabled only with a case selected. It shows the professional view as escaped text.
-- Not built: product entitlement for professional mode (requested in the coordinator's note). Owner decision needed on whether a paid or entitled plan is a condition, in addition to the reviewer grant.
-- Lawyer Case Brief access for invited reviewers is still owner-only. This needs a decision.
+- Read-only Lawyer Case Brief for invited reviewers: GET /api/professional-workspace/matters/{id}/outputs/case-brief (functions/api/professional-workspace/[[path]].ts, builder in shared/professional-case-brief.ts). It requires the same per-request grant and REVIEWER check, returns JSON only, and never writes or exports. Owner accounts are refused on this route.
+- Open product item: professional-tier entitlement. No professional tier exists in code, so the reviewer grant is the only gate. Do not invent a tier; the product owner must define one.
 
 Still missing before this can be enabled:
 - Delivery decision for the owner: the existing panel is copy-link, and this port adds email as well. Confirm both, or copy-link only.
