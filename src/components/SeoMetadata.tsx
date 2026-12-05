@@ -50,6 +50,7 @@ export const NOINDEX_ROUTE_META = parseRouteTable(`
 /review :: Evidence Review | CYFSA Navigator :: Review saved case evidence in your account.
 /professional-workspace :: Professional Workspace | CYFSA Navigator :: Workspace for invited professionals.
 /case-workspace :: Case Workspace | CYFSA Navigator :: Organize case actions in your account.
+/legal-chat :: Legal Assistant | CYFSA Navigator :: Ask questions about Ontario child protection law in your account.
 /accept-invitation :: Accept Invitation | CYFSA Navigator :: Accept a professional access invitation.
 /admin :: Administration | CYFSA Navigator :: Administrator console.
 /voice-assistant :: Voice Assistant | CYFSA Navigator :: Read-aloud summaries and voice dictation.

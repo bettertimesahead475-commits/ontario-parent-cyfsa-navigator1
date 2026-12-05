@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { SECTION_HEADER, SECTION_HEADER_ELAWS, SUBSECTION_MARKER, PARAGRAPH_MARKER, CLAUSE_MARKER, CLAUSE_FIRST_ITEM_MARKER } from "./legalCorpusIngestion.js";
+import { SECTION_HEADER, SECTION_HEADER_ELAWS, SECTION_HEADER_ELAWS_SPACED, SUBSECTION_MARKER, PARAGRAPH_MARKER, CLAUSE_MARKER, CLAUSE_FIRST_ITEM_MARKER } from "./legalCorpusIngestion.js";
 import {
   classifyRetrievalHostname,
   approvedRetrievalHostnames,
@@ -372,6 +372,7 @@ describe("statute line-marker patterns (S8786 rewrite)", () => {
     }
     expect(SECTION_HEADER.exec("74. Child in need of protection")?.slice(1)).toEqual(["74", "Child in need of protection"]);
     expect(SECTION_HEADER_ELAWS.exec("**74 **(1)  In this Part")?.slice(1)).toEqual(["74", "1", "In this Part"]);
+    expect(SECTION_HEADER_ELAWS_SPACED.exec("**172 (**1)  A peace officer may take a child")?.slice(1)).toEqual(["172", "1", "A peace officer may take a child"]);
     expect(SUBSECTION_MARKER.exec("(2)")?.slice(1)).toEqual(["2", ""]);
   });
 
@@ -380,5 +381,24 @@ describe("statute line-marker patterns (S8786 rewrite)", () => {
     const t0 = performance.now();
     parseStatuteExcerpt(raw);
     expect(performance.now() - t0).toBeLessThan(100);
+  });
+});
+
+describe("bold e-Laws layout: numbered list items are not section headers", () => {
+  it("keeps list items inside their subsection instead of opening new sections", () => {
+    const raw = [
+      "**1 **(1)  Purpose of the Act.",
+      "**1 **(2)  In this Act, the following persons are members:",
+      "\t1.\tA person with ethnic ties in common with the child.",
+      "\t2.\tAny band of which the child is a member.",
+      "**2 **(1)  Application.",
+    ].join("\n");
+    const result = parseStatuteExcerpt(raw);
+    const citations = result.provisions.map((p) => p.citation);
+    expect(citations).not.toContain("s.2");
+    expect(citations).not.toContain("s.3");
+    const s12 = result.provisions.find((p) => p.citation === "s.1(2)");
+    expect(s12?.exactText).toContain("Any band of which the child is a member.");
+    expect(citations).toContain("s.2(1)");
   });
 });
