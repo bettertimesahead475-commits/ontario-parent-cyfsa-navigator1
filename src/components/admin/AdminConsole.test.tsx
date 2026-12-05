@@ -39,7 +39,11 @@ describe("AdminConsole", () => {
     await waitFor(() => expect(screen.getByText("Healthy")).toBeTruthy());
     expect(screen.getByText(/Signed in as owner@example.com/)).toBeTruthy();
     expect(sessionStorage.length).toBe(0);
-    expect(localStorage.length).toBe(0);
+    // Option A (owner-approved 2026-12-05): exactly the non-sensitive analytics opt-out boolean may be stored, with the value "true".
+    // Every other key, token or credential remains forbidden.
+    const storedKeys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) as string);
+    expect(storedKeys.every((k) => k === "cyfsa_analytics_internal")).toBe(true);
+    for (const k of storedKeys) expect(localStorage.getItem(k)).toBe("true");
     for (const [, init] of apiFetch.mock.calls) expect(JSON.stringify(init ?? {})).not.toMatch(/admin-secret/i);
   });
 
