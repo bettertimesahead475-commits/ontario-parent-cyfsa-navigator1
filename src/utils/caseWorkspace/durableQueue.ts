@@ -17,13 +17,13 @@
  */
 import { stableHash } from './analysisToWorkspace';
 import {
-  attachOriginalDocument, browserSyncStorage, LEGACY_SYNC_QUEUE_KEY, prepareAnalysisSync, readSelectedCaseId, sendAnalysisSync,
-  type AnalysisSyncPayload, type AttachOutcome, type SyncDeps, type SyncStorage,
+  attachOriginalDocument, browserSyncStorage, LEGACY_SYNC_QUEUE_KEY, prepareAnalysisSync, readSelectedCaseId, sendAnalysisSync, sendReportSync,
+  type AnalysisSyncPayload, type AttachOutcome, type ReportSyncPayload, type SyncDeps, type SyncStorage,
 } from './syncClient';
 
 export type AttachInput = { filename: string; mimeType: string; originalContent: string | null | undefined; extractedText: string };
 
-export type JobKind = 'attachment' | 'analysis';
+export type JobKind = 'attachment' | 'analysis' | 'report';
 
 export interface AttachJob {
   key: string;
@@ -39,7 +39,7 @@ export interface AttachJob {
   /** Case selected when the job was queued. The job is sent only there. Null when none was selected. */
   caseId: string | null;
   /** AttachInput or AnalysisSyncPayload while pending or failed. Null once saved (bytes are removed). */
-  input: AttachInput | AnalysisSyncPayload | null;
+  input: AttachInput | AnalysisSyncPayload | ReportSyncPayload | null;
 }
 
 export interface JobStore {
@@ -83,6 +83,11 @@ export function jobKeyFor(input: AttachInput): string {
 /** One analysis sync per analysis id and document. The server also recognises a repeat by analysisId. */
 export function analysisJobKeyFor(payload: AnalysisSyncPayload): string {
   return `an-${payload.analysisId}-${payload.documentId}`;
+}
+
+/** One full-report save per analysis id and document, like the point sync. */
+export function reportJobKeyFor(payload: ReportSyncPayload): string {
+  return `rp-${payload.analysisId}-${payload.documentId}`;
 }
 
 /** The stored key includes the owner, so two accounts with the same document keep separate jobs. */
@@ -186,9 +191,12 @@ async function enqueue(
   const stored = scopedKey(owner, key);
   const existing = (await store.list()).find(j => j.key === stored);
   if (existing?.status === 'saved') return existing;
+  // A job keeps the case it was first bound to while it is unsaved. Queuing the same item again after the parent
+  // selected another case must not move it: the case it was queued for is the only one it is ever sent to.
+  const boundCaseId = existing?.caseId ?? caseId;
   const job: AttachJob = {
     key: stored, kind, status: 'pending', attempts: 0, nextAttemptAt: now, lastError: null, savedAt: null,
-    createdAt: existing?.createdAt ?? now, owner, caseId, input,
+    createdAt: existing?.createdAt ?? now, owner, caseId: boundCaseId, input,
   };
   await store.put(job);
   return job;
@@ -202,6 +210,11 @@ export function enqueueAttachment(store: JobStore, input: AttachInput, now = Dat
 /** Queue one analysis sync for the signed-in account. A sync already saved is not queued again. */
 export function enqueueAnalysis(store: JobStore, payload: AnalysisSyncPayload, now = Date.now(), caseId: string | null = null): Promise<AttachJob> {
   return enqueue(store, 'analysis', analysisJobKeyFor(payload), payload, now, caseId);
+}
+
+/** Queue one full-report save for the signed-in account. A report already saved is not queued again. */
+export function enqueueReport(store: JobStore, payload: ReportSyncPayload, now = Date.now(), caseId: string | null = null): Promise<AttachJob> {
+  return enqueue(store, 'report', reportJobKeyFor(payload), payload, now, caseId);
 }
 
 /**
@@ -262,6 +275,11 @@ function permanentReason(reason: string): boolean {
 async function runJob(job: AttachJob, deps: SyncDeps): Promise<JobOutcome> {
   if (job.input === null) return { saved: false, reason: 'input-missing', permanent: true };
   const bound: SyncDeps = { ...deps, caseId: job.caseId };
+  if (job.kind === 'report') {
+    const outcome = await sendReportSync(job.input as ReportSyncPayload, bound).catch(() => ({ status: 'failed' as const, reason: 'network' }));
+    if (outcome.status === 'synced') return { saved: true, reason: '', permanent: false };
+    return { saved: false, reason: outcome.reason, permanent: permanentReason(outcome.reason) };
+  }
   if (job.kind === 'analysis') {
     const outcome = await sendAnalysisSync(job.input as AnalysisSyncPayload, bound).catch(() => ({ status: 'failed' as const, reason: 'network' }));
     if (outcome.status === 'synced') return { saved: true, reason: '', permanent: false };
@@ -327,7 +345,8 @@ export async function retryFailedJobs(store: JobStore, now = Date.now()): Promis
   const owner = currentQueueOwner();
   if (!owner) return;
   for (const job of await store.list()) {
-    if (job.status === 'failed' && job.owner === owner) {
+    // A record with no input (an analysis without readable text) cannot be sent again, so it stays failed.
+    if (job.status === 'failed' && job.owner === owner && job.input !== null) {
       await store.put({ ...job, status: 'pending', attempts: 0, nextAttemptAt: now, lastError: null });
     }
   }
@@ -353,11 +372,41 @@ export function attachOriginalToWorkspace(input: AttachInput, fetcher: SyncDeps[
 export function syncAnalysisToWorkspace(input: { mode: 'basic' | 'deep'; report: Record<string, any>; text: string }, fetcher: SyncDeps['apiFetch']): void {
   void (async () => {
     const prepared = prepareAnalysisSync(input);
-    if (prepared.status !== 'ready') return;
     const store = await defaultJobStore();
     const deps: SyncDeps = { apiFetch: fetcher, storage: browserSyncStorage };
     await migrateLegacySyncQueue(store, browserSyncStorage);
-    await enqueueAnalysis(store, prepared.payload, Date.now(), readSelectedCaseId(browserSyncStorage));
+    if (prepared.status !== 'ready') {
+      // Nothing can be synced without readable text, but the parent must still see that the result is not in the case.
+      await recordUnsavedAnalysis(store, { mode: input.mode, report: input.report, reason: prepared.reason }, Date.now(), readSelectedCaseId(browserSyncStorage));
+      await flushQueue(store, deps);
+      return;
+    }
+    const now = Date.now();
+    const caseId = readSelectedCaseId(browserSyncStorage);
+    await enqueueAnalysis(store, prepared.payload, now, caseId);
+    // The full report is kept on the server too, so it can be recovered on another device.
+    await enqueueReport(store, { analysisId: prepared.payload.analysisId, mode: input.mode, documentId: prepared.payload.documentId, report: input.report }, now, caseId);
     await flushQueue(store, deps);
   })().catch(() => undefined);
+}
+
+/**
+ * Keeps a visible failed record for a completed analysis that cannot be synced (for example its text was not
+ * extracted). It has no input and is never sent, so it is not retried; it stays failed until the parent removes it
+ * with the browser data. The report itself stays in this browser.
+ */
+export async function recordUnsavedAnalysis(
+  store: JobStore, input: { mode: 'basic' | 'deep'; report: Record<string, any>; reason: string }, now = Date.now(), caseId: string | null = null,
+): Promise<AttachJob> {
+  const owner = currentQueueOwner();
+  if (!owner) throw new Error('no-owner');
+  const key = scopedKey(owner, `an-unsaved-${input.mode}-${stableHash(JSON.stringify(input.report))}`);
+  const existing = (await store.list()).find(j => j.key === key);
+  if (existing?.status === 'saved') return existing;
+  const job: AttachJob = {
+    key, kind: 'analysis', status: 'failed', attempts: MAX_ATTEMPTS, nextAttemptAt: now, lastError: input.reason,
+    savedAt: null, createdAt: existing?.createdAt ?? now, owner, caseId, input: null,
+  };
+  await store.put(job);
+  return job;
 }

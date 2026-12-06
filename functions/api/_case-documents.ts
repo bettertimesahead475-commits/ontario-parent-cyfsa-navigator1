@@ -123,6 +123,8 @@ function publicRecord(row: any) {
     sizeBytes: row.size_bytes,
     sha256: row.sha256,
     hasExtractedText: Boolean(row.text_storage_path),
+    // Document key the analysis reports are saved under (a hash of the extracted text). No storage path is exposed.
+    documentKey: typeof row.point_key === 'string' && /^doc-[0-9a-f]{8}$/.test(row.point_key) ? row.point_key : null,
     createdAt: row.created_at,
   };
 }

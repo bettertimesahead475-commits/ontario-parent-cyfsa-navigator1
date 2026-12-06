@@ -38,6 +38,14 @@ export interface AnalysisSyncPayload {
   items: unknown[];
 }
 
+/** A full analysis report, kept on the server so it can be recovered on another device. */
+export interface ReportSyncPayload {
+  analysisId: string;
+  mode: 'basic' | 'deep';
+  documentId: string;
+  report: Record<string, unknown>;
+}
+
 export type PrepareOutcome = { status: 'ready'; payload: AnalysisSyncPayload } | { status: 'skipped'; reason: string };
 
 export type SendOutcome =
@@ -139,6 +147,26 @@ export async function sendAnalysisSync(payload: AnalysisSyncPayload, deps: SyncD
       conflicts: Number(body?.conflicts ?? 0),
       alreadySynced: Boolean(body?.alreadySynced),
     };
+  } catch (error) {
+    return { status: 'failed', reason: error instanceof Error && error.message === 'case-unavailable' ? 'case-unavailable' : 'network' };
+  }
+}
+
+/** Sends one full report to the selected case. Never throws. A repeat of the same analysis is reported as saved. */
+export async function sendReportSync(payload: ReportSyncPayload, deps: SyncDeps): Promise<{ status: 'synced' } | { status: 'failed'; reason: string }> {
+  try {
+    let caseId = await resolveCase(deps);
+    const post = (id: string) => deps.apiFetch(`/api/workspace/cases/${encodeURIComponent(id)}/analysis-reports`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    });
+    let res = await post(caseId);
+    if (res.status === 404 && !deps.caseId) {
+      writeSelectedCaseId(deps.storage, '');
+      caseId = await resolveCase(deps);
+      res = await post(caseId);
+    }
+    if (!res.ok) return { status: 'failed', reason: `http-${res.status}` };
+    return { status: 'synced' };
   } catch (error) {
     return { status: 'failed', reason: error instanceof Error && error.message === 'case-unavailable' ? 'case-unavailable' : 'network' };
   }
