@@ -18,6 +18,7 @@ import {
   ISOLATED_DEAD_LETTER_QUEUE,
   ISOLATED_JOBS_QUEUE,
   assertIsolatedStagingEnvironment,
+  createIsolatedNetworkGuard,
   originOf,
   type IsolatedEnv,
 } from '../shared/isolatedStagingAnalyzer';
@@ -45,16 +46,7 @@ export const failClosedGenerate = (() => {
   });
 }) as unknown as GenerateOverride;
 
-/** Refuses any request whose origin is not the isolated origin. Refused requests never reach the network. */
-export function createIsolatedNetworkGuard(isolatedOrigin: string, innerFetch: typeof fetch = fetch): typeof fetch {
-  return (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
-    if (originOf(target) !== isolatedOrigin) {
-      throw new Error('Isolated staging network guard refused a non-isolated origin');
-    }
-    return innerFetch(input, init);
-  }) as typeof fetch;
-}
+export { createIsolatedNetworkGuard };
 
 /**
  * Builds the environment the consumer receives. It is an explicit allowlist: nothing else is copied.

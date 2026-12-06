@@ -193,3 +193,56 @@ export function isolatedTopologyViolations(topology: IsolatedTopology): string[]
   }
   return v;
 }
+
+/**
+ * Refuses any request whose origin is not the isolated origin, and refuses every redirect.
+ * Redirects are fetched with redirect: 'manual' and any 3xx response is an error, so a redirect can never carry a
+ * request to another origin. Refused requests never reach the network.
+ */
+export function createIsolatedNetworkGuard(isolatedOrigin: string, innerFetch: typeof fetch = fetch): typeof fetch {
+  return (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (originOf(target) !== isolatedOrigin) {
+      throw new Error('Isolated staging network guard refused a non-isolated origin');
+    }
+    const response = await innerFetch(input, { ...init, redirect: 'manual' });
+    if (response && response.status >= 300 && response.status < 400) {
+      throw new Error('Isolated staging network guard refused a redirect');
+    }
+    return response;
+  }) as typeof fetch;
+}
+
+/**
+ * The only database settings an isolated caller may use. It is an allowlist: no production key, no provider key.
+ * It asserts the producer role first, so the origin, the production-binding and APP_ENVIRONMENT rules all apply.
+ */
+export function isolatedDatabaseEnv(env: IsolatedEnv | undefined): {
+  APP_ENVIRONMENT: 'staging';
+  STAGING_SUPABASE_URL: string;
+  STAGING_SUPABASE_SERVICE_ROLE_KEY: string;
+  origin: string;
+} {
+  assertIsolatedStagingEnvironment(env, 'producer');
+  const origin = originOf(env?.STAGING_SUPABASE_URL) as string;
+  return {
+    APP_ENVIRONMENT: 'staging',
+    STAGING_SUPABASE_URL: env?.STAGING_SUPABASE_URL as string,
+    STAGING_SUPABASE_SERVICE_ROLE_KEY: env?.STAGING_SUPABASE_SERVICE_ROLE_KEY as string,
+    origin,
+  };
+}
+
+/** The isolated Firebase project. Tokens must be issued for it: the verifier checks the audience and issuer. */
+export function isolatedFirebaseEnv(env: { ISOLATED_FIREBASE_PROJECT_ID?: string; FIREBASE_PROJECT_ID?: string } | undefined): {
+  FIREBASE_PROJECT_ID: string;
+} {
+  const id = env?.ISOLATED_FIREBASE_PROJECT_ID;
+  if (!isPresent(id) || !/^[a-z0-9-]{6,30}$/.test(id)) {
+    throw new IsolatedStagingConfigError(['Isolated staging identity check failed: ISOLATED_FIREBASE_PROJECT_ID is unconfigured or malformed']);
+  }
+  if (isPresent(env?.FIREBASE_PROJECT_ID) && env?.FIREBASE_PROJECT_ID === id) {
+    throw new IsolatedStagingConfigError(['Isolated staging identity check failed: ISOLATED_FIREBASE_PROJECT_ID must differ from FIREBASE_PROJECT_ID']);
+  }
+  return { FIREBASE_PROJECT_ID: id };
+}

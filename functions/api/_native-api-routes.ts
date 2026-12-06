@@ -16,6 +16,7 @@ export const NATIVE_API_ROUTES: Record<string, readonly string[]> = {
   '/api/admin/gemini-models': ['GET'],
   '/api/admin/trust-interac': ['ALL'],
   '/api/analyze': ['POST'],
+  '/api/isolated-staging/jobs': ['POST'],
   '/api/analyzer-usage': ['GET'],
   '/api/case-timeline': ['POST'],
   '/api/claim-purchase': ['POST'],
