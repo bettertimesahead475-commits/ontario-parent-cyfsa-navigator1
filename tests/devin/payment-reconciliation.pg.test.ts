@@ -322,7 +322,10 @@ describe('payment reconciliation: matching parity and unmatched outcomes', () =>
   it('keeps the scanner regex and sender query exactly (gmailAgent.ts is the reference)', () => {
     const source = readSource(GMAIL_AGENT, 'utf8');
     expect(source).toContain(`const SENDER_QUERY = '${SENDER_QUERY}';`);
-    expect(source).toContain(`const REFERENCE_PATTERN = ${REFERENCE_PATTERN.toString()};`);
+    // The scanner keeps its 5-character pattern. The Worker also matches 8-character references.
+    expect(source).toContain('const REFERENCE_PATTERN = /\\bPS-[A-Z0-9]{5}\\b/;');
+    expect(REFERENCE_PATTERN.test('Ref PS-ABCD1 for basic')).toBe(true);
+    expect(REFERENCE_PATTERN.test('Ref PS-ABCD2EFG for basic')).toBe(true);
     expect(source).toContain(`const AMOUNT_PATTERN = ${AMOUNT_PATTERN.toString()};`);
     expect(source).toContain(`const PROCESSED_LABEL_NAME = "${PROCESSED_LABEL_NAME}";`);
     expect(source).toContain(`const STALE_PENDING_HOURS = ${STALE_PENDING_HOURS};`);

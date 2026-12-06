@@ -20,11 +20,15 @@
 //     alert for it at the same time.
 
 export const SENDER_QUERY = 'from:(interac.ca OR payments.interac.ca) newer_than:7d';
-export const REFERENCE_PATTERN = /\bPS-[A-Z0-9]{5}\b/;
+/** Only mail not yet labelled processed, so completed messages cost no subrequests on Workers Free. */
+export const UNPROCESSED_QUERY = SENDER_QUERY + ' -label:"CYFSA-Navigator-Processed"';
+// 5 characters: legacy references. 8 characters: references issued by request-access.ts since the reference widened.
+export const REFERENCE_PATTERN = /\bPS-[A-Z0-9]{5,8}\b/;
 export const AMOUNT_PATTERN = /\$\s?([0-9]+(?:\.[0-9]{2})?)/;
 export const PROCESSED_LABEL_NAME = 'CYFSA-Navigator-Processed';
 export const STALE_PENDING_HOURS = 48;
-export const MAX_MESSAGES_PER_RUN = 50;
+// Workers Free allows 50 external subrequests per invocation. A new message costs about 6 (claim, body, alert, finish, label), so 6 keeps a run inside the budget.
+export const MAX_MESSAGES_PER_RUN = 6;
 /** A claim whose holder has stopped (crash, timeout) becomes claimable again after this long. */
 export const CLAIM_LEASE_MS = 10 * 60 * 1000;
 
@@ -108,7 +112,44 @@ export async function reconcilePayments(deps: ReconcileDeps): Promise<ScanResult
   const { gmail, db, alert, now, newToken } = deps;
   const result = emptyResult();
 
-  const ids = await gmail.listMessageIds(SENDER_QUERY, MAX_MESSAGES_PER_RUN);
+  // Stale-pending alerts run first: a single query that the message loop must not starve.
+  const cutoffIso = new Date(now().getTime() - STALE_PENDING_HOURS * 60 * 60 * 1000).toISOString();
+  const stale = await db.listStalePendingPayments(cutoffIso);
+  for (const payment of stale) {
+    const referenceNumber = payment.reference_number;
+    if (!referenceNumber) continue;
+    const token = newToken();
+    const claimedAt = now();
+    const acquired = await db.claimStaleAlert(
+      referenceNumber,
+      token,
+      claimedAt.toISOString(),
+      new Date(claimedAt.getTime() + CLAIM_LEASE_MS).toISOString()
+    );
+    if (!acquired) continue;
+
+    const pendingSinceHours = Math.round((now().getTime() - new Date(payment.submitted_at).getTime()) / (60 * 60 * 1000));
+    const email = /^email:([^;]+)/.exec(payment.notes || '')?.[1]?.trim() || '';
+    const sent = await safeAlert(
+      alert,
+      `[CYFSA Navigator] Payment stuck pending ${pendingSinceHours}h with no matching e-transfer email - ${referenceNumber}`,
+      `A payment request has been pending for ${pendingSinceHours} hours (threshold: ${STALE_PENDING_HOURS}h) with no matching Interac e-transfer notification email found in the inbox at all.\n\n` +
+        `Reference number: ${referenceNumber}\n` +
+        `Plan: ${payment.plan}\n` +
+        `Expected amount: $${payment.amount}\n` +
+        `Parent email: ${email || '(not recorded)'}\n` +
+        `Requested at: ${payment.submitted_at}\n\n` +
+        `This usually means the parent's e-transfer notification was never sent, was missed by the scan, or the parent hasn't actually sent the money yet. Check the inbox manually and/or reach out to the parent.`
+    );
+    if (sent) {
+      await db.finishStaleAlert(referenceNumber, token, now().toISOString());
+    } else {
+      await db.releaseStaleAlert(referenceNumber, token);
+    }
+    result.stalePending.push({ referenceNumber, pendingSinceHours });
+  }
+
+  const ids = await gmail.listMessageIds(UNPROCESSED_QUERY, MAX_MESSAGES_PER_RUN);
   result.scanned = ids.length;
 
   for (const messageId of ids) {
@@ -179,9 +220,9 @@ export async function reconcilePayments(deps: ReconcileDeps): Promise<ScanResult
           `Reference number: ${referenceNumber}\n` +
           `Amount detected: $${amount}\n` +
           `Gmail message: ${gmailMessageLink(messageId)}\n\n` +
-          `Approve with:\n` +
-          `POST /api/admin/approve-payment\n` +
-          `  header: x-admin-secret: <ADMIN_SECRET>\n` +
+          `Approve as a signed-in administrator in the CYFSA admin console, or send:\n` +
+          `POST /api/admin/payments/approve\n` +
+          `  signed in as an administrator; no shared secret is sent\n` +
           `  body: {"referenceNumber":"${referenceNumber}","amountReceived":${amount}}`
       );
       if (!sent) {
@@ -227,42 +268,6 @@ export async function reconcilePayments(deps: ReconcileDeps): Promise<ScanResult
         // best effort; the lease expiry covers it
       }
     }
-  }
-
-  const cutoffIso = new Date(now().getTime() - STALE_PENDING_HOURS * 60 * 60 * 1000).toISOString();
-  const stale = await db.listStalePendingPayments(cutoffIso);
-  for (const payment of stale) {
-    const referenceNumber = payment.reference_number;
-    if (!referenceNumber) continue;
-    const token = newToken();
-    const claimedAt = now();
-    const acquired = await db.claimStaleAlert(
-      referenceNumber,
-      token,
-      claimedAt.toISOString(),
-      new Date(claimedAt.getTime() + CLAIM_LEASE_MS).toISOString()
-    );
-    if (!acquired) continue;
-
-    const pendingSinceHours = Math.round((now().getTime() - new Date(payment.submitted_at).getTime()) / (60 * 60 * 1000));
-    const email = (payment.notes || '').replace(/^email:/, '').trim();
-    const sent = await safeAlert(
-      alert,
-      `[CYFSA Navigator] Payment stuck pending ${pendingSinceHours}h with no matching e-transfer email - ${referenceNumber}`,
-      `A payment request has been pending for ${pendingSinceHours} hours (threshold: ${STALE_PENDING_HOURS}h) with no matching Interac e-transfer notification email found in the inbox at all.\n\n` +
-        `Reference number: ${referenceNumber}\n` +
-        `Plan: ${payment.plan}\n` +
-        `Expected amount: $${payment.amount}\n` +
-        `Parent email: ${email || '(not recorded)'}\n` +
-        `Requested at: ${payment.submitted_at}\n\n` +
-        `This usually means the parent's e-transfer notification was never sent, was missed by the scan, or the parent hasn't actually sent the money yet. Check the inbox manually and/or reach out to the parent.`
-    );
-    if (sent) {
-      await db.finishStaleAlert(referenceNumber, token, now().toISOString());
-    } else {
-      await db.releaseStaleAlert(referenceNumber, token);
-    }
-    result.stalePending.push({ referenceNumber, pendingSinceHours });
   }
 
   return result;

@@ -3,6 +3,9 @@
 -- cause already-alerted e-transfers to be alerted again. The guard below refuses.
 begin;
 
+-- Lock both tables before counting: a plain count does not block a concurrent insert, and the lock is held to commit.
+lock table public.gmail_processed_messages, public.stale_payment_alerts in access exclusive mode;
+
 do $$
 declare
   n_processed bigint;
