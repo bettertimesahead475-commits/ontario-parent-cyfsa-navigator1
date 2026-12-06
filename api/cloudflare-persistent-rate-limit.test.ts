@@ -108,8 +108,10 @@ describe('persistent rate limiting (T-05, pending approval)', () => {
     });
   }
 
-  it('fails closed exactly for activation codes, purchase claims, access requests and trust confirmations', () => {
-    expect(Object.entries(RATE_LIMIT_STORE_FAILURE_MODE).filter(([, m]) => m === 'closed').map(([b]) => b).sort()).toEqual(['activateCode', 'claimPurchase', 'requestAccess', 'trustInteracConfirm']);
+  it('fails closed for account, payment and matter invitation mutations', () => {
+    expect(Object.entries(RATE_LIMIT_STORE_FAILURE_MODE).filter(([, mode]) => mode === 'closed').map(([bucket]) => bucket).sort()).toEqual([
+      'activateCode', 'claimPurchase', 'matterGrantAccept', 'matterGrantCreate', 'requestAccess', 'trustInteracConfirm',
+    ]);
     expect(Object.keys(RATE_LIMIT_STORE_FAILURE_MODE).sort()).toEqual(Object.keys(RATE_LIMITS).sort());
   });
 

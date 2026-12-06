@@ -44,18 +44,36 @@ Notes:
 - #242 (claude/trust-interac-flagged): payments_trust_confirmation.sql and its .down. Not reviewed in depth here. Its flag is off. It should be applied only after its own dependency and rollback review.
 - #243 (claude/project-thread-4tlhfa): the same create_navigator_case_items migration as step 3. Its rollback is in the same file set.
 
-## 5. Reviewer invitation and case-sharing (design only, not built)
+## 5. Reviewer invitation and case-sharing (ported to Cloudflare, flag off)
 
-Owner direction (2026-12-05): a parent or case owner invites a reviewer by verified identity, with a matter-scoped role, revocable access, an audit trail, and read-only access by default. Professional mode checks active reviewer membership on every request. There is no owner impersonation, no shared credentials, and no cross-matter access. The existing self-reviewer route stays until the new flow passes authorization tests.
+Owner direction (2026-12-05): a parent or case owner invites a reviewer by verified identity, with a matter-scoped role, revocable access, an audit trail, and read-only access by default. Professional mode checks active reviewer membership on every request. There is no owner impersonation, no shared credentials, and no cross-matter access.
 
-Proposed shape:
-- Table navigator_matter_invitations: matter_id, invitee_email_hash (never the raw address), invited_by_account_id, role (REVIEWER, read-only), status (pending, accepted, revoked, expired), expires_at, created_at, decided_at.
-- Accepting an invitation creates a navigator_matter_members row with role REVIEWER for the invitee's own verified account. Revoking sets status and deletes the membership in one transaction.
-- Audit table navigator_matter_access_events: append-only, records invite, accept, revoke, and each professional-mode read (matter, account, time).
-- Authorization on every request: the caller's verified uid maps to the caller's account, that account holds an active REVIEWER row on the matter, and the membership is not revoked. This reuses isCallerMatterReviewer, which already names the caller.
-- Tests before any route: invite, accept, revoke, expired invitation, reviewer on another matter, owner impersonation attempt, and a revoked reviewer's read.
+The repo already has a matter access grant model (api/services/professionalMatterAccess.ts, contract v4 in `supabase/migrations_pending_approval/create_navigator_matter_access_lifecycle_recipient_v4.sql`). It covers token-hashed invitations, a recipient bound to one canonical verified email, expiry, owner-only revocation, and an append-only event log. The Cloudflare port reuses it and adds no new tables. The frontend was already built against this model: ProfessionalAccessPanel (owner) and AcceptInvitation at `/accept-invitation#t=<token>` (recipient, with telemetry scrubbing in src/utils/invitationFragment.ts).
 
-Status: design only. Building it adds two new tables and changes access control, so it needs its own migration, approval, and tests. I have not written it.
+Cloudflare routes (functions/api/_matter-access-handler.ts, flag MATTER_ACCESS_ENABLED, default off), at the paths the existing frontend calls:
+- POST /api/matters/{matterId}/access-grants: owner invites one verified-email recipient. Returns 201 with `invitationToken` (the panel shows the link to the owner), `grant`, and `emailQueued`.
+- POST /api/access-invitations/accept: verified recipient accepts with the token. Returns `{matterId}`.
+- POST /api/access-grants/{grantId}/revoke: owner revokes.
+- GET /api/matters/{matterId}/access-events: event log via list_matter_access_events, scoped in the database (OWNER all, REVIEWER own events).
+
+Also in this change:
+- The invitation email is queued through the transactional outbox as kind matter_invitation. The link is `/accept-invitation#t=<token>`. The token is sealed and sent only at send time. If the email cannot be queued, the grant still exists and the response says emailQueued false.
+- Create and accept are rate limited (matterGrantCreate, matterGrantAccept), failing closed when the shared store is down.
+- A duplicate `/invitations` page was built and reverted. The existing `/accept-invitation` page is the one to use.
+
+Professional mode for invited reviewers (chat, commit e6c5d37):
+- `audience: "professional"` on POST /api/v2/legal-chat requires a case_id, and the caller must pass `isMatterReviewer`. That check (supabase-chat-adapters.ts, `isInvitedMatterReviewer`) requires an active caller account, exactly one REVIEWER membership on the matter, and at least one ACCEPTED grant for that account with `revoked_at` null. It runs on every request.
+- An invited reviewer can read the owner's case only in professional mode. Parent audience still returns 404 for that case, and the professional view is removed from every parent response.
+- Fails closed: a failed reviewer check returns 503 REVIEWER_CHECK_UNAVAILABLE. A non-reviewer gets 403 PROFESSIONAL_MODE_REQUIRES_REVIEWER, and a request without a case gets 403 PROFESSIONAL_MODE_REQUIRES_CASE.
+- The LegalChatPanel toggle is enabled only with a case selected. It shows the professional view as escaped text.
+- Read-only Lawyer Case Brief for invited reviewers: GET /api/professional-workspace/matters/{id}/outputs/case-brief (functions/api/professional-workspace/[[path]].ts, builder in shared/professional-case-brief.ts). It requires the same per-request grant and REVIEWER check, returns JSON only, and never writes or exports. Owner accounts are refused on this route.
+- Open product item: professional-tier entitlement. No professional tier exists in code, so the reviewer grant is the only gate. Do not invent a tier; the product owner must define one.
+
+Still missing before this can be enabled:
+- Delivery decision for the owner: the existing panel is copy-link, and this port adds email as well. Confirm both, or copy-link only.
+- The Express access-audit route (GET /api/matters/:id/access-audit) is not ported. It has a different response shape from access-events.
+- The v4 migration, the event-log migration, and the outbox kind change are unapplied in migrations_pending_approval. Applying them needs the isolated staging target and approval.
+- Nothing has run against a database. Tests use fakes only.
 
 ## 6. Open items for the owner
 

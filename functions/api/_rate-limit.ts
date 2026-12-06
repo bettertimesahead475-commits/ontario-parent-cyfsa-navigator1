@@ -17,6 +17,8 @@ export const RATE_LIMITS = {
   claimPurchase: { limit: 6, windowMs: 10 * 60_000 },
   trustInteracConfirm: { limit: 6, windowMs: 10 * 60_000 },
   adminWrite: { limit: 30, windowMs: 60_000 },
+  matterGrantCreate: { limit: 10, windowMs: 60 * 60_000 },
+  matterGrantAccept: { limit: 10, windowMs: 10 * 60_000 },
 } satisfies Record<string, RateLimitRule>;
 
 const MAX_TRACKED_KEYS = 5_000;

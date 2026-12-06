@@ -52,7 +52,7 @@ export default function CaseSaveStatus() {
           onClick={async () => { await flush(store); }}>Try saving again</button>
       </p>}
       {failed > 0 && <p role="alert">
-        {failed} item{failed === 1 ? "" : "s"} from your documents could not be saved to your case. Nothing has been deleted; the items are kept here.{" "}
+        {failed} result{failed === 1 ? "" : "s"} could not be saved to Case Workspace. Your report and documents are still kept in this browser, and nothing has been deleted.{" "}
         <button type="button" disabled={busy} className="underline font-semibold"
           onClick={async () => { await retryFailedJobs(store); await flush(store); }}>Retry</button>
       </p>}
