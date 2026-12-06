@@ -186,9 +186,12 @@ async function enqueue(
   const stored = scopedKey(owner, key);
   const existing = (await store.list()).find(j => j.key === stored);
   if (existing?.status === 'saved') return existing;
+  // A job keeps the case it was first bound to while it is unsaved. Queuing the same item again after the parent
+  // selected another case must not move it: the case it was queued for is the only one it is ever sent to.
+  const boundCaseId = existing?.caseId ?? caseId;
   const job: AttachJob = {
     key: stored, kind, status: 'pending', attempts: 0, nextAttemptAt: now, lastError: null, savedAt: null,
-    createdAt: existing?.createdAt ?? now, owner, caseId, input,
+    createdAt: existing?.createdAt ?? now, owner, caseId: boundCaseId, input,
   };
   await store.put(job);
   return job;
