@@ -28,6 +28,7 @@ import { getUserKey } from "../utils/storage";
 import { useLocation } from "wouter";
 import { auth, signInMinimal } from "../utils/firebase";
 import { apiFetch } from "../utils/api";
+import { isLegalAssistantEnabled, LEGAL_ASSISTANT_PRICING_LINE } from "../utils/legalAssistantAvailability";
 import MyOrdersPanel from "./MyOrdersPanel";
 import { trackEvent } from "../lib/analytics";
 
@@ -749,6 +750,12 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                   <Check className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
                   <span>Multi-File RAG Chat &amp; Forensic Workspace</span>
                 </div>
+                {isLegalAssistantEnabled() && (
+                  <div className="flex items-start gap-2.5">
+                    <Check className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
+                    <span>{LEGAL_ASSISTANT_PRICING_LINE}</span>
+                  </div>
+                )}
                 <div className="flex items-start gap-2.5">
                   <Check className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
                   <span>Lawyer Case Brief included (print-ready PDF and text export for your lawyer)</span>

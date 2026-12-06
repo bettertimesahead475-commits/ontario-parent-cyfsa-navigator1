@@ -52,7 +52,9 @@ import { setQueueOwnerProvider } from "./utils/caseWorkspace/durableQueue";
 import { auth, signOutOfAccount } from "./utils/firebase";
 
 // Core icons represent core section identity
-import { Scale, BookOpen, Clock, Heart, Sparkles, FileSpreadsheet, Headphones, Users, ChevronRight, Menu, X, AlertCircle, Settings, Smartphone, Check, Printer, Shield, User, FolderHeart, Coins, LogOut } from "lucide-react";
+import { Scale, BookOpen, Clock, Heart, Sparkles, FileSpreadsheet, Headphones, Users, ChevronRight, Menu, X, AlertCircle, Settings, Smartphone, Check, Printer, Shield, User, FolderHeart, Coins, LogOut, MessageSquare } from "lucide-react";
+import { isLegalAssistantEnabled, legalAssistantNavGroup } from "./utils/legalAssistantAvailability";
+import LegalAssistantUnavailable from "./components/LegalAssistantUnavailable";
 
 export default function App() {
   useGlobalResetListener();
@@ -145,6 +147,7 @@ export default function App() {
   }, []);
 
   // Six primary destinations; keep existing URLs intact for bookmarks and deep links.
+  const legalEnabled = isLegalAssistantEnabled();
   const navGroups = [
     { name: "Start Here", path: "/", icon: <Heart className="w-4 h-4" />, children: [] },
     { name: "Your Rights & CAS Powers", path: "/cas-powers-rights", icon: <Scale className="w-4 h-4" />, children: [
@@ -165,11 +168,9 @@ export default function App() {
       { name: "Document Analyzer", path: "/document-analyzer" },
       { name: "Example Analysis", path: "/analysis-example" },
     ] },
+    ...legalAssistantNavGroup(legalEnabled).map(group => ({ ...group, icon: <MessageSquare className="w-4 h-4" /> })),
     { name: "My Case", path: "/case-workspace", icon: <Shield className="w-4 h-4" />, children: [
       { name: "Case Workspace", path: "/case-workspace" },
-      ...(import.meta.env.VITE_LEGAL_CHAT_ENABLED === "true"
-        ? [{ name: "Legal Assistant", path: "/legal-chat" }]
-        : []),
       { name: "Forms & Case Brief", path: "/templates" },
     ] },
     { name: "Resources", path: "/lawyers", icon: <BookOpen className="w-4 h-4" />, children: [
@@ -496,13 +497,20 @@ export default function App() {
 
           <Route path="/case-workspace">
             <RequireAuth>
+              {legalEnabled && (
+                <div className="mx-auto max-w-7xl px-4 pt-4">
+                  <Link href="/legal-chat" className="inline-flex items-center gap-2 text-sm font-semibold text-brand-700 underline">
+                    <MessageSquare className="w-4 h-4" aria-hidden="true" /> Ask the Legal Assistant
+                  </Link>
+                </div>
+              )}
               <CaseActionWorkspace />
             </RequireAuth>
           </Route>
 
           <Route path="/legal-chat">
             <RequireAuth>
-              <LegalChatPanel />
+              {legalEnabled ? <LegalChatPanel /> : <LegalAssistantUnavailable />}
             </RequireAuth>
           </Route>
 
