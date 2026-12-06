@@ -21,6 +21,12 @@ export const INSERT_SQL = 'INSERT INTO campaign_events (event, path, tier, utm_s
 export interface AnalyticsEnv {
   /** Explicit opt-in; only production on the canonical domain may record customer events. */
   APP_ENVIRONMENT?: string;
+  /**
+   * Analytics-only production opt-in. Deliberately NOT APP_ENVIRONMENT: APP_ENVIRONMENT=production also switches the
+   * Supabase target (_supabase-target.ts) to PRODUCTION_SUPABASE_*, which is the unused qboids project, while the live
+   * database is the STAGING_SUPABASE_* project (nxfhvebzzobegubefcda). Enabling analytics must never move the database.
+   */
+  ANALYTICS_SCOPE?: string;
   /** Cloudflare D1 database holding campaign_events (see d1/analytics/0001_campaign_events.sql). */
   CAMPAIGN_DB?: { prepare: (sql: string) => { bind: (...values: unknown[]) => { run: () => Promise<unknown> } } };
   /** Set to "false" to switch intake off without a redeploy of other code. */
@@ -35,7 +41,7 @@ function reject(status: number, error: string): Response {
 
 export const onRequestPost = async ({ request, env }: { request: Request; env: AnalyticsEnv }): Promise<Response> => {
   // Customer-only: intake records only when explicitly enabled on production for the canonical host (PR #241 gate).
-  if (env.ANALYTICS_ENABLED !== 'true' || env.APP_ENVIRONMENT !== 'production' || new URL(request.url).hostname !== 'cyfsanavigator.com') return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+  if (env.ANALYTICS_ENABLED !== 'true' || env.ANALYTICS_SCOPE !== 'production' || env.APP_ENVIRONMENT === 'staging' || new URL(request.url).hostname !== 'cyfsanavigator.com') return new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
 
   const contentType = request.headers.get('content-type') || '';
   if (!contentType.toLowerCase().startsWith('application/json') && !contentType.toLowerCase().startsWith('text/plain')) {

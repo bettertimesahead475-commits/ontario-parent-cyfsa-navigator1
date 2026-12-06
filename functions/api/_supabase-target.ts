@@ -12,6 +12,10 @@
  */
 
 export const STAGING_SUPABASE_ORIGIN = 'https://nxfhvebzzobegubefcda.supabase.co';
+// WARNING (verified 2026-12-06): the live site's database is nxfhvebzzobegubefcda, selected through STAGING_SUPABASE_*
+// with APP_ENVIRONMENT unset. qboidsfpjuxeqtfotryj ('cyfsa-navigator live') is NOT used by cyfsanavigator.com. Do not set
+// APP_ENVIRONMENT=production on the live Pages project or executor until this constant and PRODUCTION_SUPABASE_* point at
+// the real live project: doing so today would disconnect the site from its database.
 export const PRODUCTION_SUPABASE_ORIGIN = 'https://qboidsfpjuxeqtfotryj.supabase.co';
 
 export type SupabaseEnvironment = 'production' | 'staging';

@@ -11,7 +11,7 @@ import {
 } from '../../shared/campaignAnalytics';
 import { onRequestPost, INSERT_SQL, type AnalyticsEnv } from '../../functions/api/analytics-event';
 
-const productionEnv = { ANALYTICS_ENABLED: 'true', APP_ENVIRONMENT: 'production' };
+const productionEnv = { ANALYTICS_ENABLED: 'true', ANALYTICS_SCOPE: 'production' };
 const ok = { event: 'page_view', path: '/' } as const;
 
 function postRequest(body: unknown, headers: Record<string, string> = {}): Request {
@@ -193,6 +193,20 @@ describe('POST /api/analytics-event', () => {
     const request = new Request('https://preview.pages.dev/api/analytics-event', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(ok) });
     const res = await onRequestPost({ request, env: { ...productionEnv, CAMPAIGN_DB: { prepare } } });
     expect(res.status).toBe(204);
+    expect(prepare).not.toHaveBeenCalled();
+  });
+});
+
+describe('analytics opt-in never depends on the Supabase environment switch', () => {
+  it('records on the canonical host with ANALYTICS_SCOPE=production and APP_ENVIRONMENT unset (the live configuration)', async () => {
+    const prepare = vi.fn(() => ({ bind: () => ({ run: async () => ({}) }) }));
+    const res = await onRequestPost({ request: postRequest(ok), env: { ANALYTICS_ENABLED: 'true', ANALYTICS_SCOPE: 'production', CAMPAIGN_DB: { prepare } } });
+    expect(res.status).toBe(204);
+    expect(prepare).toHaveBeenCalled();
+  });
+  it('APP_ENVIRONMENT=production alone does not enable analytics', async () => {
+    const prepare = vi.fn();
+    await onRequestPost({ request: postRequest(ok), env: { ANALYTICS_ENABLED: 'true', APP_ENVIRONMENT: 'production', CAMPAIGN_DB: { prepare } } });
     expect(prepare).not.toHaveBeenCalled();
   });
 });
