@@ -73,7 +73,7 @@ export interface ReconciliationDb {
   /** Drops this token's claim so the message is retried on the next run. */
   releaseMessage(messageId: string, token: string): Promise<void>;
   /** Pending payments submitted before cutoffIso. Read-only. */
-  listStalePendingPayments(cutoffIso: string): Promise<PendingPayment[]>;
+  listStalePendingPayments(cutoffIso: string, limit: number): Promise<PendingPayment[]>;
   /** Acquires a lease on a stale-payment alert, or takes over an expired one. False if already sent or held. */
   claimStaleAlert(referenceNumber: string, token: string, nowIso: string, leaseUntilIso: string): Promise<boolean>;
   finishStaleAlert(referenceNumber: string, token: string, nowIso: string): Promise<boolean>;
@@ -116,7 +116,7 @@ export async function reconcilePayments(deps: ReconcileDeps): Promise<ScanResult
 
   // Stale-pending alerts run first: a single query that the message loop must not starve.
   const cutoffIso = new Date(now().getTime() - STALE_PENDING_HOURS * 60 * 60 * 1000).toISOString();
-  const stale = (await db.listStalePendingPayments(cutoffIso)).slice(0, MAX_STALE_ALERTS_PER_RUN);
+  const stale = await db.listStalePendingPayments(cutoffIso, MAX_STALE_ALERTS_PER_RUN);
   for (const payment of stale) {
     const referenceNumber = payment.reference_number;
     if (!referenceNumber) continue;

@@ -18,6 +18,7 @@ begin
   end if;
 end $$;
 
+drop function if exists public.stale_payments_to_alert(timestamptz, integer);
 drop table if exists public.gmail_processed_messages;
 drop table if exists public.stale_payment_alerts;
 

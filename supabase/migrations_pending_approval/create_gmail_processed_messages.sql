@@ -69,9 +69,27 @@ revoke all on table public.stale_payment_alerts from anon, authenticated;
 grant select, insert, update, delete on table public.gmail_processed_messages to service_role;
 grant select, insert, update, delete on table public.stale_payment_alerts to service_role;
 
+-- Stale-pending candidates, chosen in the database: already-alerted payments are excluded here, so a backlog
+-- of sent alerts can never take the batch. Ordered and limited so each run sees the same bounded set.
+create or replace function public.stale_payments_to_alert(cutoff timestamptz, max_rows integer)
+returns table (reference_number text, amount numeric, plan text, notes text, submitted_at timestamptz)
+language sql stable security invoker set search_path = public
+as $$
+  select p.reference_number, p.amount, p.plan, p.notes, p.submitted_at
+  from public.payments p
+  where p.status = 'pending' and p.submitted_at < cutoff
+    and not exists (select 1 from public.stale_payment_alerts s
+                    where s.reference_number = p.reference_number and s.claim_state = 'sent')
+  order by p.submitted_at asc, p.reference_number asc
+  limit greatest(max_rows, 0);
+$$;
+revoke all on function public.stale_payments_to_alert(timestamptz, integer) from public, anon, authenticated;
+grant execute on function public.stale_payments_to_alert(timestamptz, integer) to service_role;
+
 commit;
 
 -- POST-APPLY VERIFICATION (expect the results shown):
+--   select has_function_privilege('anon', 'public.stale_payments_to_alert(timestamptz, integer)', 'EXECUTE'); -- false
 --   select has_table_privilege('anon', 'public.gmail_processed_messages', 'SELECT');     -- false
 --   select has_table_privilege('authenticated', 'public.stale_payment_alerts', 'SELECT'); -- false
 --   select relrowsecurity from pg_class where relname in ('gmail_processed_messages','stale_payment_alerts'); -- true, true

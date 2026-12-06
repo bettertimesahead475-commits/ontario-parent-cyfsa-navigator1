@@ -68,15 +68,10 @@ export function postgrestReconciliationDb(call: ReturnType<typeof postgrestClien
     async releaseMessage(messageId, token) {
       await call('DELETE', `${MSG}?message_id=eq.${enc(messageId)}&claim_token=eq.${enc(token)}&claim_state=eq.claimed`, undefined, rep);
     },
-    async listStalePendingPayments(cutoffIso) {
-      // One extra request lists already-alerted references; they are dropped here so they cost nothing per run.
-      const sent = await call('GET', `${STALE}?select=reference_number&claim_state=eq.sent`);
-      const sentRefs = new Set((sent as { reference_number: string }[]).map((r) => r.reference_number));
-      const rows = await call(
-        'GET',
-        `payments?select=reference_number,amount,plan,notes,submitted_at&status=eq.pending&submitted_at=lt.${enc(cutoffIso)}`
-      );
-      return (rows as PendingPayment[]).filter((r) => !sentRefs.has(r.reference_number));
+    async listStalePendingPayments(cutoffIso, limit) {
+      // The database excludes already-alerted payments, orders, and limits: one request, bounded whatever the history.
+      const rows = await call('POST', 'rpc/stale_payments_to_alert', { cutoff: cutoffIso, max_rows: limit });
+      return rows as PendingPayment[];
     },
     async claimStaleAlert(referenceNumber, token, nowIso, leaseUntilIso) {
       const inserted = await call('POST', `${STALE}?on_conflict=reference_number`, [

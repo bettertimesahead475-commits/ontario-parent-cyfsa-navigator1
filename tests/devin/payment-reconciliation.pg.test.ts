@@ -91,14 +91,13 @@ function pgliteDb(db: PGlite, wrap?: (name: string, fn: () => Promise<any>) => P
       run('releaseMessage', async () => {
         await db.query(`delete from gmail_processed_messages where message_id = $1 and claim_token = $2 and claim_state = 'claimed'`, [messageId, token]);
       }),
-    listStalePendingPayments: (cutoffIso) =>
+    listStalePendingPayments: (cutoffIso, limit) =>
       run('listStalePendingPayments', async () => {
         const r = await db.query(
           `select reference_number, amount::float8 as amount, plan, notes,
-             to_char(submitted_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as submitted_at from payments
-           where status = 'pending' and submitted_at < $1
-             and not exists (select 1 from stale_payment_alerts s where s.reference_number = payments.reference_number and s.claim_state = 'sent')`,
-          [cutoffIso]
+             to_char(submitted_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as submitted_at
+           from stale_payments_to_alert($1::timestamptz, $2)`,
+          [cutoffIso, limit]
         );
         return r.rows as any;
       }),
@@ -484,6 +483,23 @@ describe('payment reconciliation: subrequest budget and label progression (revie
     const result = await reconcilePayments(makeDeps(pgliteDb(db), gmail, alert, clock));
     expect(result.matchedPendingApproval.map((m) => m.referenceNumber)).toEqual(['PS-ABCD1']);
     expect(sent.some((s) => /PS-OLD\d\d/.test(s.subject))).toBe(false);
+    await db.close();
+  });
+});
+describe('payment reconciliation: stale candidates are chosen in the database', () => {
+  it('skips already-alerted payments in the database, so an unalerted overdue payment is still chosen', async () => {
+    const db = await freshDb();
+    for (let i = 0; i < 25; i++) {
+      const ref = `PS-OLD${String(i).padStart(2, '0')}`;
+      await db.query(`insert into payments (reference_number, amount, plan, notes, submitted_at, status) values ($1, 100, 'basic', null, '2026-12-01T00:00:00Z', 'pending')`, [ref]);
+      await db.query(`insert into stale_payment_alerts (reference_number, claim_state, alerted_at) values ($1, 'sent', now())`, [ref]);
+    }
+    await db.query(`insert into payments (reference_number, amount, plan, notes, submitted_at, status) values ('PS-LATE01', 100, 'basic', 'email:late@example.com', '2026-12-01T06:00:00Z', 'pending')`);
+    const { port: gmail } = fakeGmail({});
+    const { port: alert, sent } = fakeAlert(true);
+    const clock = { t: new Date('2026-12-03T12:00:00Z') };
+    await reconcilePayments(makeDeps(pgliteDb(db), gmail, alert, clock));
+    expect(sent.some((s) => s.subject.includes('PS-LATE01'))).toBe(true);
     await db.close();
   });
 });
