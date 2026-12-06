@@ -1,5 +1,6 @@
 // Contract test for the pending credit RPCs, run against a DISPOSABLE Postgres (CI service container only).
 // Calls every reserve / release / finalize path as service_role, the role the application uses.
+// SQL is sent on stdin and values are bound as psql variables (:'name'), never concatenated into the statement.
 // Usage: DATABASE_URL=postgres://... node scripts/isolated-rpc-contract.mjs
 import { execFileSync } from 'node:child_process';
 
@@ -9,18 +10,28 @@ if (!url || !/^postgres(ql)?:\/\/([^@/]+@)?(localhost|127\.0\.0\.1)[:/]/.test(ur
   process.exit(2);
 }
 
-const sql = (statement) =>
-  execFileSync('psql', ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1', url, '-c', `set role service_role; ${statement}`], { encoding: 'utf8' }).trim();
-const json = (statement) => JSON.parse(sql(statement));
+// Runs one statement that returns a single jsonb value. Values come from `vars` and are bound by psql.
+const query = (statement, vars = {}) => {
+  const args = ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1'];
+  for (const [name, value] of Object.entries(vars)) args.push('-v', `${name}=${value}`);
+  args.push(url);
+  const out = execFileSync('psql', args, {
+    input: `set role service_role;\n${statement}\n`,
+    encoding: 'utf8',
+  }).trim();
+  return JSON.parse(out);
+};
 
 const paidReserve = (session, request, granted) =>
-  json(`select public.paid_reserve_credit('${session}','${request}','total',${granted},now(),'15 minutes'::interval,'60 seconds'::interval)`);
+  query(`select public.paid_reserve_credit(:'session', :'request', 'total', ${Number(granted)}, now(), '15 minutes'::interval, '60 seconds'::interval);`, { session, request });
 const paidRelease = (session, request, reservationId) =>
-  json(`select public.paid_release_credit('${session}','${request}','${reservationId}',now())`);
-const paidFinalize = (session, request) => json(`select public.paid_finalize_credit('${session}','${request}',now())`);
+  query(`select public.paid_release_credit(:'session', :'request', :'reservation', now());`, { session, request, reservation: reservationId });
+const paidFinalize = (session, request) =>
+  query(`select public.paid_finalize_credit(:'session', :'request', now());`, { session, request });
 const freeReserve = (uid, request, limit) =>
-  json(`select public.free_reserve_scan('${uid}','${request}',${limit},now(),'15 minutes'::interval)`);
-const freeFinalize = (uid, request) => json(`select public.free_finalize_scan('${uid}','${request}',now())`);
+  query(`select public.free_reserve_scan(:'uid', :'request', ${Number(limit)}, now(), '15 minutes'::interval);`, { uid, request });
+const freeFinalize = (uid, request) =>
+  query(`select public.free_finalize_scan(:'uid', :'request', now());`, { uid, request });
 
 const failures = [];
 const check = (name, ok, detail = '') => {
