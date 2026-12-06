@@ -27,8 +27,10 @@ export const REFERENCE_PATTERN = /\bPS-[A-Z0-9]{5,8}\b/;
 export const AMOUNT_PATTERN = /\$\s?([0-9]+(?:\.[0-9]{2})?)/;
 export const PROCESSED_LABEL_NAME = 'CYFSA-Navigator-Processed';
 export const STALE_PENDING_HOURS = 48;
-// Workers Free allows 50 external subrequests per invocation. A new message costs about 6 (claim, body, alert, finish, label), so 6 keeps a run inside the budget.
-export const MAX_MESSAGES_PER_RUN = 6;
+// Workers Free allows 50 external subrequests per invocation. A new message costs up to about 6 (claim, body, alert, finish, label).
+// Five messages plus at most three stale alerts keeps a run inside the budget.
+export const MAX_MESSAGES_PER_RUN = 5;
+export const MAX_STALE_ALERTS_PER_RUN = 3;
 /** A claim whose holder has stopped (crash, timeout) becomes claimable again after this long. */
 export const CLAIM_LEASE_MS = 10 * 60 * 1000;
 
@@ -114,7 +116,7 @@ export async function reconcilePayments(deps: ReconcileDeps): Promise<ScanResult
 
   // Stale-pending alerts run first: a single query that the message loop must not starve.
   const cutoffIso = new Date(now().getTime() - STALE_PENDING_HOURS * 60 * 60 * 1000).toISOString();
-  const stale = await db.listStalePendingPayments(cutoffIso);
+  const stale = (await db.listStalePendingPayments(cutoffIso)).slice(0, MAX_STALE_ALERTS_PER_RUN);
   for (const payment of stale) {
     const referenceNumber = payment.reference_number;
     if (!referenceNumber) continue;
@@ -190,6 +192,12 @@ export async function reconcilePayments(deps: ReconcileDeps): Promise<ScanResult
           outcome: 'no_reference_found',
           alerted_at: sent ? now().toISOString() : null,
         });
+        // Label terminal mail so it leaves the query and cannot crowd out later messages.
+        try {
+          await gmail.applyProcessedLabel(messageId);
+        } catch (labelErr: any) {
+          result.labelErrors.push({ messageId, error: labelErr?.message || String(labelErr) });
+        }
         continue;
       }
       if (!amountMatch) {
@@ -205,6 +213,12 @@ export async function reconcilePayments(deps: ReconcileDeps): Promise<ScanResult
           outcome: 'no_amount_found',
           alerted_at: sent ? now().toISOString() : null,
         });
+        // Label terminal mail so it leaves the query and cannot crowd out later messages.
+        try {
+          await gmail.applyProcessedLabel(messageId);
+        } catch (labelErr: any) {
+          result.labelErrors.push({ messageId, error: labelErr?.message || String(labelErr) });
+        }
         continue;
       }
 
@@ -264,6 +278,12 @@ export async function reconcilePayments(deps: ReconcileDeps): Promise<ScanResult
           outcome: `error: ${errorMessage}`,
           alerted_at: sent ? now().toISOString() : null,
         });
+        // Label terminal mail so it leaves the query and cannot crowd out later messages.
+        try {
+          await gmail.applyProcessedLabel(messageId);
+        } catch (labelErr: any) {
+          result.labelErrors.push({ messageId, error: labelErr?.message || String(labelErr) });
+        }
       } catch {
         // best effort; the lease expiry covers it
       }

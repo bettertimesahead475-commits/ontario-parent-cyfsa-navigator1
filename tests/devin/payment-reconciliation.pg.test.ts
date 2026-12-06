@@ -96,7 +96,8 @@ function pgliteDb(db: PGlite, wrap?: (name: string, fn: () => Promise<any>) => P
         const r = await db.query(
           `select reference_number, amount::float8 as amount, plan, notes,
              to_char(submitted_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as submitted_at from payments
-           where status = 'pending' and submitted_at < $1`,
+           where status = 'pending' and submitted_at < $1
+             and not exists (select 1 from stale_payment_alerts s where s.reference_number = payments.reference_number and s.claim_state = 'sent')`,
           [cutoffIso]
         );
         return r.rows as any;
@@ -137,8 +138,8 @@ type Inbox = Record<string, string>;
 function fakeGmail(inbox: Inbox, opts: { labelFails?: boolean } = {}) {
   const labels: string[] = [];
   const port: GmailPort = {
-    async listMessageIds() {
-      return Object.keys(inbox);
+    async listMessageIds(_query: string, max: number) {
+      return Object.keys(inbox).filter((id) => !labels.includes(id)).slice(0, max);
     },
     async getBodyText(id) {
       return inbox[id];
@@ -193,7 +194,8 @@ describe('payment reconciliation: duplicate protection', () => {
     expect(row.claim_token).toBeNull();
 
     const second = await reconcilePayments(makeDeps(pgliteDb(db), gmail, alert, clock));
-    expect(second.alreadyProcessed).toBe(1);
+    // Labelled mail is no longer listed, so nothing is scanned; the database claim still guards a missed label.
+    expect(second.scanned).toBe(0);
     expect(second.matchedPendingApproval).toHaveLength(0);
     expect(sent).toHaveLength(1);
 
@@ -447,5 +449,41 @@ describe('payment reconciliation Worker entry', () => {
     expect(calls[1].method).toBe('PATCH');
     expect(calls[1].url).toContain('claim_state=eq.claimed');
     expect(calls[1].url).toContain('lease_until=lt.');
+  });
+});
+
+describe('payment reconciliation: subrequest budget and label progression (review fixes)', () => {
+  it('labels unmatched mail so a valid transfer behind it is reached on a later run', async () => {
+    const db = await freshDb();
+    await db.query(`insert into payments (reference_number, amount, plan, notes, submitted_at, status) values ('PS-ABCD1', 250, 'basic', 'email:a@example.com', now(), 'pending')`);
+    const inbox: Inbox = { n1: NO_REF, n2: NO_REF, n3: NO_REF, n4: NO_REF, n5: NO_REF, n6: NO_REF, m1: MATCH };
+    const { port: gmail, labels } = fakeGmail(inbox);
+    const { port: alert } = fakeAlert(true);
+    const clock = { t: new Date('2026-12-03T12:00:00Z') };
+    const deps = makeDeps(pgliteDb(db), gmail, alert, clock);
+    const first = await reconcilePayments(deps);
+    expect(first.matchedPendingApproval).toEqual([]);
+    expect(labels).toHaveLength(5);
+    const second = await reconcilePayments(deps);
+    expect(second.matchedPendingApproval.map((m) => m.referenceNumber)).toEqual(['PS-ABCD1']);
+    await db.close();
+  });
+
+  it('does not re-alert or spend the run on already-alerted stale payments; a new transfer is still matched', async () => {
+    const db = await freshDb();
+    const old = new Date('2026-12-01T00:00:00Z').toISOString();
+    for (let i = 0; i < 25; i++) {
+      const ref = `PS-OLD${String(i).padStart(2, '0')}`;
+      await db.query(`insert into payments (reference_number, amount, plan, notes, submitted_at, status) values ($1, 100, 'basic', null, $2, 'pending')`, [ref, old]);
+      await db.query(`insert into stale_payment_alerts (reference_number, claim_state, alerted_at) values ($1, 'sent', now())`, [ref]);
+    }
+    await db.query(`insert into payments (reference_number, amount, plan, notes, submitted_at, status) values ('PS-ABCD1', 250, 'basic', 'email:a@example.com', now(), 'pending')`);
+    const { port: gmail } = fakeGmail({ m1: MATCH });
+    const { port: alert, sent } = fakeAlert(true);
+    const clock = { t: new Date('2026-12-03T12:00:00Z') };
+    const result = await reconcilePayments(makeDeps(pgliteDb(db), gmail, alert, clock));
+    expect(result.matchedPendingApproval.map((m) => m.referenceNumber)).toEqual(['PS-ABCD1']);
+    expect(sent.some((s) => /PS-OLD\d\d/.test(s.subject))).toBe(false);
+    await db.close();
   });
 });
