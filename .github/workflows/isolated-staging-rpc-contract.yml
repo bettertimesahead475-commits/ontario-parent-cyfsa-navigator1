@@ -1,0 +1,59 @@
+name: Isolated staging credit RPC contract
+
+# Disposable database only: a throwaway Postgres service container on the runner.
+# It never receives a Supabase URL, key or queue. It applies the two PENDING credit
+# RPC files to test them; it does not apply them to any live project.
+on:
+  push:
+    branches: [staging/issue-248-staging-analyzer-config]
+    paths:
+      - '.github/workflows/isolated-staging-rpc-contract.yml'
+      - 'scripts/isolated-rpc-contract.mjs'
+      - 'supabase/migrations_pending_approval/paid_credit_reservation_functions.sql'
+      - 'supabase/migrations_pending_approval/free_scan_reservation_functions.sql'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Create Supabase-equivalent roles and the free_usage table (disposable)
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role service_role nologin;
+          create table public.free_usage (
+            uid text primary key,
+            email text,
+            analyses_used integer not null default 0,
+            first_analysis_at timestamptz,
+            last_analysis_at timestamptz
+          );
+          -- Supabase grants service_role full table privileges on public tables by default.
+          grant select, insert, update, delete on public.free_usage to service_role;
+          SQL
+      - name: Apply the pending credit RPC files to the disposable database
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations_pending_approval/paid_credit_reservation_functions.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations_pending_approval/free_scan_reservation_functions.sql
+      - name: Run the RPC contract test
+        run: node scripts/isolated-rpc-contract.mjs
