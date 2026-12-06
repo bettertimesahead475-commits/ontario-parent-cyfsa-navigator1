@@ -87,7 +87,7 @@ export const onRequestGet = async (): Promise<Response> => {
               '5 Forensic In-Depth Analyses per monthly billing cycle',
               'All 5 Ontario Court Template Builders Unlocked',
               'Cross-Document Matter Timelines & Chronologies',
-              'Professional Lawyer PDF Export Desk',
+              'Lawyer Case Brief included: print-ready PDF and text export for your lawyer',
               'Multi-File RAG Chat & Forensic Workspace',
             ],
           },
