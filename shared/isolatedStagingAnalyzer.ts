@@ -169,7 +169,7 @@ export function isolatedTopologyViolations(topology: IsolatedTopology): string[]
   if (executor.vars?.ANALYZER_JOBS_QUEUE_NAME !== ISOLATED_JOBS_QUEUE) v.push(`executor: ANALYZER_JOBS_QUEUE_NAME must be ${ISOLATED_JOBS_QUEUE}`);
   if (executor.vars?.ANALYZER_JOBS_DLQ_NAME !== ISOLATED_DEAD_LETTER_QUEUE) v.push(`executor: ANALYZER_JOBS_DLQ_NAME must be ${ISOLATED_DEAD_LETTER_QUEUE}`);
 
-  const consumerQueues = (consumer.queues?.consumers ?? []).map((c) => c.queue).sort();
+  const consumerQueues = (consumer.queues?.consumers ?? []).map((c) => String(c.queue)).sort((a, b) => a.localeCompare(b));
   if (JSON.stringify(consumerQueues) !== JSON.stringify([ISOLATED_DEAD_LETTER_QUEUE, ISOLATED_JOBS_QUEUE])) {
     v.push('consumer: must consume exactly the isolated jobs and dead-letter queues');
   }
