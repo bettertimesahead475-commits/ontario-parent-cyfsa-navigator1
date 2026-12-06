@@ -13,7 +13,7 @@
 import { verifyFirebaseRequest } from '../_auth-check';
 import { handleLegalChat, isLegalChatEnabled, type LegalChatDeps } from '../../../shared/legal-intelligence/chat-service';
 import { loadKnowledgeBaseFromD1, type D1Like, type KnowledgeBase } from '../../../shared/legal-intelligence/d1-kb';
-import { createSupabaseCaseProvider, createSupabaseChatbotStore } from '../../../shared/legal-intelligence/supabase-chat-adapters';
+import { createSupabaseCaseProvider, createSupabaseChatbotStore, isInvitedMatterReviewer } from '../../../shared/legal-intelligence/supabase-chat-adapters';
 import { legalModelFromGenerate, type AnalyzerGenerateLike, type LegalModel } from '../../../shared/legal-intelligence/llm-port';
 import { ANALYZER_MODELS } from '../../../api/services/analyzerModels';
 import { createRest, type CaseEnv } from '../_parent-cases';
@@ -83,6 +83,7 @@ async function legalChatDeps(env: Env, fetcher: typeof fetch): Promise<LegalChat
     cases: createSupabaseCaseProvider(rest, supabaseObjectStore(env, fetcher)),
     store: createSupabaseChatbotStore(rest),
     model,
+    isMatterReviewer: (uid, matterId) => isInvitedMatterReviewer(rest, { uid, matterId }),
   };
 }
 

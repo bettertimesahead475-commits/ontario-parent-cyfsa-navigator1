@@ -163,7 +163,7 @@ describe('native parent case routes', () => {
   });
 
   it('is registered in the native route map with the methods its modules export', () => {
-    expect(NATIVE_API_ROUTES['/api/workspace/cases']).toEqual(['POST']);
+    expect(NATIVE_API_ROUTES['/api/workspace/cases']).toEqual(['GET', 'POST']);
     expect(NATIVE_API_ROUTES['/api/review-matters']).toEqual(['GET']);
     expect(typeof createRoute).toBe('function');
     expect(typeof renameRoute).toBe('function');

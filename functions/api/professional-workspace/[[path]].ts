@@ -1,6 +1,8 @@
 import { verifyFirebaseRequest } from '../_auth-check';
 import { normalizeApiKey } from '../_supabase-key';
 import { resolveSupabaseTarget } from '../_supabase-target';
+import { isInvitedMatterReviewer, type RestCall } from '../../../shared/legal-intelligence/supabase-chat-adapters';
+import { buildProfessionalCaseBrief } from '../../../shared/professional-case-brief';
 
 interface Env { FIREBASE_PROJECT_ID?: string; STAGING_SUPABASE_URL?: string; STAGING_SUPABASE_SERVICE_ROLE_KEY?: string }
 interface Dependencies { fetcher?: typeof fetch; authenticate?: typeof verifyFirebaseRequest }
@@ -40,6 +42,36 @@ export async function handleProfessionalWorkspace(request: Request, env: Env, de
     }
     const matterId = path[1];
     if (path[0] !== 'matters' || !matterId || !uuid.test(matterId)) throw new WorkspaceError(404, 'NOT_FOUND');
+    if (path[2] === 'outputs' && path[3] === 'case-brief' && path.length === 4) {
+      // Read-only Lawyer Case Brief. Requires an accepted, unrevoked grant plus REVIEWER membership, checked on every
+      // request by the shared reviewer gate. It never writes and never exports.
+      const rest: RestCall = async (_method, pathWithQuery) => {
+        const res = await fetcher(new URL('/rest/v1/' + pathWithQuery, String(env.STAGING_SUPABASE_URL)).toString(), { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(8000) });
+        if (!res.ok) throw new WorkspaceError(503, 'REVIEW_DATABASE_UNAVAILABLE');
+        return res.json();
+      };
+      if (!(await isInvitedMatterReviewer(rest, { uid: identity.uid, matterId }))) throw new WorkspaceError(403, 'UNAUTHORIZED');
+      const byMatter = { matter_id: 'eq.' + matterId, limit: '1000' };
+      const [matterRows, entities, events, evidence, claims, relationships, gaps, legal, reviews, caseRequirements, caseActions, actionEvidenceLinks] = await Promise.all([
+        query('navigator_matters', { select: 'id,title,created_at', id: 'eq.' + matterId, limit: '1' }),
+        query('navigator_entities', { select: '*', ...byMatter }),
+        query('navigator_events', { select: '*', ...byMatter, order: 'date_lower_bound.asc' }),
+        query('navigator_evidence_items', { select: '*', ...byMatter }),
+        query('navigator_claims', { select: '*', ...byMatter }),
+        query('navigator_claim_relationships', { select: '*', ...byMatter }),
+        query('navigator_evidence_gap_findings', { select: '*', ...byMatter }),
+        query('navigator_case_intelligence_snapshots', { select: '*', ...byMatter }),
+        query('professional_reviews', { select: '*', ...byMatter, reviewer_account_id: 'eq.' + accountId }),
+        query('navigator_case_requirements', { select: '*', ...byMatter, review_state: 'not.in.("ARCHIVED","REJECTED")' }),
+        query('navigator_case_actions', { select: '*', ...byMatter }),
+        query('navigator_action_evidence_links', { select: '*', ...byMatter }),
+      ]);
+      const generatedAt = new Date().toISOString();
+      return json(buildProfessionalCaseBrief(matterId, {
+        matter: (matterRows[0] as any) ?? null, entities, events, evidence, claims, relationships, gaps, legal, reviews,
+        caseRequirements, caseActions, actionEvidenceLinks,
+      } as any, generatedAt));
+    }
     const members = await query('navigator_matter_members', { select: 'role', matter_id: 'eq.' + matterId, account_id: 'eq.' + accountId, role: 'eq.REVIEWER', limit: '2' }) as any[];
     if (members.length !== 1 || members[0].role !== 'REVIEWER') throw new WorkspaceError(403, 'UNAUTHORIZED');
     if (path[2] === 'overview' && path.length === 3) {
