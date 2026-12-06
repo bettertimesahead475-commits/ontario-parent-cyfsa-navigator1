@@ -1,6 +1,9 @@
 // @vitest-environment jsdom
-import { describe, expect, it, vi, beforeEach } from "vitest";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi, beforeEach } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+
+// Unmount after every test in this file, so one test's console never leaks into the next (duplicate buttons).
+afterEach(() => { cleanup(); });
 
 const apiFetch = vi.fn();
 vi.mock("../../utils/api", () => ({ apiFetch: (...args: unknown[]) => apiFetch(...args) }));
@@ -39,8 +42,32 @@ describe("AdminConsole", () => {
     await waitFor(() => expect(screen.getByText("Healthy")).toBeTruthy());
     expect(screen.getByText(/Signed in as owner@example.com/)).toBeTruthy();
     expect(sessionStorage.length).toBe(0);
-    expect(localStorage.length).toBe(0);
+    // Option A (owner-approved 2026-12-05): exactly the non-sensitive analytics opt-out boolean may be stored, with the value "true".
+    // Every other key, token or credential remains forbidden.
+    const storedKeys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) as string);
+    expect(storedKeys.every((k) => k === "cyfsa_analytics_internal")).toBe(true);
+    for (const k of storedKeys) expect(localStorage.getItem(k)).toBe("true");
     for (const [, init] of apiFetch.mock.calls) expect(JSON.stringify(init ?? {})).not.toMatch(/admin-secret/i);
+  });
+
+  it("with analytics enabled, stores only the non-secret internal-traffic opt-out flag (no credential, no session)", async () => {
+    vi.stubEnv("VITE_ANALYTICS_ENABLED", "true");
+    try {
+      apiFetch.mockImplementation(async (url: string) => {
+        if (url.endsWith("/session")) return json(200, { admin: true, email: "owner@example.com" });
+        if (url.endsWith("/monitoring/status")) return json(200, { healthy: true, checkedAt: "2026-11-25T00:00:00Z", status: { liveAnalysisReady: true, forensicQueueReady: true }, database: { reachable: true, latencyMs: 40 }, stuckJobs: [], recentFailures: [] });
+        if (url.endsWith("/usage")) return json(200, { jobsLast24h: 2, byMode: {}, failuresByCode: {} });
+        if (url.endsWith("/revenue")) return json(200, { totals: { approvedAmount: 0, refundedAmount: 0, netAmount: 0, bankConfirmedAmount: 0, disputedAmount: 0, pendingAmount: 0 }, byMonth: [], byPlan: [] });
+        return json(404, {});
+      });
+      render(<AdminConsole />);
+      await waitFor(() => expect(screen.getByText("Healthy")).toBeTruthy());
+      expect(sessionStorage.length).toBe(0);
+      expect(Object.keys(localStorage)).toEqual(["cyfsa_analytics_internal"]);
+      expect(localStorage.getItem("cyfsa_analytics_internal")).toBe("true");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it("submits the displayed credits used with a manual credit restore", async () => {
