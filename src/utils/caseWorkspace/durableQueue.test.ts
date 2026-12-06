@@ -273,6 +273,17 @@ describe("durable queue isolation and safeguards", () => {
     expect(documentCalls(api)).toEqual(["/api/workspace/cases/case-1/documents"]);
   });
 
+  it("a pending analysis queued again after the selection changed still goes to the case it was first bound to", async () => {
+    const store = memoryJobStore();
+    await enqueueAnalysis(store, PAYLOAD, T0, "case-1");
+    // The same analysis completes again while the first sync is still waiting, after the parent selected another case.
+    await enqueueAnalysis(store, PAYLOAD, T0 + 1, "case-2");
+    const api = fakeApi(ok);
+    await flushQueue(store, deps(api.apiFetch), T0 + 2);
+    const syncUrls = api.calls.mock.calls.map(c => String(c[0])).filter(u => u.endsWith("/analysis-sync"));
+    expect(syncUrls).toEqual(["/api/workspace/cases/case-1/analysis-sync"]);
+  });
+
   it("does not move a bound job to another case when its case is gone; the failure is shown", async () => {
     const store = memoryJobStore();
     await enqueueAnalysis(store, PAYLOAD, T0, "case-gone");
