@@ -22,7 +22,7 @@ jobs:
         run: |
           set -euo pipefail
           # Exact version and sha512 integrity come from ci/supabase-cli/package-lock.json. No `npx --yes` download.
-          npm ci --prefix ci/supabase-cli --no-audit --no-fund
+          npm ci --ignore-scripts --prefix ci/supabase-cli --no-audit --no-fund
           echo "$GITHUB_WORKSPACE/ci/supabase-cli/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Verify local Supabase REST and role isolation
         shell: bash
