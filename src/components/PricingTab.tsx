@@ -751,7 +751,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                 </div>
                 <div className="flex items-start gap-2.5">
                   <Check className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />
-                  <span>Professional Lawyer PDF Export Desk</span>
+                  <span>Lawyer Case Brief included (print-ready PDF and text export for your lawyer)</span>
                 </div>
                 <div className="flex items-start gap-2.5">
                   <Check className="w-4 h-4 text-indigo-600 shrink-0 mt-0.5" />

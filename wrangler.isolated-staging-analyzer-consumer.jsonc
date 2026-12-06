@@ -1,0 +1,41 @@
+{
+  // Isolated staging consumer (issue #248). Proposed, NOT deployed. Uses only uniquely named resources.
+  // It never reaches the live executor: its service binding targets the isolated executor below.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cyfsa-isolated-staging-analyzer-consumer",
+  "main": "workers/isolated-staging-queue-relay.ts",
+  "compatibility_date": "2026-11-04",
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "APP_ENVIRONMENT": "staging"
+  },
+  "queues": {
+    "consumers": [
+      {
+        "queue": "cyfsa-isolated-staging-analyzer-jobs",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "retry_delay": 20,
+        "dead_letter_queue": "cyfsa-isolated-staging-analyzer-dead-letter",
+        "max_concurrency": 1
+      },
+      {
+        "queue": "cyfsa-isolated-staging-analyzer-dead-letter",
+        "max_batch_size": 1,
+        "max_batch_timeout": 1,
+        "max_retries": 5,
+        "retry_delay": 60,
+        "max_concurrency": 1
+      }
+    ]
+  },
+  "services": [
+    {
+      "binding": "ANALYZER_EXECUTOR",
+      "service": "cyfsa-isolated-staging-analyzer-executor",
+      "entrypoint": "IsolatedStagingAnalyzerJobs"
+    }
+  ]
+}
