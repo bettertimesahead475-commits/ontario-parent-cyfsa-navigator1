@@ -80,6 +80,18 @@ create table if not exists public.navigator_case_documents (
   created_at timestamptz not null default now()
 );
 
+-- Shared point key. Analyzer sync keys points by doc-<hash of the extracted text>, which is not the record id.
+-- point_key lets a record find its points; document_record_id links each point to the live record it came from,
+-- so deleting one of two documents with identical text keeps the points that the other document still supports.
+alter table public.navigator_case_documents add column if not exists point_key text
+  check (point_key is null or char_length(point_key) between 1 and 200);
+create index if not exists navigator_case_documents_point_key_idx
+  on public.navigator_case_documents (matter_id, point_key) where deleted_at is null;
+alter table public.navigator_case_items add column if not exists document_record_id uuid
+  references public.navigator_case_documents(id) on delete set null;
+create index if not exists navigator_case_items_document_record_idx
+  on public.navigator_case_items (matter_id, document_record_id);
+
 -- Live records only: a deleted document does not block uploading the same content again.
 create unique index if not exists navigator_case_documents_live_content_idx
   on public.navigator_case_documents (matter_id, sha256) where deleted_at is null;

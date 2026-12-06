@@ -1,5 +1,6 @@
 import { validatePaidSessionRow, type PaidSessionRow, type VerifiedSession } from './_paid-session-validation';
 import { normalizeSupabaseKey } from './_supabase-key';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 export type SupabaseStagingConfig = {
   STAGING_SUPABASE_URL?: string;
@@ -30,16 +31,16 @@ export async function readVerifiedPaidSession(
   // rejected, which surfaced to paid users as SESSION_INVALID before any credit was reserved.
   // Prefer the service-role credential that the credit reservation RPC immediately after this
   // lookup already requires, so the lookup cannot fail where the rest of the paid flow succeeds.
-  const serviceKey = normalizeSupabaseKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY);
-  const readKey = serviceKey || normalizeSupabaseKey(env.STAGING_SUPABASE_READ_KEY);
-  if (!env.STAGING_SUPABASE_URL || !readKey) {
+  const serviceKey = normalizeSupabaseKey(resolveSupabaseTarget(env).serviceRoleKey);
+  const readKey = serviceKey || normalizeSupabaseKey(resolveSupabaseTarget(env).readKey);
+  if (!resolveSupabaseTarget(env).url || !readKey) {
     console.warn('[paid_session_read] missing runtime configuration');
     return { status: 'unavailable' };
   }
   let url: URL;
   const columns = 'id,firebase_uid,tier,issued_at,expires_at,revoked_at';
   try {
-    url = new URL('/rest/v1/navigator_paid_sessions', env.STAGING_SUPABASE_URL);
+    url = new URL('/rest/v1/navigator_paid_sessions', resolveSupabaseTarget(env).url);
     if (url.protocol !== 'https:') return { status: 'unavailable' };
     url.searchParams.set('select', includeGrantedCredits ? columns + ',granted_credits' : columns);
     url.searchParams.set('id', 'eq.' + sessionId);

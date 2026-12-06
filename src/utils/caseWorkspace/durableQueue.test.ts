@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   analysisJobKeyFor, backoffMs, enqueueAnalysis, enqueueAttachment, flushQueue, jobKeyFor, MAX_ATTEMPTS, memoryJobStore,
-  discardLegacySyncQueue, inspectLegacySyncQueue, migrateLegacySyncQueue, retryFailedJobs, setQueueOwnerProvider, syncAnalysisToWorkspace, withMemoryFallback, type AttachJob, type JobStore,
+  discardLegacySyncQueue, inspectLegacySyncQueue, migrateLegacySyncQueue, enqueueReport, recordUnsavedAnalysis, retryFailedJobs, setQueueOwnerProvider, syncAnalysisToWorkspace, withMemoryFallback, type AttachJob, type JobStore,
 } from "./durableQueue";
 import { LEGACY_SYNC_QUEUE_KEY, type SyncDeps, type SyncStorage } from "./syncClient";
 
@@ -12,9 +12,10 @@ const PAYLOAD = { analysisId: "basic-1", mode: "basic" as const, documentId: "do
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 /** A fake server: case lookup succeeds; document uploads and analysis syncs answer with the given responders. */
-function fakeApi(respond: () => Response | Promise<Response>, syncRespond: () => Response | Promise<Response> = () => json({ inserted: 1, duplicates: 0, conflicts: 0 })) {
+function fakeApi(respond: () => Response | Promise<Response>, syncRespond: () => Response | Promise<Response> = () => json({ inserted: 1, duplicates: 0, conflicts: 0 }), reportRespond: () => Response | Promise<Response> = () => json({ saved: true, alreadySaved: false })) {
   const uploads: string[] = [];
   const syncs: string[] = [];
+  const reports: string[] = [];
   const apiFetch = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === "/api/review-matters") return json({ items: [{ id: "case-1" }] });
     if (url.endsWith("/documents") && init?.method === "POST") {
@@ -25,9 +26,13 @@ function fakeApi(respond: () => Response | Promise<Response>, syncRespond: () =>
       syncs.push(JSON.parse(String(init.body)).analysisId);
       return syncRespond();
     }
+    if (url.endsWith("/analysis-reports") && init?.method === "POST") {
+      reports.push(url);
+      return reportRespond();
+    }
     throw new Error("unexpected " + url);
   });
-  return { apiFetch: apiFetch as unknown as SyncDeps["apiFetch"], uploads, syncs, calls: apiFetch };
+  return { apiFetch: apiFetch as unknown as SyncDeps["apiFetch"], uploads, syncs, reports, calls: apiFetch };
 }
 const ok = () => json({ document: { id: "doc-1" }, duplicate: false }, 201);
 const fail = (status: number) => () => new Response("{}", { status });
@@ -271,6 +276,67 @@ describe("durable queue isolation and safeguards", () => {
     const storage = memStorage({ OPA_SELECTED_CASE_ID: "case-2" });
     await flushQueue(store, deps(api.apiFetch, storage), T0);
     expect(documentCalls(api)).toEqual(["/api/workspace/cases/case-1/documents"]);
+  });
+
+  it("a pending analysis queued again after the selection changed still goes to the case it was first bound to", async () => {
+    const store = memoryJobStore();
+    await enqueueAnalysis(store, PAYLOAD, T0, "case-1");
+    // The same analysis completes again while the first sync is still waiting, after the parent selected another case.
+    await enqueueAnalysis(store, PAYLOAD, T0 + 1, "case-2");
+    const api = fakeApi(ok);
+    await flushQueue(store, deps(api.apiFetch), T0 + 2);
+    const syncUrls = api.calls.mock.calls.map(c => String(c[0])).filter(u => u.endsWith("/analysis-sync"));
+    expect(syncUrls).toEqual(["/api/workspace/cases/case-1/analysis-sync"]);
+  });
+
+  it("an analysis with no readable text is kept as a failed item the parent can see, and nothing is sent for it", async () => {
+    const store = memoryJobStore();
+    const report = { summary: "Synthetic report kept in this browser" };
+    await recordUnsavedAnalysis(store, { mode: "basic", report, reason: "no-extracted-text" }, T0, "case-1");
+    const api = fakeApi(ok);
+    expect(await flushQueue(store, deps(api.apiFetch), T0 + 1)).toMatchObject({ saved: 0, waiting: 0, failed: 1 });
+    expect(api.calls).not.toHaveBeenCalled();
+    const [job] = await store.list();
+    expect(job).toMatchObject({ status: "failed", lastError: "no-extracted-text", input: null });
+  });
+
+  it("the parent's retry does not resend a skipped analysis, because there is nothing to send", async () => {
+    const store = memoryJobStore();
+    await recordUnsavedAnalysis(store, { mode: "basic", report: { summary: "x" }, reason: "text-not-extracted" }, T0, "case-1");
+    await retryFailedJobs(store, T0);
+    const api = fakeApi(ok);
+    expect(await flushQueue(store, deps(api.apiFetch), T0 + 1)).toMatchObject({ failed: 1, waiting: 0 });
+    expect(api.calls).not.toHaveBeenCalled();
+  });
+
+  it("a skipped analysis is recorded for the signed-in account only", async () => {
+    const store = memoryJobStore();
+    await recordUnsavedAnalysis(store, { mode: "basic", report: { summary: "x" }, reason: "no-extracted-text" }, T0, "case-1");
+    setQueueOwnerProvider(() => "uid-b");
+    expect(await flushQueue(store, deps(fakeApi(ok).apiFetch), T0 + 1)).toMatchObject({ saved: 0, failed: 0, waiting: 0 });
+    setQueueOwnerProvider(() => OWNER);
+    expect(await flushQueue(store, deps(fakeApi(ok).apiFetch), T0 + 2)).toMatchObject({ failed: 1 });
+  });
+
+  it("a full report is sent once to the case it was queued for, and a saved report is never sent again", async () => {
+    const store = memoryJobStore();
+    const payload = { analysisId: "basic-1", mode: "basic" as const, documentId: "doc-1", report: { summary: "Synthetic" } };
+    await enqueueReport(store, payload, T0, "case-1");
+    const api = fakeApi(ok);
+    expect(await flushQueue(store, deps(api.apiFetch), T0 + 1)).toMatchObject({ saved: 1, failed: 0, waiting: 0 });
+    expect(api.reports).toEqual(["/api/workspace/cases/case-1/analysis-reports"]);
+    await enqueueReport(store, payload, T0 + 2, "case-2");
+    await flushQueue(store, deps(api.apiFetch), T0 + 3);
+    expect(api.reports).toHaveLength(1);
+  });
+
+  it("a refused report is shown as failed rather than dropped, and is not retried automatically", async () => {
+    const store = memoryJobStore();
+    await enqueueReport(store, { analysisId: "deep-2", mode: "deep", documentId: "doc-2", report: { summary: "Synthetic" } }, T0, "case-1");
+    const api = fakeApi(ok, undefined, () => new Response("{}", { status: 413 }));
+    expect(await flushQueue(store, deps(api.apiFetch), T0 + 1)).toMatchObject({ saved: 0, failed: 1 });
+    expect(await flushQueue(store, deps(api.apiFetch), T0 + 999_999_999)).toMatchObject({ failed: 1 });
+    expect(api.reports).toHaveLength(1);
   });
 
   it("does not move a bound job to another case when its case is gone; the failure is shown", async () => {

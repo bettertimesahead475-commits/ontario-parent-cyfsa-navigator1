@@ -1,0 +1,320 @@
+{
+  "schema_version": "1.0.0",
+  "last_updated": "2026-12-03",
+  "jurisdiction": "Ontario, Canada",
+  "authority_hierarchy": [
+    {
+      "level": 1,
+      "tier": "constitutional",
+      "description": "Constitution of Canada (including Canadian Charter of Rights and Freedoms); prevails over inconsistent laws."
+    },
+    {
+      "level": 2,
+      "tier": "federal_statute",
+      "description": "Federal statutes (including FNIMCYFA S.C. 2019, c. 24, Criminal Code, Canada Evidence Act); paramount over conflicting provincial law."
+    },
+    {
+      "level": 3,
+      "tier": "provincial_statute",
+      "description": "Ontario primary legislation (CYFSA 2017, CLRA, CJA, Evidence Act, Human Rights Code, Mental Health Act, HCCA)."
+    },
+    {
+      "level": 4,
+      "tier": "regulation_and_court_rules",
+      "description": "Ontario Regulations (O. Reg. 155/18, O. Reg. 156/18) and statutory Court Rules (Family Law Rules O. Reg. 114/99)."
+    },
+    {
+      "level": 5,
+      "tier": "binding_precedent",
+      "description": "Binding appellate judicial decisions (Supreme Court of Canada, Court of Appeal for Ontario)."
+    },
+    {
+      "level": 6,
+      "tier": "persuasive_precedent_and_tribunals",
+      "description": "Persuasive decisions (SCJ, OCJ, Divisional Court, CFSRB, HRTO, IPC) and practice directions."
+    },
+    {
+      "level": 7,
+      "tier": "mandatory_standards_and_directives",
+      "description": "Ministry policy directives, Ontario Child Protection Standards (2016), and Eligibility Spectrum (mandatory by regulation/directive, subordinate to statute)."
+    },
+    {
+      "level": 8,
+      "tier": "professional_standards_and_policy",
+      "description": "OCSWSSW Standards of Practice, LSO Rules of Professional Conduct, and local CAS bylaws/policies."
+    }
+  ],
+  "authorities": [
+    {
+      "id": "const_1982_charter",
+      "title": "Canadian Charter of Rights and Freedoms, Part I of the Constitution Act, 1982",
+      "short_name": "Charter",
+      "tier": "constitutional",
+      "hierarchy_level": 1,
+      "jurisdiction": "Canada",
+      "citation": "Part I of the Constitution Act, 1982, being Schedule B to the Canada Act 1982 (UK), 1982, c. 11",
+      "effective_date": "1982-04-17",
+      "source_url": "https://laws-lois.justice.gc.ca/eng/const/page-12.html",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 1", "s. 2(a)", "s. 7", "s. 8", "s. 15(1)", "s. 24(1)", "s. 24(2)", "s. 52(1)"]
+    },
+    {
+      "id": "fnimcyfa_2019",
+      "title": "An Act respecting First Nations, Inuit and Métis children, youth and families",
+      "short_name": "FNIMCYFA (Bill C-92)",
+      "tier": "federal_statute",
+      "hierarchy_level": 2,
+      "jurisdiction": "Canada",
+      "citation": "S.C. 2019, c. 24",
+      "effective_date": "2020-01-01",
+      "source_url": "https://laws-lois.justice.gc.ca/eng/annualstatutes/2019_24/FullText.html",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 9", "s. 10", "s. 11", "s. 12", "s. 13", "s. 14", "s. 15", "s. 16", "s. 18", "s. 19", "s. 20", "s. 22"]
+    },
+    {
+      "id": "cyfsa_2017",
+      "title": "Child, Youth and Family Services Act, 2017",
+      "short_name": "CYFSA",
+      "tier": "provincial_statute",
+      "hierarchy_level": 3,
+      "jurisdiction": "Ontario",
+      "citation": "S.O. 2017, c. 14, Sched. 1",
+      "effective_date": "2018-04-30",
+      "amendment_history": [
+        {"statute": "S.O. 2021, c. 21, Sched. 3 (Combating Human Trafficking Act, 2021)", "effective_date": "2021-06-03", "summary": "Added s. 74(1.1), s. 74(2)(d.1)-(d.2), s. 77.1, updated s. 125 & s. 140."},
+        {"statute": "S.O. 2024, c. 17 (Supporting Children's Futures Act, 2024)", "effective_date": "2024-06-06", "summary": "Amended Part II Ombudsman rights, Part V publication exception, Part IX licensing/inspections, Part X."}
+      ],
+      "source_url": "https://www.ontario.ca/laws/statute/17c14",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 1", "s. 15", "s. 35", "s. 74", "s. 75", "s. 77.1", "s. 81", "s. 87", "s. 88", "s. 90", "s. 93", "s. 94", "s. 98", "s. 101", "s. 102", "s. 104", "s. 105", "s. 113", "s. 114", "s. 115", "s. 119", "s. 120", "s. 122", "s. 125", "s. 137", "s. 140", "Part X"]
+    },
+    {
+      "id": "cfsa_1990_historical",
+      "title": "Child and Family Services Act (Repealed)",
+      "short_name": "CFSA (Historical)",
+      "tier": "provincial_statute",
+      "hierarchy_level": 3,
+      "jurisdiction": "Ontario",
+      "citation": "R.S.O. 1990, c. C.11 (repealed April 30, 2018)",
+      "effective_date": "1990-12-31",
+      "repeal_date": "2018-04-30",
+      "source_url": "https://www.ontario.ca/laws/statute/90c11",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 1", "s. 37(2)", "s. 40", "s. 51", "s. 57", "s. 70"]
+    },
+    {
+      "id": "ohrc_1990",
+      "title": "Human Rights Code (Ontario)",
+      "short_name": "Ontario Human Rights Code",
+      "tier": "provincial_statute",
+      "hierarchy_level": 3,
+      "jurisdiction": "Ontario",
+      "citation": "R.S.O. 1990, c. H.19",
+      "effective_date": "1990-12-31",
+      "source_url": "https://www.ontario.ca/laws/statute/90h19",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 1", "s. 11", "s. 17", "s. 47(2)"]
+    },
+    {
+      "id": "clra_1990",
+      "title": "Children's Law Reform Act",
+      "short_name": "CLRA",
+      "tier": "provincial_statute",
+      "hierarchy_level": 3,
+      "jurisdiction": "Ontario",
+      "citation": "R.S.O. 1990, c. C.12",
+      "effective_date": "1990-12-31",
+      "source_url": "https://www.ontario.ca/laws/statute/90c12",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 21", "s. 24", "s. 28"]
+    },
+    {
+      "id": "evidence_act_on",
+      "title": "Evidence Act (Ontario)",
+      "short_name": "Ontario Evidence Act",
+      "tier": "provincial_statute",
+      "hierarchy_level": 3,
+      "jurisdiction": "Ontario",
+      "citation": "R.S.O. 1990, c. E.23",
+      "effective_date": "1990-12-31",
+      "source_url": "https://www.ontario.ca/laws/statute/90e23",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 12", "s. 35", "s. 52"]
+    },
+    {
+      "id": "hcca_1996",
+      "title": "Health Care Consent Act, 1996",
+      "short_name": "HCCA",
+      "tier": "provincial_statute",
+      "hierarchy_level": 3,
+      "jurisdiction": "Ontario",
+      "citation": "S.O. 1996, c. 2, Sched. A",
+      "effective_date": "1996-03-29",
+      "source_url": "https://www.ontario.ca/laws/statute/96h02",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 4", "s. 10", "s. 20"]
+    },
+    {
+      "id": "mha_1990",
+      "title": "Mental Health Act (Ontario)",
+      "short_name": "MHA",
+      "tier": "provincial_statute",
+      "hierarchy_level": 3,
+      "jurisdiction": "Ontario",
+      "citation": "R.S.O. 1990, c. M.7",
+      "effective_date": "1990-12-31",
+      "source_url": "https://www.ontario.ca/laws/statute/90m07",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 15", "s. 20", "s. 35"]
+    },
+    {
+      "id": "flr_114_99",
+      "title": "Family Law Rules",
+      "short_name": "Family Law Rules",
+      "tier": "regulation_and_court_rules",
+      "hierarchy_level": 4,
+      "jurisdiction": "Ontario",
+      "citation": "O. Reg. 114/99 (under Courts of Justice Act, R.S.O. 1990, c. C.43)",
+      "effective_date": "1999-09-15",
+      "source_url": "https://www.ontario.ca/laws/regulation/990114",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["r. 1.2", "r. 1.3", "r. 2", "r. 3", "r. 6", "r. 14", "r. 16", "r. 19", "r. 33"]
+    },
+    {
+      "id": "oreg_155_18",
+      "title": "General Matters Under the Authority of the Lieutenant Governor in Council (CYFSA)",
+      "short_name": "O. Reg. 155/18",
+      "tier": "regulation_and_court_rules",
+      "hierarchy_level": 4,
+      "jurisdiction": "Ontario",
+      "citation": "O. Reg. 155/18",
+      "effective_date": "2018-04-30",
+      "source_url": "https://www.ontario.ca/laws/regulation/r18155",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 3", "s. 22", "s. 23", "s. 29", "s. 30", "s. 35"]
+    },
+    {
+      "id": "oreg_156_18",
+      "title": "General Matters Under the Authority of the Minister (CYFSA)",
+      "short_name": "O. Reg. 156/18",
+      "tier": "regulation_and_court_rules",
+      "hierarchy_level": 4,
+      "jurisdiction": "Ontario",
+      "citation": "O. Reg. 156/18",
+      "effective_date": "2018-04-30",
+      "source_url": "https://www.ontario.ca/laws/regulation/180156",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["s. 17", "s. 32", "s. 81", "s. 84"]
+    },
+    {
+      "id": "scc_jg_1999",
+      "title": "New Brunswick (Minister of Health and Community Services) v. G. (J.)",
+      "short_name": "G. (J.)",
+      "tier": "binding_precedent",
+      "hierarchy_level": 5,
+      "jurisdiction": "Canada (SCC)",
+      "citation": "[1999] 3 S.C.R. 46",
+      "effective_date": "1999-09-10",
+      "source_url": "https://decisions.scc-csc.ca/scc-csc/scc-csc/en/item/1725/index.do",
+      "source_reliability": "official_court",
+      "verification_status": "verified",
+      "key_provisions": ["Charter s. 7", "State-funded counsel", "Security of the person"]
+    },
+    {
+      "id": "scc_klw_2000",
+      "title": "Winnipeg Child and Family Services v. K.L.W.",
+      "short_name": "K.L.W.",
+      "tier": "binding_precedent",
+      "hierarchy_level": 5,
+      "jurisdiction": "Canada (SCC)",
+      "citation": "2000 SCC 48, [2000] 2 S.C.R. 519",
+      "effective_date": "2000-10-13",
+      "source_url": "https://decisions.scc-csc.ca/scc-csc/scc-csc/en/item/1812/index.do",
+      "source_reliability": "official_court",
+      "verification_status": "verified",
+      "key_provisions": ["Charter s. 7", "Warrantless apprehension", "Prompt post-apprehension hearing"]
+    },
+    {
+      "id": "onca_mw_2019",
+      "title": "Kawartha-Haliburton Children's Aid Society v. M.W.",
+      "short_name": "M.W. (2019 ONCA 316)",
+      "tier": "binding_precedent",
+      "hierarchy_level": 5,
+      "jurisdiction": "Ontario (ONCA)",
+      "citation": "2019 ONCA 316, 432 D.L.R. (4th) 497",
+      "effective_date": "2019-04-18",
+      "source_url": "https://www.ontariocourts.ca/decisions/2019/2019ONCA0316.htm",
+      "source_reliability": "official_court",
+      "verification_status": "verified",
+      "key_provisions": ["Summary judgment Rule 16", "CYFSA remedial purpose for Indigenous children", "Best interests & access"]
+    },
+    {
+      "id": "ocps_2016",
+      "title": "Ontario Child Protection Standards (2016)",
+      "short_name": "Child Protection Standards (2016)",
+      "tier": "mandatory_standards_and_directives",
+      "hierarchy_level": 7,
+      "jurisdiction": "Ontario",
+      "citation": "Ministry of Children, Community and Social Services (2016)",
+      "effective_date": "2016-06-11",
+      "source_url": "https://www.ontario.ca/document/ontario-child-protection-standards-2016",
+      "source_reliability": "official_government",
+      "verification_status": "verified",
+      "key_provisions": ["Standard 1 (Practice)", "Standard 2 (Referral/Eligibility)", "Standard 3 (Investigation)", "Standard 4 (Transfer)", "Standard 5 (Ongoing Service)", "Standard 6 (Case Closure)", "Standard 7 (Supervision)"]
+    },
+    {
+      "id": "eligibility_spectrum_2024",
+      "title": "Ontario Child Welfare Eligibility Spectrum (Revised 2024)",
+      "short_name": "Eligibility Spectrum (2024)",
+      "tier": "mandatory_standards_and_directives",
+      "hierarchy_level": 7,
+      "jurisdiction": "Ontario",
+      "citation": "OACAS / MCCSS Eligibility Spectrum (Revised 2024)",
+      "effective_date": "2024-04-01",
+      "source_url": "https://www.oacas.org/wp-content/uploads/2025/03/Report-Eligibility-Spectrum-2024-FINAL-Feb2025.pdf",
+      "source_reliability": "official_sector_body",
+      "verification_status": "verified",
+      "key_provisions": ["Section 1 Physical/Sexual Harm", "Section 2 Harm by Omission", "Section 3 Emotional Harm", "Section 4 Separation", "Section 5 Caregiver Capacity"]
+    },
+    {
+      "id": "cfsrb_rules_2026",
+      "title": "Child and Family Services Review Board Rules of Procedure",
+      "short_name": "CFSRB Rules",
+      "tier": "persuasive_precedent_and_tribunals",
+      "hierarchy_level": 6,
+      "jurisdiction": "Ontario",
+      "citation": "Tribunals Ontario — CFSRB Rules of Procedure (Updated May 1, 2026)",
+      "effective_date": "2026-05-01",
+      "source_url": "https://tm2.tribunalsontario.ca/documents/cfsrb/CFSRB-Rules_of_Procedure.html",
+      "source_reliability": "official_tribunal",
+      "verification_status": "verified",
+      "key_provisions": ["Rule 20.1 Eligibility", "Rule 20.2 7-day screening", "CYFSA ss. 119-120 complaints"]
+    },
+    {
+      "id": "ocswssw_standards",
+      "title": "OCSWSSW Code of Ethics and Standards of Practice",
+      "short_name": "OCSWSSW Standards",
+      "tier": "professional_standards_and_policy",
+      "hierarchy_level": 8,
+      "jurisdiction": "Ontario",
+      "citation": "Ontario College of Social Workers and Social Service Workers",
+      "effective_date": "2023-09-08",
+      "source_url": "https://www.ocswssw.org/ocswssw-resources/code-of-ethics-and-standards-of-practice/",
+      "source_reliability": "regulatory_college",
+      "verification_status": "verified",
+      "key_provisions": ["Principle I (Relationship)", "Principle II (Competence & Integrity)", "Principle III (Responsibility to Clients)", "Principle IV (Record)", "Principle V (Confidentiality)"]
+    }
+  ]
+}

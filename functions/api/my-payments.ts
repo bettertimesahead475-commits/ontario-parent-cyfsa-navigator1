@@ -11,6 +11,7 @@ import { rest, type AdminStoreEnv } from './_admin-store';
 import { amountOf, codesWithLinks, paymentState, paymentsOf, refundedReferences } from './_customer-payments';
 import { getInstructions } from './request-access';
 import { TIER_PRICES } from './access-pricing';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 const HEADERS = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 export const RENEWAL_REMINDER_DAYS = 7;
@@ -25,7 +26,7 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: En
   }
   const retryAfter = rateLimitRetryAfter('myPayments', rateLimitSubject(request, identity.uid), RATE_LIMITS.myPayments);
   if (retryAfter) return rateLimitedResponse(retryAfter);
-  if (!env.STAGING_SUPABASE_URL || !env.STAGING_SUPABASE_SERVICE_ROLE_KEY) {
+  if (!resolveSupabaseTarget(env).url || !resolveSupabaseTarget(env).serviceRoleKey) {
     return Response.json({ error: 'Payment records are not available right now.', code: 'PAYMENT_STORAGE_NOT_READY' }, { status: 503, headers: HEADERS });
   }
   const payTo = (env.PAYMENT_EMAIL || 'chris@cyfsanavigator.com').trim().toLowerCase();

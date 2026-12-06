@@ -67,8 +67,8 @@ function seededDb() {
       { id: "doc-gone", ...doc({ storage_path: "orig/doc-gone", retain_until: "2026-11-01T00:00:00.000Z", deleted_at: "2026-11-02T00:00:00.000Z", sha256: "d".repeat(64) }) },
     ],
     navigator_case_items: [
-      { id: "i1", matter_id: MATTER, account_id: ACC, document_id: "doc-old", analysis_id: "a1" },
-      { id: "i2", matter_id: MATTER, account_id: ACC, document_id: "doc-new", analysis_id: "a2" },
+      { id: "i1", matter_id: MATTER, account_id: ACC, document_id: "doc-key-old", document_record_id: "doc-old", analysis_id: "a1" },
+      { id: "i2", matter_id: MATTER, account_id: ACC, document_id: "doc-key-new", document_record_id: "doc-new", analysis_id: "a2" },
     ],
     navigator_case_analysis_syncs: [
       { matter_id: MATTER, account_id: ACC, analysis_id: "a1" },
@@ -106,7 +106,7 @@ describe("case document retention sweep: gated enforcement path (for a future ap
     const docs = db.tables.navigator_case_documents;
     expect(docs.find(d => d.id === "doc-old")?.deleted_at).toBeTruthy();
     expect(docs.find(d => d.id === "doc-new")?.deleted_at).toBeNull();
-    expect(db.tables.navigator_case_items.map(i => i.document_id)).toEqual(["doc-new"]);
+    expect(db.tables.navigator_case_items.map(i => i.document_record_id)).toEqual(["doc-new"]);
     expect(db.tables.navigator_case_analysis_syncs.map(s => s.analysis_id)).toEqual(["a2"]);
   });
 

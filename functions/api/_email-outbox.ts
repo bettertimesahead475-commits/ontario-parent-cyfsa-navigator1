@@ -59,7 +59,7 @@ export async function enqueueTransactionalEmail(env: OutboxEnv, item: EnqueueIte
     // A recipient outside a testing allowlist is not queued, so callers report "not queued" and the admin delivers by hand.
     if (!canQueueEmail(env, email)) return false;
     let secret: string | null = null;
-    if (item.kind === 'access_code') {
+    if (item.kind === 'access_code' || item.kind === 'matter_invitation') {
       if (!item.accessCode) return false;
       secret = await sealPayload(env, item.accessCode, `${item.kind}:${item.dedupeKey}`);
       if (!secret) return false;
@@ -174,7 +174,7 @@ export async function processOutbox(env: OutboxEnv, mailer: TransactionalMailer,
       result.skipped++;
       continue;
     }
-    const code = row.kind === 'access_code' && row.secret_payload ? (await openPayload(env, row.secret_payload, `${row.kind}:${row.dedupe_key}`)) ?? undefined : undefined;
+    const code = (row.kind === 'access_code' || row.kind === 'matter_invitation') && row.secret_payload ? (await openPayload(env, row.secret_payload, `${row.kind}:${row.dedupe_key}`)) ?? undefined : undefined;
     let applicable: boolean;
     try {
       applicable = await stillApplicable(env, row, code, fetcher, now, run);

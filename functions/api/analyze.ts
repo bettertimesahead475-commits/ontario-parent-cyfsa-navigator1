@@ -65,6 +65,7 @@ import {
 } from '../../shared/analyticalFoundation';
 import { analysisVersionsFor, planAnalysisReuse, type ReuseCandidate } from './_analysis-reuse';
 import { documentFingerprint, reportCacheKey, type ReportCacheVersions } from './_report-cache';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 /**
  * Extracts a valid 36-char UUID session ID from either a raw UUID string,
@@ -408,14 +409,14 @@ export async function handleAnalyzeRequest(
     : ownership === 'conflict'
       ? Response.json({ error: 'This analysis could not be started. Please start a new analysis.', code: 'ANALYSIS_ID_CONFLICT', retryable: false }, { status: 409, headers: DEFAULT_HEADERS })
       : Response.json({ error: 'The analysis service is temporarily unavailable. Please try again in a moment - your document is safe.', code: 'OWNERSHIP_CHECK_UNAVAILABLE', retryable: true }, { status: 503, headers: DEFAULT_HEADERS });
-  if (clientSuppliedId && env.STAGING_SUPABASE_URL && env.STAGING_SUPABASE_SERVICE_ROLE_KEY) {
+  if (clientSuppliedId && resolveSupabaseTarget(env).url && resolveSupabaseTarget(env).serviceRoleKey) {
     const refusal = ownershipRefusal(await jobOwnership(env, requestId, uid, authFetcher));
     if (refusal) return refusal;
   }
   // A Retry of a document whose queued job failed continues under the next attempt id (before any credit is
   // reserved, so the reservation, the job and the polled id all agree). The response carries the id to poll.
   if (clientSuppliedId && env.ANALYZER_JOBS_QUEUE && (isForensic || env.QUEUE_QUICK_ANALYSIS === 'true')
-      && env.STAGING_SUPABASE_URL && env.STAGING_SUPABASE_SERVICE_ROLE_KEY) {
+      && resolveSupabaseTarget(env).url && resolveSupabaseTarget(env).serviceRoleKey) {
     const attemptId = await nextAttemptId(env, requestId, uid, authFetcher);
     // The attempt id is also a Storage key: apply the same ownership check to it.
     const refusal = attemptId !== requestId ? ownershipRefusal(await jobOwnership(env, attemptId, uid, authFetcher)) : null;
@@ -426,7 +427,7 @@ export async function handleAnalyzeRequest(
   // cannot stop two accounts racing for the same never-used id (both read "absent"); exactly one create succeeds.
   // The queued path gets the same guarantee from the job ledger's unique insert.
   const queuedPath = Boolean(env.ANALYZER_JOBS_QUEUE) && (isForensic || env.QUEUE_QUICK_ANALYSIS === 'true');
-  if (clientSuppliedId && !queuedPath && env.STAGING_SUPABASE_URL && env.STAGING_SUPABASE_SERVICE_ROLE_KEY) {
+  if (clientSuppliedId && !queuedPath && resolveSupabaseTarget(env).url && resolveSupabaseTarget(env).serviceRoleKey) {
     const claim = await claimJobRecord(env, requestId, uid, authFetcher);
     const refusal = ownershipRefusal(claim === 'claimed' ? 'clear' : claim);
     if (refusal) return refusal;

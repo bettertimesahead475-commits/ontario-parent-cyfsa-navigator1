@@ -15,7 +15,10 @@ export const RATE_LIMITS = {
   requestAccess: { limit: 5, windowMs: 10 * 60_000 },
   myPayments: { limit: 30, windowMs: 10 * 60_000 },
   claimPurchase: { limit: 6, windowMs: 10 * 60_000 },
+  trustInteracConfirm: { limit: 6, windowMs: 10 * 60_000 },
   adminWrite: { limit: 30, windowMs: 60_000 },
+  matterGrantCreate: { limit: 10, windowMs: 60 * 60_000 },
+  matterGrantAccept: { limit: 10, windowMs: 10 * 60_000 },
 } satisfies Record<string, RateLimitRule>;
 
 const MAX_TRACKED_KEYS = 5_000;
@@ -50,3 +53,9 @@ export function rateLimitedResponse(retryAfterSeconds: number): Response {
 
 /** Test helper: clears all counters. */
 export function resetRateLimitsForTests(): void { hits.clear(); }
+
+/**
+ * Express aiCostLimiter parity: 20 billed AI calls per 15 minutes per IP, for AI routes that have no per-user
+ * paid-session or free-use counter. Keyed by IP only (no uid), as Express keyed it.
+ */
+export const AI_COST_RATE_LIMIT: RateLimitRule = { limit: 20, windowMs: 15 * 60_000 };

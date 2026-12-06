@@ -11,7 +11,7 @@ BEGIN;
 
 CREATE TABLE IF NOT EXISTS public.transactional_email_outbox (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  kind text NOT NULL CHECK (kind IN ('payment_instructions', 'payment_confirmation', 'purchase_receipt', 'access_code', 'renewal_reminder', 'refund_confirmation')),
+  kind text NOT NULL CHECK (kind IN ('payment_instructions', 'payment_confirmation', 'purchase_receipt', 'access_code', 'renewal_reminder', 'refund_confirmation', 'matter_invitation')),
   dedupe_key text NOT NULL CHECK (length(dedupe_key) BETWEEN 1 AND 120),
   payment_reference text CHECK (payment_reference IS NULL OR length(payment_reference) <= 32),
   recipient_email text NOT NULL CHECK (length(recipient_email) BETWEEN 3 AND 254),

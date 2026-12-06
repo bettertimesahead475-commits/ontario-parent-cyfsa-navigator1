@@ -69,6 +69,10 @@ code, pre, kbd, samp, .font-code, .code-font {
     background: white;
     color: black;
   }
+  /* Collapsed results sections stay in the page; print them in full. */
+  .foldable-body[hidden] {
+    display: block !important;
+  }
   .no-print {
     display: none !important;
   }

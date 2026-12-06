@@ -6,6 +6,7 @@
 import FinalCaseAssessment from "./FinalCaseAssessment";
 import { finishPrintWindow } from "../utils/printWindow";
 import { useAppReset } from "../hooks/useAppReset";
+import { trackEvent } from "../lib/analytics";
 import { motion, AnimatePresence } from "motion/react";
 import PaperDocumentScanner from "./PaperDocumentScanner";
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
@@ -73,7 +74,9 @@ import {
 } from "lucide-react";
 import { getUserKey } from "../utils/storage";
 import { normalizeAnalysisReport } from "../utils/analysisReport";
+import CaseReportRestore from "./CaseReportRestore";
 import { ReportSections } from "./ReportSections";
+import { FoldableSection } from "./FoldableSection";
 import { REPORT_SECTIONS_UI_ENABLED, COURT_PREP_UI_ENABLED, PARENT_QA_UI_ENABLED, PARENT_REPORT_UI_ENABLED } from "../config/featureFlags";
 import { renderParentReportHtml } from "../utils/parentReportPdf";
 import { BUNDLED_STATUTE_ENTRIES, STATUTE_ROOT_URL, statuteDetailsFor } from "../utils/statuteReference";
@@ -268,38 +271,15 @@ export default function DocumentAnalyzerTab() {
   })();
 
   // Foldable Section component
-  const FoldableSection = ({ title, icon, count, isOpen, onToggle, children }: any) => (
-    <div className="border border-slate-300 rounded-xl overflow-hidden mb-5 bg-white shadow-sm">
-      <button
-        onClick={onToggle}
-        className="w-full p-5 bg-slate-50 flex items-center justify-between hover:bg-slate-100 transition-colors text-left"
-      >
-        <h5 className="font-display font-bold text-gray-900 text-sm md:text-base tracking-wide flex items-center gap-2 text-slate-800">
-          {icon} {title} {count !== undefined && `(${count})`}
-        </h5>
-        {isOpen ? <ChevronDown className="w-4 h-4 text-slate-500" /> : <ChevronRight className="w-4 h-4 text-slate-500" />}
-      </button>
-      <AnimatePresence>
-        {isOpen && (
-          <motion.div
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: "auto", opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-          >
-            <div className="p-5 md:p-6 text-[15px] md:text-base leading-7 text-slate-800 space-y-4">{children}</div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
 
+  // Findings start collapsed so the results page stays short. The content stays in the page and expands on click.
   const [openReportSections, setOpenReportSections] = useState({
-    redFlags: true,
-    timeline: true,
-    thresholds: true,
-    verification: true,
-    missing: true,
-    questions: true
+    redFlags: false,
+    timeline: false,
+    thresholds: false,
+    verify: false,
+    missing: false,
+    questions: false,
   });
   const [factCheckEnabled, setFactCheckEnabled] = useState(false);
 
@@ -2291,6 +2271,11 @@ export default function DocumentAnalyzerTab() {
       setOrganizedFiles(prev => prev.map(f => 
         f.id === file.id ? { ...f, analysisStatus: "completed", analysisReport: report, analysisError: undefined, analysisId: undefined, content: payload.textContent || f.content } : f
       ));
+      // Tier comes from the account balance already loaded in this component. Omitted when unknown or for admin testing accounts.
+      const analyticsTier = creditBalance && !creditBalance.isAdminEntitled
+        ? (creditBalance.tier.toLowerCase() === "free" ? "free" : "paid")
+        : undefined;
+      trackEvent("analysis_completed", { pathname: "/document-analyzer", tier: analyticsTier });
       autoUploadToTemplates(report, file.name, file.id);
       // Case workspace: same extracted text and report, no model call; failures are queued and never affect this report.
       syncAnalysisToWorkspace({ mode: "basic", report, text: payload.textContent || file.content || "" }, apiFetch);
@@ -2315,6 +2300,7 @@ export default function DocumentAnalyzerTab() {
         setRateLimitCountdown(30);
       }
       const errMsg = err.message || "Failed single scan.";
+      trackEvent("analysis_failed", { pathname: "/document-analyzer" });
       setSingleAnalysisError(errMsg);
       setIsRecoveringJob(false);
       setIsSingleAnalyzing(false);
@@ -3274,6 +3260,7 @@ export default function DocumentAnalyzerTab() {
 
   return (
     <div className="space-y-3 w-full max-w-full overflow-x-hidden break-words font-sans analyzer-reading-workspace" id="document-analyzer-tab">
+      <CaseReportRestore />
       
       <FinalCaseAssessment redactionEnabled={redactionEnabled} />
       {/* Platform Sub-Header Banner */}
@@ -4877,18 +4864,18 @@ export default function DocumentAnalyzerTab() {
 
                           {/* Statutory Timeline & Procedural Violations */}
                           {displayedReport.proceduralTimelineViolations && displayedReport.proceduralTimelineViolations.length > 0 && (
-                            <div className="space-y-3 pt-2">
-                              <div className="flex items-center justify-between gap-2">
-                                <h5 className="font-display font-bold text-gray-900 text-xs uppercase tracking-wider flex items-center gap-1.5 text-slate-700">
-                                  <Clock className="w-4 h-4 text-amber-600" /> Statutory Timeline & Procedural Defects ({displayedReport.proceduralTimelineViolations.length})
-                                </h5>
+                            <FoldableSection
+                              title={<span className="flex items-center gap-1.5"><Clock className="w-4 h-4 text-amber-600" /> Statutory Timeline & Procedural Defects</span>}
+                              summary={`${displayedReport.proceduralTimelineViolations?.length || 0} procedural defect(s) to review`}
+                              isOpen={openReportSections.timeline}
+                              onToggle={() => setOpenReportSections(prev => ({ ...prev, timeline: !prev.timeline }))}
+                            >
                                 <SectionListenButton 
                                   sectionId="timelines" 
                                   segments={reportSegments} 
                                   sectionTitle="Procedural Timelines" 
                                   label="Listen to Timelines" 
                                 />
-                              </div>
                               <div className="space-y-3.5">
                                 {displayedReport.proceduralTimelineViolations.map((violation: any, idx: number) => {
                                   const isTlActive = narration.isSegmentActive(`timeline-${idx}`);
@@ -4973,7 +4960,7 @@ export default function DocumentAnalyzerTab() {
                                 );
                               })}
                               </div>
-                            </div>
+                              </FoldableSection>
                           )}
                         </div>
                       )}
@@ -5043,11 +5030,12 @@ export default function DocumentAnalyzerTab() {
                       {reportWorkspaceTab === "thresholds" && (
                         <div className="space-y-5 animate-fadeIn">
                           {/* Immediate Life-Safety Protection Thresholds */}
-                          <div className="space-y-3">
-                            <div className="flex items-center justify-between gap-2">
-                              <h5 className="font-display font-medium text-xs uppercase tracking-wider text-slate-700">
-                                Immediate Life-Safety Protection Thresholds
-                              </h5>
+                          <FoldableSection
+                            title={<span className="flex items-center gap-1.5">Immediate Life-Safety Protection Thresholds</span>}
+                            summary={`${displayedReport.thresholdAnalysis?.length || 0} threshold(s) to review`}
+                            isOpen={openReportSections.thresholds}
+                            onToggle={() => setOpenReportSections(prev => ({ ...prev, thresholds: !prev.thresholds }))}
+                          >
                               {displayedReport.thresholdAnalysis && displayedReport.thresholdAnalysis.length > 0 && (
                                 <SectionListenButton 
                                   sectionId="thresholds" 
@@ -5056,7 +5044,6 @@ export default function DocumentAnalyzerTab() {
                                   label="Listen to Thresholds" 
                                 />
                               )}
-                            </div>
                             {(!displayedReport.thresholdAnalysis || displayedReport.thresholdAnalysis.length === 0) ? (
                               <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-600 space-y-1">
                                 <p className="font-bold text-slate-800">
@@ -5107,7 +5094,7 @@ export default function DocumentAnalyzerTab() {
                                 })}
                               </div>
                             )}
-                          </div>
+                          </FoldableSection>
 
                           {/* Charter & Human Rights Issues */}
                           {displayedReport.charterAndHumanRightsIssues && displayedReport.charterAndHumanRightsIssues.length > 0 && (
@@ -5225,10 +5212,12 @@ export default function DocumentAnalyzerTab() {
 
                           {/* Tri-Checklists */}
                           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2">
-                            <div className="space-y-2 bg-white border border-gray-100 p-4 rounded-xl shadow-3xs">
-                              <h6 className="font-display font-bold text-gray-800 text-xs uppercase tracking-wider border-b pb-1 flex items-center gap-1.5">
-                                <Check className="w-3.5 h-3.5 text-brand-600" /> 1. Verify Checks
-                              </h6>
+                            <FoldableSection
+                              title={<span className="flex items-center gap-1.5"><Check className="w-3.5 h-3.5 text-brand-600" /> 1. Verify Checks</span>}
+                              summary={`${displayedReport.whatToVerify?.length || 0} check(s) to make`}
+                              isOpen={openReportSections.verify}
+                              onToggle={() => setOpenReportSections(prev => ({ ...prev, verify: !prev.verify }))}
+                            >
                               <ul className="space-y-2">
                                 {(!displayedReport.whatToVerify || displayedReport.whatToVerify.length === 0) && (
                                   <li className="text-xs text-slate-500">No verification checks supplied in this report; this is not a finding that none exist.</li>
@@ -5264,12 +5253,14 @@ export default function DocumentAnalyzerTab() {
                                   );
                                 })}
                               </ul>
-                            </div>
+                            </FoldableSection>
 
-                            <div className="space-y-2 bg-white border border-gray-100 p-4 rounded-xl shadow-3xs">
-                              <h6 className="font-display font-bold text-gray-800 text-xs uppercase tracking-wider border-b pb-1 flex items-center gap-1.5">
-                                <AlertTriangle className="w-3.5 h-3.5 text-rose-500" /> 2. Elements Missing
-                              </h6>
+                            <FoldableSection
+                              title={<span className="flex items-center gap-1.5"><AlertTriangle className="w-3.5 h-3.5 text-rose-500" /> 2. Elements Missing</span>}
+                              summary={`${displayedReport.whatIsMissing?.length || 0} missing element(s) to check`}
+                              isOpen={openReportSections.missing}
+                              onToggle={() => setOpenReportSections(prev => ({ ...prev, missing: !prev.missing }))}
+                            >
                               <ul className="space-y-2">
                                 {(!displayedReport.whatIsMissing || displayedReport.whatIsMissing.length === 0) && (
                                   <li className="text-xs text-slate-500">No missing evidence supplied in this report; this is not a finding that none exist.</li>
@@ -5305,12 +5296,14 @@ export default function DocumentAnalyzerTab() {
                                   );
                                 })}
                               </ul>
-                            </div>
+                            </FoldableSection>
 
-                            <div className="space-y-2 bg-white border border-gray-100 p-4 rounded-xl shadow-3xs">
-                              <h6 className="font-display font-bold text-gray-800 text-xs uppercase tracking-wider border-b pb-1 flex items-center gap-1.5">
-                                <HelpCircle className="w-3.5 h-3.5 text-brand-600" /> 3. Ask Attorney
-                              </h6>
+                            <FoldableSection
+                              title={<span className="flex items-center gap-1.5"><HelpCircle className="w-3.5 h-3.5 text-brand-600" /> 3. Ask Attorney</span>}
+                              summary={`${displayedReport.whatToAskALawyer?.length || 0} question(s) to ask your lawyer`}
+                              isOpen={openReportSections.questions}
+                              onToggle={() => setOpenReportSections(prev => ({ ...prev, questions: !prev.questions }))}
+                            >
                               <ul className="space-y-2">
                                 {(!displayedReport.whatToAskALawyer || displayedReport.whatToAskALawyer.length === 0) && (
                                   <li className="text-xs text-slate-500">No questions for counsel supplied in this report; this is not a finding that none exist.</li>
@@ -5346,7 +5339,7 @@ export default function DocumentAnalyzerTab() {
                                   );
                                 })}
                               </ul>
-                            </div>
+                            </FoldableSection>
                           </div>
 
                           {/* Deep Scan Specific Cards (Omissions & Defense Retorts) */}

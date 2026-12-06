@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { handleDeleteDocument, handleDocumentFile, handleListDocuments, handleUploadDocument, type ObjectStore } from '../functions/api/_case-documents';
+import { handleDeleteDocument, handleDocumentFile, handleListDocuments, handleUploadDocument, pointDocumentKey, type ObjectStore } from '../functions/api/_case-documents';
+import { documentKeyFor } from '../src/utils/caseWorkspace/syncClient';
 
 // Offline doubles: an in-memory private object store and a PostgREST subset for the case document table.
 // This proves request shapes, ownership, type checks and the delete ordering. It does not prove the
@@ -76,6 +77,12 @@ function fakeDb(seed: { accountId?: string } = {}) {
     }
     if (table === 'navigator_case_items' || table === 'navigator_case_analysis_syncs') {
       const list = tables[table];
+      if (method === 'POST') { (Array.isArray(body) ? body : [body]).forEach(r => list.push({ id: id(), ...r })); return Response.json([]); }
+      if (method === 'PATCH') {
+        const rows = list.filter(match);
+        rows.forEach(r => Object.assign(r, body));
+        return Response.json(rows);
+      }
       if (method === 'DELETE') {
         for (const row of list.filter(match)) list.splice(list.indexOf(row), 1);
         return new Response(null, { status: 204 });
@@ -200,9 +207,9 @@ describe('case document storage (offline)', () => {
     const docId = db.tables.navigator_case_documents[0].id;
     const other = 'other-document-id';
     db.tables.navigator_case_items.push(
-      { id: 'i1', matter_id: MATTER, account_id: 'acc-1', document_id: docId, analysis_id: 'basic-1', title: 'derived' },
-      { id: 'i2', matter_id: MATTER, account_id: 'acc-1', document_id: docId, analysis_id: 'deep-1', title: 'derived' },
-      { id: 'i3', matter_id: MATTER, account_id: 'acc-1', document_id: other, analysis_id: 'basic-9', title: 'kept' },
+      { id: 'i1', matter_id: MATTER, account_id: 'acc-1', document_id: 'doc-x', document_record_id: docId, analysis_id: 'basic-1', title: 'derived' },
+      { id: 'i2', matter_id: MATTER, account_id: 'acc-1', document_id: 'doc-x', document_record_id: docId, analysis_id: 'deep-1', title: 'derived' },
+      { id: 'i3', matter_id: MATTER, account_id: 'acc-1', document_id: other, document_record_id: null, analysis_id: 'basic-9', title: 'kept' },
     );
     db.tables.navigator_case_analysis_syncs.push(
       { matter_id: MATTER, account_id: 'acc-1', analysis_id: 'basic-1' },
@@ -215,6 +222,67 @@ describe('case document storage (offline)', () => {
     expect(db.tables.navigator_case_items.map((r: any) => r.id)).toEqual(['i3']);
     expect(db.tables.navigator_case_analysis_syncs.map((r: any) => r.analysis_id)).toEqual(['basic-9']);
     expect(db.tables.navigator_case_documents[0].deleted_at).toBeTruthy();
+  });
+
+  it('derives the same point key as the browser sync, so deleting a document removes the points the analyzer synced for it', async () => {
+    expect(pointDocumentKey('  Page 1 text  ')).toBe(documentKeyFor('Page 1 text'));
+    const db = fakeDb(); const s = memoryStore();
+    const text = 'Synthetic affidavit paragraph. Nothing real.';
+    await upload(db, s, { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: text });
+    const docId = db.tables.navigator_case_documents[0].id;
+    const pointKey = documentKeyFor(text);
+    db.tables.navigator_case_items.push(
+      { id: 'i1', matter_id: MATTER, account_id: 'acc-1', document_id: pointKey, analysis_id: 'basic-1', title: 'derived' },
+      { id: 'i2', matter_id: MATTER, account_id: 'acc-1', document_id: 'doc-other', analysis_id: 'basic-9', title: 'kept' },
+    );
+    db.tables.navigator_case_analysis_syncs.push({ matter_id: MATTER, account_id: 'acc-1', analysis_id: 'basic-1' });
+    const res = await handleDeleteDocument(json('DELETE'), env, MATTER, docId, { fetcher: db.fetcher, authenticate: verified(), store: s.store });
+    expect((await res.json()).removedPoints).toBe(1);
+    expect(db.tables.navigator_case_items.map((r: any) => r.id)).toEqual(['i2']);
+    expect(db.tables.navigator_case_analysis_syncs).toHaveLength(0);
+  });
+
+  it('removes the original if the extracted-text object cannot be written, so no orphaned bytes remain', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    const failingText: ObjectStore = { ...s.store, put: vi.fn(async (key, bytes) => {
+      if (key.endsWith('.txt')) throw new Error('text put failed');
+      s.objects.set(key, bytes);
+    }) };
+    const res = await handleUploadDocument(json('POST', { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: 'x' }), env, MATTER,
+      { fetcher: db.fetcher, authenticate: verified(), store: failingText });
+    expect(res.status).toBe(503);
+    expect(s.objects.size).toBe(0);
+    expect(db.tables.navigator_case_documents).toHaveLength(0);
+  });
+
+  it('when two live documents share the same extracted text, deleting one keeps the points the other still supports', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    const text = 'Same synthetic text in two files.';
+    await upload(db, s, { filename: 'first.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: text });
+    await upload(db, s, { filename: 'second.txt', mimeType: 'text/plain', contentBase64: b64(TEXT), extractedText: text });
+    const [first, second] = db.tables.navigator_case_documents;
+    db.tables.navigator_case_items.push(
+      { id: 'p1', matter_id: MATTER, account_id: 'acc-1', document_id: documentKeyFor(text), document_record_id: first.id, analysis_id: 'basic-1', title: 'shared' },
+    );
+    const res = await handleDeleteDocument(json('DELETE'), env, MATTER, first.id, { fetcher: db.fetcher, authenticate: verified(), store: s.store });
+    expect(res.status).toBe(200);
+    expect((await res.json()).removedPoints).toBe(0);
+    expect(db.tables.navigator_case_items).toHaveLength(1);
+    expect(db.tables.navigator_case_items[0].document_record_id).toBe(second.id);
+    expect(db.tables.navigator_case_analysis_syncs).toHaveLength(0);
+    // Deleting the last supporting document removes the points.
+    await handleDeleteDocument(json('DELETE'), env, MATTER, second.id, { fetcher: db.fetcher, authenticate: verified(), store: s.store });
+    expect(db.tables.navigator_case_items).toHaveLength(0);
+  });
+
+  it('links points that were synced before their original arrived, when the original is uploaded', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    const text = 'Synced before upload.';
+    db.tables.navigator_case_items.push({ id: 'early', matter_id: MATTER, account_id: 'acc-1', document_id: documentKeyFor(text), document_record_id: null, analysis_id: 'basic-2', title: 'early' });
+    await upload(db, s, { filename: 'late.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: text });
+    const docId = db.tables.navigator_case_documents[0].id;
+    expect(db.tables.navigator_case_items[0].document_record_id).toBe(docId);
+    expect(db.tables.navigator_case_documents[0].point_key).toBe(documentKeyFor(text));
   });
 
   it('a stranger cannot delete another account\'s document', async () => {

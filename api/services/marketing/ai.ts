@@ -30,7 +30,7 @@ function getClient(): Anthropic {
   if (!apiKey || !apiKey.trim()) {
     throw Object.assign(
       new Error(
-        "ANTHROPIC_API_KEY is not configured. Add the Claude API key in Vercel → Project → Settings → Environment Variables and redeploy."
+        "ANTHROPIC_API_KEY is not configured. Add the Claude API key to the hosting platform's environment variables and redeploy."
       ),
       { statusCode: 503 }
     );

@@ -1,3 +1,4 @@
+import { resolveSupabaseTarget } from './_supabase-target';
 /**
  * Staging-only entitlement gate. Never grants access without verified database
  * state. Deliberately does not attempt credit accounting or mutate data.
@@ -15,6 +16,6 @@ export const onRequestGet = async ({ env }: { env: Env }): Promise<Response> => 
     entitled: false,
     analyzerReady: false,
     code: 'ENTITLEMENT_VERIFICATION_PENDING',
-    databaseConfigured: Boolean(env.STAGING_SUPABASE_URL && env.STAGING_SUPABASE_READ_KEY),
+    databaseConfigured: Boolean(resolveSupabaseTarget(env).url && resolveSupabaseTarget(env).readKey),
   }, { status: 503, headers });
 };

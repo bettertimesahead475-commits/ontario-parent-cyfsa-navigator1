@@ -9,6 +9,7 @@
  */
 import { RATE_LIMITS, rateLimitRetryAfter, rateLimitedResponse } from './_rate-limit';
 import { normalizeSupabaseKey } from './_supabase-key';
+import { resolveSupabaseTarget } from './_supabase-target';
 
 export type RateLimitBucket = keyof typeof RATE_LIMITS;
 
@@ -32,6 +33,9 @@ export const RATE_LIMIT_STORE_FAILURE_MODE: Record<RateLimitBucket, 'open' | 'cl
   requestAccess: 'closed',
   myPayments: 'open',
   claimPurchase: 'closed',
+  trustInteracConfirm: 'closed',
+  matterGrantCreate: 'closed',
+  matterGrantAccept: 'closed',
 };
 
 export const RATE_LIMIT_STORE_TIMEOUT_MS = 1_500;
@@ -44,9 +48,9 @@ async function sha256Hex(text: string): Promise<string> {
 }
 
 async function sharedRetryAfter(env: PersistentRateLimitEnv, bucket: RateLimitBucket, subject: string, fetcher: typeof fetch): Promise<number> {
-  const serviceKey = normalizeSupabaseKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY);
-  if (!env.STAGING_SUPABASE_URL || !serviceKey) throw new Error('rate limit store not configured');
-  const url = new URL('/rest/v1/rpc/' + RPC_NAME, env.STAGING_SUPABASE_URL);
+  const serviceKey = normalizeSupabaseKey(resolveSupabaseTarget(env).serviceRoleKey);
+  if (!resolveSupabaseTarget(env).url || !serviceKey) throw new Error('rate limit store not configured');
+  const url = new URL('/rest/v1/rpc/' + RPC_NAME, resolveSupabaseTarget(env).url);
   if (url.protocol !== 'https:') throw new Error('HTTPS required');
   const rule = RATE_LIMITS[bucket];
   const response = await fetcher(url.toString(), {

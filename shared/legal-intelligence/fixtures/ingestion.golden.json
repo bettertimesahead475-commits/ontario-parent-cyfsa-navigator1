@@ -1,0 +1,82 @@
+{
+ "domains": [
+  "ontario.ca",
+  "laws-lois.justice.gc.ca",
+  "decisions.scc-csc.ca",
+  "scc-csc.ca",
+  "ontariocourts.ca",
+  "canlii.org",
+  "tribunalsontario.ca",
+  "ocswssw.org",
+  "lso.ca",
+  "ombudsman.on.ca",
+  "ipc.on.ca",
+  "oacas.org"
+ ],
+ "urls": [
+  {
+   "authoritative": true,
+   "url": "https://www.ontario.ca/laws/statute/17c14"
+  },
+  {
+   "authoritative": true,
+   "url": "https://ONTARIO.CA/laws/regulation/990114"
+  },
+  {
+   "authoritative": true,
+   "url": "https://www.canlii.org/en/on/onca/doc/2020/2020onca5/2020onca5.html"
+  },
+  {
+   "authoritative": false,
+   "url": "https://evil-ontario.ca.example.com/fake"
+  },
+  {
+   "authoritative": false,
+   "url": "https://example.com/ontario.ca"
+  },
+  {
+   "authoritative": true,
+   "url": "https://www.ipc.on.ca/"
+  },
+  {
+   "authoritative": false,
+   "url": "https://www.google.com/search?q=cyfsa"
+  },
+  {
+   "authoritative": false,
+   "url": ""
+  },
+  {
+   "authoritative": true,
+   "url": "https://scc-csc.ca/x"
+  },
+  {
+   "authoritative": false,
+   "url": "https://lso.ca.phish.net/"
+  },
+  {
+   "authoritative": false,
+   "url": "https://ontario.ca.evil.example/"
+  },
+  {
+   "authoritative": false,
+   "url": "https://notontario.ca/"
+  },
+  {
+   "authoritative": false,
+   "url": "mailto:someone@ontario.ca"
+  },
+  {
+   "authoritative": false,
+   "url": "https://user@ontario.ca.attacker.net/x"
+  },
+  {
+   "authoritative": true,
+   "url": "https://WWW.OntarioCourts.ca/"
+  },
+  {
+   "authoritative": true,
+   "url": "https://ontario.ca./laws"
+  }
+ ]
+}
