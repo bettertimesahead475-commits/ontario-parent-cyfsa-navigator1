@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   put: vi.fn(),
   entitlement: vi.fn(),
+  release: vi.fn(),
 }));
 
 vi.mock('../functions/api/_auth-check', async (importOriginal) => {
@@ -37,6 +38,7 @@ vi.mock('../functions/api/_durable-analysis-jobs', async (importOriginal) => {
 });
 vi.mock('../functions/api/_isolated-staging-entitlement', () => ({
   reserveIsolatedEntitlement: (...args: unknown[]) => mocks.entitlement(...args),
+  releaseIsolatedEntitlement: (...args: unknown[]) => mocks.release(...args),
 }));
 
 import { onRequestPost } from '../functions/api/isolated-staging/jobs';
@@ -82,7 +84,7 @@ beforeEach(async () => {
   mocks.create.mockResolvedValue({ job_id: 'x', owner_uid: UID, status: 'queued' });
   mocks.put.mockResolvedValue('created');
   // Default: no entitlement reservation is built, so creation must refuse.
-  mocks.entitlement.mockResolvedValue({ status: 'refused', code: 'ISOLATED_ENTITLEMENT_NOT_BUILT' });
+  mocks.entitlement.mockResolvedValue({ status: 'refused', code: 'FREE_TRIAL_NOT_ENABLED', httpStatus: 403, retryable: false });
   vi.spyOn(console, 'error').mockImplementation(() => {});
   vi.spyOn(console, 'warn').mockImplementation(() => {});
 });
@@ -195,10 +197,10 @@ describe('body validation (issue #248)', () => {
     expect(mocks.read).not.toHaveBeenCalled();
     expect(mocks.create).not.toHaveBeenCalled();
     // Extra fields are ignored: the owner comes from the verifier, not the body.
-    mocks.entitlement.mockResolvedValue({ status: 'refused', code: 'ISOLATED_ENTITLEMENT_NOT_BUILT' });
+    mocks.entitlement.mockResolvedValue({ status: 'refused', code: 'FREE_TRIAL_NOT_ENABLED', httpStatus: 403, retryable: false });
     const res = await onRequestPost({ request: post(bad[6]), env: configured() as never });
     expect(res.status).toBe(403);
-    expect(mocks.entitlement.mock.calls[0][0]).toBe(UID);
+    expect(mocks.entitlement.mock.calls[0][0]).toMatchObject({ uid: UID });
   });
 
   it('rejects a body that is not JSON', async () => {
@@ -212,14 +214,14 @@ describe('job creation and idempotency (issue #248)', () => {
     const env = configured();
     const res = await onRequestPost({ request: post(validBody), env: env as never });
     expect(res.status).toBe(403);
-    expect(await res.json()).toMatchObject({ code: 'ISOLATED_ENTITLEMENT_NOT_BUILT' });
+    expect(await res.json()).toMatchObject({ code: 'FREE_TRIAL_NOT_ENABLED', retryable: false });
     expect(mocks.put).not.toHaveBeenCalled();
     expect(mocks.create).not.toHaveBeenCalled();
     expect(queueSend(env)).not.toHaveBeenCalled();
   });
 
   it('a reserved entitlement stores the input, creates the job and enqueues only the opaque ID (202)', async () => {
-    mocks.entitlement.mockResolvedValue({ status: 'reserved', reservationId: 'res_synth', sessionId: null });
+    mocks.entitlement.mockResolvedValue({ status: 'reserved', uid: UID, jobId: 'job', sessionId: 'sess', reservationId: 'res_synth', tier: 'Basic' });
     const env = configured();
     const res = await onRequestPost({ request: post(validBody), env: env as never });
     expect(res.status).toBe(202);
@@ -274,17 +276,20 @@ describe('job creation and idempotency (issue #248)', () => {
   });
 
   it('a store failure before the job exists is a retryable 503 and enqueues nothing', async () => {
-    mocks.entitlement.mockResolvedValue({ status: 'reserved', reservationId: 'res_synth', sessionId: null });
+    mocks.entitlement.mockResolvedValue({ status: 'reserved', uid: UID, jobId: 'job', sessionId: 'sess', reservationId: 'res_synth', tier: 'Basic' });
     mocks.create.mockRejectedValue(new Error('store down'));
     const env = configured();
     const res = await onRequestPost({ request: post(validBody), env: env as never });
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ code: 'ISOLATED_STORE_UNAVAILABLE', retryable: true });
     expect(queueSend(env)).not.toHaveBeenCalled();
+    // No job row holds the reservation, so it is released.
+    expect(mocks.release).toHaveBeenCalledTimes(1);
+    expect(mocks.release.mock.calls[0][0]).toMatchObject({ reservationId: 'res_synth' });
   });
 
   it('a queue failure after the row exists is retryable, and the retry re-enqueues the same job', async () => {
-    mocks.entitlement.mockResolvedValue({ status: 'reserved', reservationId: 'res_synth', sessionId: null });
+    mocks.entitlement.mockResolvedValue({ status: 'reserved', uid: UID, jobId: 'job', sessionId: 'sess', reservationId: 'res_synth', tier: 'Basic' });
     const env = configured({ ISOLATED_JOBS_QUEUE_BINDING: { send: vi.fn().mockRejectedValueOnce(new Error('queue down')).mockResolvedValue({}) } });
     const first = await onRequestPost({ request: post(validBody), env: env as never });
     expect(first.status).toBe(503);
@@ -301,7 +306,7 @@ describe('job creation and idempotency (issue #248)', () => {
 
 describe('database access stays on the isolated origin (issue #248)', () => {
   it('every database call receives isolated settings only and a fetch that refuses live origins', async () => {
-    mocks.entitlement.mockResolvedValue({ status: 'reserved', reservationId: 'res_synth', sessionId: null });
+    mocks.entitlement.mockResolvedValue({ status: 'reserved', uid: UID, jobId: 'job', sessionId: 'sess', reservationId: 'res_synth', tier: 'Basic' });
     const env = configured({ PRODUCTION_SUPABASE_SERVICE_ROLE_KEY: undefined, GEMINI_API_KEY: FAKE, ANTHROPIC_API_KEY: FAKE });
     await onRequestPost({ request: post(validBody), env: env as never });
     for (const call of [...mocks.read.mock.calls, ...mocks.put.mock.calls, ...mocks.create.mock.calls]) {
@@ -325,7 +330,7 @@ describe('database access stays on the isolated origin (issue #248)', () => {
   });
 
   it('a redirect injected through the real route is a fail-closed 503, and no job is created', async () => {
-    mocks.entitlement.mockResolvedValue({ status: 'reserved', reservationId: 'res_synth', sessionId: null });
+    mocks.entitlement.mockResolvedValue({ status: 'reserved', uid: UID, jobId: 'job', sessionId: 'sess', reservationId: 'res_synth', tier: 'Basic' });
     mocks.read.mockImplementation(async (_env: unknown, _id: string, fetcher: typeof fetch) => {
       // The durable helper would call the guarded fetch. A redirect from it must abort the call.
       await fetcher(`${FIXTURE}/rest/v1/redirect-me`);
