@@ -166,6 +166,9 @@ export default function App() {
     ] },
     { name: "My Case", path: "/case-workspace", icon: <Shield className="w-4 h-4" />, children: [
       { name: "Case Workspace", path: "/case-workspace" },
+      ...(import.meta.env.VITE_LEGAL_CHAT_ENABLED === "true"
+        ? [{ name: "Legal Assistant", path: "/legal-chat" }]
+        : []),
       { name: "Forms & Case Brief", path: "/templates" },
     ] },
     { name: "Resources", path: "/lawyers", icon: <BookOpen className="w-4 h-4" />, children: [
