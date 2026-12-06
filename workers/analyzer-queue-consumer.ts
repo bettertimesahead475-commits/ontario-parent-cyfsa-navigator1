@@ -1,4 +1,4 @@
-import { handleAnalyzeRequest, type AnalyzerEnv } from '../functions/api/analyze';
+import { handleAnalyzeRequest, type AnalyzeDependencies, type AnalyzerEnv } from '../functions/api/analyze';
 import {
   claimDurableJob,
   completeRecoveredJob,
@@ -45,6 +45,12 @@ export interface ConsumerEnv extends AnalyzerEnv {
   /** Injected stores (tests). Production uses the RPC ledger and the durable checkpoint bucket. */
   ledgerStore?: LedgerStore;
   checkpointStore?: CheckpointStore;
+  /**
+   * Issue #248: injected model and network functions for the isolated staging path. Object-valued, so an environment
+   * string cannot set them. Unset, the call below is identical to the previous behaviour.
+   */
+  generateOverride?: NonNullable<AnalyzeDependencies['generate']>;
+  fetcherOverride?: typeof fetch;
 }
 
 export const DEFAULT_MAX_JOB_CLAIMS = 4;
@@ -292,6 +298,8 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
     let response: Response;
     try {
       response = await handleAnalyzeRequest(request, env, {
+        ...(env.generateOverride ? { generate: env.generateOverride } : {}),
+        ...(env.fetcherOverride ? { fetcher: env.fetcherOverride } : {}),
         trustedJob: {
           ...job,
           workerToken: token,

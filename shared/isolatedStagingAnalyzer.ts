@@ -39,7 +39,7 @@ export const RESERVED_LIVE_NAMES: readonly string[] = [
   'cyfsa-navigator-git-staging',
 ];
 
-export type IsolatedRole = 'consumer' | 'executor';
+export type IsolatedRole = 'consumer' | 'producer' | 'executor';
 
 export interface IsolatedEnv {
   APP_ENVIRONMENT?: string;
@@ -101,11 +101,7 @@ export function isolatedStagingReasons(env: IsolatedEnv | undefined, role: Isola
     reasons.push('Isolated staging database isolation check failed: a production Supabase binding is present');
   }
 
-  if (role === 'executor') {
-    if (env.ANALYZER_ENABLED !== 'true') {
-      reasons.push("Isolated staging analyzer execution is disabled: ANALYZER_ENABLED must be 'true'");
-    }
-
+  if (role === 'executor' || role === 'producer') {
     const isolatedOrigin = env.ISOLATED_STAGING_DATABASE_ORIGIN;
     if (!isAcceptableIsolatedOrigin(isolatedOrigin)) {
       reasons.push(
@@ -113,6 +109,12 @@ export function isolatedStagingReasons(env: IsolatedEnv | undefined, role: Isola
       );
     } else if (originOf(env.STAGING_SUPABASE_URL) !== isolatedOrigin) {
       reasons.push('Isolated staging database isolation check failed: STAGING_SUPABASE_URL does not match ISOLATED_STAGING_DATABASE_ORIGIN');
+    }
+  }
+
+  if (role === 'executor') {
+    if (env.ANALYZER_ENABLED !== 'true') {
+      reasons.push("Isolated staging analyzer execution is disabled: ANALYZER_ENABLED must be 'true'");
     }
 
     if (!isPresent(env.ANTHROPIC_API_KEY) || !isPresent(env.STAGING_SUPABASE_SERVICE_ROLE_KEY)) {

@@ -1,14 +1,13 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
-import { assertIsolatedStagingEnvironment } from '../shared/isolatedStagingAnalyzer';
+import { processIsolatedDelivery } from './isolated-staging-analyzer-adapter';
 
-// Issue #248: the isolated executor fails closed. It validates its environment on every call and
-// refuses to run while the isolated database is unconfigured. Job processing is intentionally NOT wired here:
-// it needs an isolated-database adapter that does not reuse the live staging executor (see the handoff notes).
-// Plain JavaScript, like workers/staging-job-service-entrypoint.js, so the project type-check does not load cloudflare:workers.
+// Issue #248: the isolated executor. Disabled by default: with ANALYZER_ENABLED not 'true', or with an unconfigured or
+// live database origin, the adapter throws before any claim, credit change or network call. Model calls are
+// fail-closed unless an injected generate function is supplied. Plain JavaScript, like the staging entrypoint, so the
+// project type-check does not load cloudflare:workers.
 export class IsolatedStagingAnalyzerJobs extends WorkerEntrypoint {
-  async processJob(_body, _attempts, _channel) {
-    assertIsolatedStagingEnvironment(this.env, 'executor');
-    throw new Error('Isolated staging analyzer processing is not wired in this build');
+  async processJob(body, attempts, channel) {
+    return processIsolatedDelivery(body, attempts, channel, this.env);
   }
 }
 
