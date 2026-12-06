@@ -1,0 +1,5 @@
+{
+  "name": "supabase-cli-pin",
+  "private": true,
+  "dependencies": { "supabase": "3.5.0" }
+}

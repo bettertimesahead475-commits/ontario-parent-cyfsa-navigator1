@@ -140,13 +140,24 @@ export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReade
     async getCase(caseId: string, auth: AuthContext): Promise<CaseSnapshot | null> {
       if (!UUID.test(caseId) || !auth.uid) return null;
       // Embedded join to accounts, filtered by the verified uid in the same query.
-      const matters = requireRows(
+      let matters = requireRows(
         await rest(
           'GET',
           `navigator_matters?select=id,account_id,accounts!inner(firebase_uid)&id=eq.${encodeURIComponent(caseId)}` +
             `&accounts.firebase_uid=eq.${encodeURIComponent(auth.uid)}&limit=1`,
         ),
       );
+      let accessedAs: 'OWNER' | 'INVITED_REVIEWER' = 'OWNER';
+      if (matters.length === 0) {
+        // Not the owner. An invited reviewer may read the case, only while its accepted grant still holds (checked now).
+        const candidate = requireRows(
+          await rest('GET', `navigator_matters?select=id,account_id,accounts!inner(firebase_uid)&id=eq.${encodeURIComponent(caseId)}&limit=2`),
+        );
+        if (candidate.length !== 1) return null;
+        if (!(await isInvitedMatterReviewer(rest, { uid: auth.uid, matterId: String(candidate[0].id) }))) return null;
+        matters = candidate;
+        accessedAs = 'INVITED_REVIEWER';
+      }
       if (matters.length !== 1) return null;
       const owner = matters[0].accounts?.firebase_uid;
       const accountId = matters[0].account_id;
@@ -227,7 +238,40 @@ export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReade
         }
       }
 
-      return { id: matterId, ownerId: owner, documentText, analyzerFindings };
+      return { id: matterId, ownerId: owner, documentText, analyzerFindings, accessedAs };
     },
   };
+}
+
+/**
+ * Professional entitlement for an INVITED reviewer. True only when all three hold, checked on every request:
+ *   1. the verified uid maps to exactly one active account (the caller's own),
+ *   2. that account holds exactly one REVIEWER membership on the matter, and
+ *   3. an ACCEPTED, unrevoked matter grant was accepted by that same account for that matter.
+ * The owner-path check (isCallerMatterReviewer) is unchanged and is used by the Lawyer Case Brief. Any failed,
+ * ambiguous or missing answer returns false, so the caller fails closed.
+ */
+export async function isInvitedMatterReviewer(
+  rest: RestCall,
+  input: { uid: string; matterId: string },
+): Promise<boolean> {
+  if (!UUID.test(input.matterId) || !input.uid) return false;
+  const accounts = requireRows(
+    await rest('GET', `accounts?select=id,status&firebase_uid=eq.${encodeURIComponent(input.uid)}&limit=2`),
+  );
+  if (accounts.length !== 1 || accounts[0].status !== 'active' || typeof accounts[0].id !== 'string') return false;
+  const accountId = accounts[0].id as string;
+  if (!UUID.test(accountId)) return false;
+  const reviewers = requireRows(
+    await rest('GET',
+      `navigator_matter_members?select=role&matter_id=eq.${encodeURIComponent(input.matterId)}` +
+      `&account_id=eq.${encodeURIComponent(accountId)}&role=eq.REVIEWER&limit=2`),
+  );
+  if (reviewers.length !== 1) return false;
+  const grants = requireRows(
+    await rest('GET',
+      `navigator_matter_access_grants?select=id&matter_id=eq.${encodeURIComponent(input.matterId)}` +
+      `&accepted_by_account_id=eq.${encodeURIComponent(accountId)}&status=eq.ACCEPTED&revoked_at=is.null&limit=2`),
+  );
+  return grants.length >= 1;
 }

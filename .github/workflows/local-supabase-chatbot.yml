@@ -1,0 +1,71 @@
+name: Local Supabase chatbot smoke test
+on:
+  push:
+    branches: [work/legal-assistant-navigation]
+    paths:
+      - '.github/workflows/local-supabase-chatbot.yml'
+      - 'ci/supabase-cli/**'
+      - 'supabase/migrations_pending_approval/create_legal_chatbot_tables.sql'
+permissions:
+  contents: read
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install the pinned Supabase CLI from the committed lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Exact version and sha512 integrity come from ci/supabase-cli/package-lock.json. No `npx --yes` download.
+          npm ci --ignore-scripts --prefix ci/supabase-cli --no-audit --no-fund
+          echo "$GITHUB_WORKSPACE/ci/supabase-cli/node_modules/.bin" >> "$GITHUB_PATH"
+      - name: Verify local Supabase REST and role isolation
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_WORKSPACE"
+          work="$(mktemp -d)"
+          cd "$work"
+          trap 'supabase stop --no-backup >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          supabase init >/dev/null
+          supabase start -x studio,mailpit,edge-runtime,analytics,realtime,storage-api,supavisor,imgproxy >/dev/null
+          db="$(docker ps --filter 'name=supabase_db_' --format '{{.Names}}')"
+          test -n "$db"
+          docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
+            < "$repo/supabase/migrations_pending_approval/create_legal_chatbot_tables.sql"
+          supabase status -o json > config.json
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const env = JSON.parse(readFileSync('config.json', 'utf8'));
+          const origin = new URL(env.API_URL);
+          assert.ok(['127.0.0.1', 'localhost'].includes(origin.hostname));
+          assert.ok(env.ANON_KEY && env.SERVICE_ROLE_KEY);
+          const post = (path, key, body) => fetch(new URL('/rest/v1/' + path, origin), {
+            method: 'POST',
+            headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+            body: JSON.stringify(body),
+          });
+          const input = { user_id: 'synthetic-ci', title: 'Chatbot local integration' };
+          let saved;
+          for (let attempt = 0; attempt < 5; attempt++) {
+            saved = await post('chatbot_sessions', env.SERVICE_ROLE_KEY, input);
+            if (saved.status !== 404) break;
+            await new Promise(resolve => setTimeout(resolve, 1000));
+          }
+          assert.equal(saved.status, 201, 'Service role must persist a synthetic chat session');
+          const [session] = await saved.json();
+          assert.equal(session.user_id, input.user_id);
+          const denied = await post('chatbot_sessions', env.ANON_KEY, input);
+          assert.ok([401, 403].includes(denied.status), 'Anonymous write must be rejected');
+          const anonymousRead = await fetch(new URL('/rest/v1/chatbot_sessions', origin), {
+            headers: { apikey: env.ANON_KEY, Authorization: 'Bearer ' + env.ANON_KEY },
+          });
+          assert.ok([401, 403].includes(anonymousRead.status), 'Anonymous read must be rejected');
+          console.log('PASS: real local Supabase REST persisted synthetic chat and rejected anonymous access');
+          JS
