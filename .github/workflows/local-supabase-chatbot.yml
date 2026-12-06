@@ -4,6 +4,7 @@ on:
     branches: [work/legal-assistant-navigation]
     paths:
       - '.github/workflows/local-supabase-chatbot.yml'
+      - 'ci/supabase-cli/**'
       - 'supabase/migrations_pending_approval/create_legal_chatbot_tables.sql'
 permissions:
   contents: read
@@ -16,6 +17,13 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
+      - name: Install the pinned Supabase CLI from the committed lockfile
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Exact version and sha512 integrity come from ci/supabase-cli/package-lock.json. No `npx --yes` download.
+          npm ci --prefix ci/supabase-cli --no-audit --no-fund
+          echo "$GITHUB_WORKSPACE/ci/supabase-cli/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Verify local Supabase REST and role isolation
         shell: bash
         run: |
@@ -23,14 +31,14 @@ jobs:
           repo="$GITHUB_WORKSPACE"
           work="$(mktemp -d)"
           cd "$work"
-          trap 'npx --yes supabase@3.5.0 stop --no-backup >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
-          npx --yes supabase@3.5.0 init >/dev/null
-          npx --yes supabase@3.5.0 start -x studio,mailpit,edge-runtime,analytics,realtime,storage-api,supavisor,imgproxy >/dev/null
+          trap 'supabase stop --no-backup >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+          supabase init >/dev/null
+          supabase start -x studio,mailpit,edge-runtime,analytics,realtime,storage-api,supavisor,imgproxy >/dev/null
           db="$(docker ps --filter 'name=supabase_db_' --format '{{.Names}}')"
           test -n "$db"
           docker exec -i "$db" psql -v ON_ERROR_STOP=1 -U postgres -d postgres \
             < "$repo/supabase/migrations_pending_approval/create_legal_chatbot_tables.sql"
-          npx --yes supabase@3.5.0 status -o json > config.json
+          supabase status -o json > config.json
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { readFileSync } from 'node:fs';
