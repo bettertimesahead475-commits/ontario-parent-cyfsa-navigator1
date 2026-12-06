@@ -8,6 +8,8 @@ import { createRequire } from "node:module";
 const require = createRequire("C:/Users/pelki/Projects/cyfsa-worktrees/cf-staging-e2e/package.json");
 const { Client } = require("pg");
 
+// The CLI is called by absolute path with a fixed system-only PATH, never the caller's PATH (SonarCloud S4036).
+const FIXED_ENV = { ...process.env, PATH: "C:\Windows\System32" };
 const SB = "C:/Users/pelki/tools/supabase-cli/node_modules/@supabase/cli-windows-x64/bin/supabase.exe";
 const WORK = "C:/Users/pelki/AppData/Local/Temp/sbwork";
 const [dir, ref, url] = process.argv.slice(2);
@@ -15,7 +17,7 @@ const parts = JSON.parse(readFileSync(path.join(dir, "schema.parts.json"), "utf8
 const manifest = JSON.parse(readFileSync(path.join(dir, "manifest.json"), "utf8"));
 const checksumSql = (q) => `select count(*)::bigint as n, md5(coalesce(string_agg(x::text, E'\\n' order by x::text collate "C"), '')) as h from ${q} x`;
 const prodQuery = (sql) => {
-  const raw = execFileSync(SB, ["db", "query", "--read-only", `--remote=${ref}`, "--workdir", WORK, "--output-format", "json", sql], { encoding: "utf8", maxBuffer: 64 << 20 });
+  const raw = execFileSync(SB, ["db", "query", "--read-only", `--remote=${ref}`, "--workdir", WORK, "--output-format", "json", sql], { env: FIXED_ENV, encoding: "utf8", maxBuffer: 64 << 20 });
   return JSON.parse(raw.slice(raw.indexOf("{"))).rows;
 };
 
