@@ -74,6 +74,7 @@ import {
 } from "lucide-react";
 import { getUserKey } from "../utils/storage";
 import { normalizeAnalysisReport } from "../utils/analysisReport";
+import CaseReportRestore from "./CaseReportRestore";
 import { ReportSections } from "./ReportSections";
 import { FoldableSection } from "./FoldableSection";
 import { REPORT_SECTIONS_UI_ENABLED, COURT_PREP_UI_ENABLED, PARENT_QA_UI_ENABLED, PARENT_REPORT_UI_ENABLED } from "../config/featureFlags";
@@ -3259,6 +3260,7 @@ export default function DocumentAnalyzerTab() {
 
   return (
     <div className="space-y-3 w-full max-w-full overflow-x-hidden break-words font-sans analyzer-reading-workspace" id="document-analyzer-tab">
+      <CaseReportRestore />
       
       <FinalCaseAssessment redactionEnabled={redactionEnabled} />
       {/* Platform Sub-Header Banner */}
