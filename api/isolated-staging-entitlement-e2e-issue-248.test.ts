@@ -38,6 +38,7 @@ class FakeBackend {
   failStorageWrite = false;
   failJobCreate = false;
   redirectPaidReserveTo: string | null = null;
+  jwksDown = false;
   private seq = 0;
 
   constructor(private readonly jwks: unknown) {
@@ -58,7 +59,10 @@ class FakeBackend {
   handle = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const href = typeof input === 'string' ? input : input instanceof URL ? input.href : (input as Request).url;
     const url = new URL(href);
-    if (url.hostname === GOOGLE_KEY_HOST) return Response.json(this.jwks, { headers: { 'cache-control': 'max-age=3600' } });
+    if (url.hostname === GOOGLE_KEY_HOST) {
+      if (this.jwksDown) return new Response('down', { status: 503 });
+      return Response.json(this.jwks, { headers: { 'cache-control': 'max-age=3600' } });
+    }
     if (url.origin !== ISOLATED) {
       this.liveAttempts.push(url.origin);
       throw new Error('LIVE ROUTING ATTEMPT (synthetic fake)');
@@ -337,6 +341,18 @@ describe('release on failure (issue #248)', () => {
     expect(backend.rpcCalls('paid_reserve_credit')).toHaveLength(0);
     expect(backend.jobs.size).toBe(0);
     expect(queueSend(e)).not.toHaveBeenCalled();
+  });
+});
+
+describe('verifier outage (issue #248)', () => {
+  it('a Google key outage is a retryable 503 AUTH_UNAVAILABLE, not a 401, and no database call is made', async () => {
+    backend.jwksDown = true;
+    const e = env();
+    const res = await onRequestPost({ request: post(docBody(), await mintToken(UID, ISOLATED_PROJECT)), env: e as never });
+    expect(res.status).toBe(503);
+    expect(await res.json()).toMatchObject({ code: 'AUTH_UNAVAILABLE', retryable: true });
+    expect(backend.calls).toEqual([]);
+    expect(backend.jobs.size).toBe(0);
   });
 });
 

@@ -120,6 +120,8 @@ export async function handleIsolatedStagingCreate(request: Request, env: Isolate
 
   const verify = deps.verifyUser ?? (async (req: Request, fe: { FIREBASE_PROJECT_ID: string }) => {
     const result = await verifyFirebaseRequest(req, fe);
+    // An outage is not an auth failure: throw so the caller answers a retryable 503 instead of a 401 sign-out.
+    if (result.status === 'unavailable') throw new Error('Firebase verification unavailable');
     return result.status === 'verified' ? { uid: result.uid } : null;
   });
   let user: { uid: string } | null;
