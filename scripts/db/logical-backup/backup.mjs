@@ -6,8 +6,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 // The CLI is called by absolute path with a fixed system-only PATH, never the caller's PATH (SonarCloud S4036).
-const FIXED_ENV = { ...process.env, PATH: "C:/Windows/System32" };
-const SB = "C:/Users/pelki/tools/supabase-cli/node_modules/@supabase/cli-windows-x64/bin/supabase.exe";
+const FIXED_ENV = { ...process.env, PATH: "C:\\Windows\\System32" };
+const SB = "C:\\Users\\pelki\\tools\\supabase-cli\\node_modules\\@supabase\\cli-windows-x64\\bin\\supabase.exe";
 const WORK = "C:/Users/pelki/AppData/Local/Temp/sbwork";
 const [ref, outDir] = process.argv.slice(2);
 if (!/^[a-z]{20}$/.test(ref ?? "") || !outDir) throw new Error("usage: node backup.mjs <project-ref> <outDir>");
