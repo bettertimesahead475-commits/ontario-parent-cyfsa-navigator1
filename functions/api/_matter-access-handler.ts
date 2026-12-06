@@ -15,6 +15,7 @@
  */
 import { verifyFirebaseRequest } from './_auth-check';
 import { normalizeApiKey } from './_supabase-key';
+import { resolveSupabaseTarget, type SupabaseTargetEnv } from './_supabase-target';
 import { enqueueTransactionalEmail, type OutboxEnv, type EnqueueItem } from './_email-outbox';
 import { persistentRateLimitDecision, persistentRateLimitResponse, type PersistentRateLimitEnv } from './_persistent-rate-limit';
 import {
@@ -27,11 +28,9 @@ import {
   type RpcFn,
 } from './_matter-access-grants';
 
-export interface MatterAccessEnv extends PersistentRateLimitEnv {
+export interface MatterAccessEnv extends PersistentRateLimitEnv, SupabaseTargetEnv {
   MATTER_ACCESS_ENABLED?: string;
   FIREBASE_PROJECT_ID?: string;
-  STAGING_SUPABASE_URL?: string;
-  STAGING_SUPABASE_SERVICE_ROLE_KEY?: string;
 }
 
 export interface MatterAccessDependencies {
@@ -56,10 +55,11 @@ const ROUTES: Array<{ method: 'GET' | 'POST'; pattern: RegExp; op: Operation; pa
 
 /** PostgREST RPC call with the service role. Redirects and slow answers fail closed. */
 export function supabaseRpc(env: MatterAccessEnv, fetcher: typeof fetch): RpcFn {
-  const key = normalizeApiKey(env.STAGING_SUPABASE_SERVICE_ROLE_KEY) ?? '';
+  const target = resolveSupabaseTarget(env);
+  const key = normalizeApiKey(target.serviceRoleKey);
   return async (name, body) => {
-    if (!env.STAGING_SUPABASE_URL || !key) throw new Error('ACCESS_DATABASE_UNAVAILABLE');
-    const url = new URL('/rest/v1/rpc/' + name, env.STAGING_SUPABASE_URL);
+    if (!target.url || !key) throw new Error('ACCESS_DATABASE_UNAVAILABLE');
+    const url = new URL('/rest/v1/rpc/' + name, target.url);
     const res = await fetcher(url.toString(), {
       method: 'POST',
       headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
