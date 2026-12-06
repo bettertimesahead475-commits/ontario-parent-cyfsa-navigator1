@@ -3,6 +3,14 @@
 // SQL is sent on stdin and values are bound as psql variables (:'name'), never concatenated into the statement.
 // Usage: DATABASE_URL=postgres://... node scripts/isolated-rpc-contract.mjs
 import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+
+// Absolute path, so the command is not resolved through PATH.
+const PSQL = process.env.PSQL_BIN ?? '/usr/bin/psql';
+if (!PSQL.startsWith('/') || !existsSync(PSQL)) {
+  console.error(`Refusing to run: psql not found at absolute path ${PSQL}. Set PSQL_BIN.`);
+  process.exit(2);
+}
 
 const url = process.env.DATABASE_URL;
 if (!url || !/^postgres(ql)?:\/\/([^@/]+@)?(localhost|127\.0\.0\.1)[:/]/.test(url)) {
@@ -15,7 +23,7 @@ const query = (statement, vars = {}) => {
   const args = ['-X', '-A', '-t', '-q', '-v', 'ON_ERROR_STOP=1'];
   for (const [name, value] of Object.entries(vars)) args.push('-v', `${name}=${value}`);
   args.push(url);
-  const out = execFileSync('psql', args, {
+  const out = execFileSync(PSQL, args, {
     input: `set role service_role;\n${statement}\n`,
     encoding: 'utf8',
   }).trim();
