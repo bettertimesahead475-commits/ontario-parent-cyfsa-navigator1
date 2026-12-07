@@ -1,5 +1,5 @@
-import ontarioInventory from '../../d1/legal-kb/case-review-source-inventory.json';
-import charterInventory from '../../d1/legal-kb/charter-scc-source-inventory.json';
+import ontarioInventory from '../../d1/legal-kb/case-review-source-inventory.json' with { type: 'json' };
+import charterInventory from '../../d1/legal-kb/charter-scc-source-inventory.json' with { type: 'json' };
 import { loadKnowledgeBaseFromD1, sha256Hex, type D1Like } from '../../shared/legal-intelligence/d1-kb';
 import type { SectionRow } from '../../shared/legal-intelligence/retrieval';
 
