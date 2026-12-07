@@ -134,7 +134,7 @@ export interface ProfessionalEntry {
 }
 
 /** Professional brief. Every point is kept, with its basis, its quotation and every source it cites. */
-export function buildProfessionalView(sections: CaseAssessmentSections, packet: SourcePacket) {
+export function buildProfessionalView(sections: CaseAssessmentSections, packet: SourcePacket, excerptLimit?: number) {
   const byId = new Map(packet.sources.map(s => [s.id, s]));
   return CATEGORY_ORDER.filter(c => (sections[c] ?? []).length > 0).map(c => ({
     category: c,
@@ -142,7 +142,13 @@ export function buildProfessionalView(sections: CaseAssessmentSections, packet: 
       text: p.text,
       basis: BASIS_LABEL[p.basis],
       quote: p.quote ?? null,
-      sources: p.sources.map(id => ({ id, reference: referenceOf(byId.get(id)!), text: byId.get(id)!.text })),
+      sources: p.sources.map(id => {
+        const source = byId.get(id)!;
+        const text = excerptLimit && source.text.length > excerptLimit
+          ? source.text.slice(0, excerptLimit) + "… (excerpt; check the full document in your Binder)"
+          : source.text;
+        return { id, reference: referenceOf(source), text };
+      }),
     })),
   }));
 }

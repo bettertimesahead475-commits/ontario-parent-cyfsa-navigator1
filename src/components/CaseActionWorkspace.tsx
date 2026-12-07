@@ -856,10 +856,8 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
           <LocalCaseDocuments matterId={matterId || null} />
           <WorkspaceLegalReviewPanel caseId={matterId} />
         </>}
-        {matterId && !(import.meta.env.DEV && legacyWorkspaceFixtureEnabled()) && (
-          <p className="mb-4 text-xs text-slate-600">Browser-only files are not included in the existing online Case Assessment.</p>
-        )}
-        {matterId ? <div className="mb-6"><CaseAssessmentPanel matterId={matterId} /></div> : null}
+        {matterId ? <div className="mb-6"><CaseAssessmentPanel matterId={matterId}
+          browserBinder={import.meta.env.VITE_CASE_ASSESSMENT_BROWSER_ENABLED === "true"} /></div> : null}
         {!matterId ? (
           <div className="p-12 text-center bg-white border border-slate-200 rounded-2xl shadow-xs">
             <Shield className="w-12 h-12 text-brand-500 mx-auto mb-3" />

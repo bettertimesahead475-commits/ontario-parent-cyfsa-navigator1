@@ -57,6 +57,14 @@ describe('scheduled Analyzer storage retention', () => {
     expect(fetcher).toHaveBeenCalledTimes(1);
   });
 
+  it('deletes an expired encrypted Binder assessment from the Analyzer bucket', async () => {
+    const recovery = { ...object, object_name: 'caseassess_' + 'a'.repeat(32) + '.json' };
+    const fetcher = mock().mockResolvedValueOnce(reply([recovery])).mockResolvedValueOnce(reply([recovery]))
+      .mockResolvedValueOnce(reply([{ name: recovery.object_name }]));
+    expect(await runAnalyzerStorageRetention(env, fetcher, now)).toEqual({ mode: 'apply', eligible: 1, removed: 1 });
+    expect(JSON.parse(fetcher.mock.calls[2][1]!.body as string)).toEqual({ prefixes: [recovery.object_name] });
+  });
+
   it('never deletes an object that changed after discovery', async () => {
     const fetcher = mock().mockResolvedValueOnce(reply([object])).mockResolvedValueOnce(reply([{
       ...object, last_modified: '2026-12-07T07:00:01Z',
