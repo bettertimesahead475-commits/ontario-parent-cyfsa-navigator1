@@ -1,3 +1,4 @@
+import { eligibleSections } from './retrieval';
 /**
  * Feature-flagged legal chat service (POST /api/v2/legal-chat).
  *
@@ -24,7 +25,8 @@ import {
   type ChatResponse,
   type ReasoningInputs,
 } from './engine';
-import { validateCaseAccess } from './evidence';
+import { sanitizeUntrustedText, validateCaseAccess } from './evidence';
+import { searchSections, verifySections } from './retrieval';
 import { resolveResponseAudience, ResponseAudience } from './response-audience';
 import {
   buildAssistantUserMessage,
@@ -135,6 +137,8 @@ export interface LegalChatDeps {
   store: ChatbotStore;
   /** Optional. Absent means the deterministic engine answer only. */
   model?: LegalModel;
+  /** The starter release surfaces approved source summaries, not generalized case advice. */
+  reviewedSourcesOnly?: boolean;
   /** Professional mode gate: true only for a verified reviewer of this matter, checked on every request. */
   isMatterReviewer?: (uid: string, matterId: string) => Promise<boolean>;
   /** Overall deadline for the model call, including waiting. Defaults to MODEL_TIMEOUT_MS. */
@@ -239,6 +243,39 @@ export function withoutProfessionalView(response: ChatResponse): Omit<ChatRespon
   return parentView;
 }
 
+function reviewedSourceView(response: ChatResponse, query: string, deps: LegalChatDeps): ChatResponse {
+  const clean = sanitizeUntrustedText(query).cleaned.toLowerCase();
+  const normalize = (value: string) => ` ${value.replace(/[^a-z0-9]+/g, ' ').trim()} `;
+  const words = normalize(clean);
+  const historical = response.applicable_law_date < '2026-07-01' ||
+    response.applicable_law_date > deps.today ||
+    [...clean.matchAll(/\b20\d{2}-[01]\d-[0-3]\d\b/g)].some(([date]) => date < '2026-07-01' || date > deps.today) ||
+    /\b(?:january|february|march|april|may|june)\s+(?:\d{1,2},?\s+)?2026\b/.test(clean) ||
+    [...clean.matchAll(/\b(?:19|20)\d{2}\b/g)].some(([year]) => Number(year) < 2026 || Number(year) > Number(deps.today.slice(0, 4)));
+  const eligible = historical ? [] : deps.rows.filter((row) =>
+    row.keywords.some((keyword) => keyword.length >= 3 && words.includes(normalize(keyword))) ||
+    words.includes(` section ${row.section_number} `) ||
+    words.includes(` s ${row.section_number} `),
+  );
+  const retrieved = searchSections(eligible, clean, response.applicable_law_date, 3);
+  const citations = verifySections(eligible, retrieved, response.applicable_law_date);
+  const summaries = retrieved.map((row) => `CYFSA s. ${row.section_number}: ${row.text}`);
+  const lead = historical
+    ? 'This assistant has a current-law starter library and cannot verify which rules applied on that date.'
+    : citations.length
+      ? 'Here is what the relevant Ontario legislation says in plain language. These are source summaries, not a finding about your case.'
+      : 'I could not match your question to a source in the verified starter library. Try naming the issue or the CYFSA section, or ask a lawyer or duty counsel.';
+  return {
+    ...response,
+    citations,
+    parent_friendly_view: { what_this_means_for_you: lead, key_points: summaries },
+    // Avoid returning legacy hard-coded rules as verified findings through secondary response fields.
+    professional_legal_view: {},
+    reasoning_framework_steps: [],
+    missing_information: [],
+  };
+}
+
 const NOT_FOUND: LegalChatResult = { status: 404, body: { error: 'NOT_FOUND' } };
 
 /**
@@ -255,6 +292,9 @@ export async function handleLegalChat(
   const parsed = validateBody(rawBody);
   if (parsed.ok === false) return { status: 400, body: { error: 'INVALID_REQUEST', message: parsed.message } };
   const v = parsed.value;
+  if (deps.reviewedSourcesOnly && (v.caseId || v.clientDocument || v.audience === ResponseAudience.PROFESSIONAL)) {
+    return { status: 400, body: { error: 'GENERAL_QUESTIONS_ONLY' } };
+  }
 
   // Professional mode is decided on every request: a verified reviewer of the named case, never a default.
   let audience: ResponseAudience = ResponseAudience.PARENT;
@@ -318,11 +358,14 @@ export async function handleLegalChat(
     return { status: 500, body: { error: 'ENGINE_ERROR' } };
   }
 
+  if (deps.reviewedSourcesOnly) response = reviewedSourceView(response, v.query, deps);
+  const parentAnalysis = withoutProfessionalView(response);
+
   // Optional model narrative. Its failure is reported in the response and never fails the turn.
   let narrative: NarrativeResult = { status: 'not_requested' };
   const modelTimeoutMs = deps.modelTimeoutMs ?? MODEL_TIMEOUT_MS;
   let modelUsage: { inputTokens: number; outputTokens: number } | null = null;
-  if (deps.model) {
+  if (deps.model && !deps.reviewedSourcesOnly && (!request.event_date || response.citations.length > 0)) {
     const sections = response.citations.map((c) => ({ section_number: c.section_number, title: c.title, citation: c.relevance_explanation }));
     const findingsForModel = analyzerFindings.map((f) => ({ label: f.label, summary: f.summary }));
     const user = buildAssistantUserMessage({
@@ -338,7 +381,7 @@ export async function handleLegalChat(
         modelTimeoutMs,
       );
       modelUsage = { inputTokens: out.inputTokens, outputTokens: out.outputTokens };
-      const guard: NarrativeGuard = guardNarrative(out.text, deps.rows, deps.authorityCitations);
+      const guard: NarrativeGuard = guardNarrative(out.text, eligibleSections(deps.rows, request.event_date ?? null), deps.authorityCitations);
       narrative =
         guard.status === 'ok'
           ? { status: 'ok', text: guard.text, verified_citations: guard.verifiedCitations }
@@ -366,7 +409,7 @@ export async function handleLegalChat(
       userId: auth.uid,
       role: 'assistant',
       mode: response.active_mode,
-      content: JSON.stringify({ analysis: response, narrative }),
+      content: JSON.stringify({ analysis: parentAnalysis, narrative, disclaimer: LEGAL_DISCLAIMER }),
       promptInjectionDetected: false,
     });
     await deps.store.recordUsage({
@@ -386,7 +429,7 @@ export async function handleLegalChat(
       session_id: session.id,
       // Default-deny: the professional view is withheld from every response until the reviewer gate for professional
       // mode is decided (response-audience.ts). Parents never receive it through this route.
-      analysis: audience === ResponseAudience.PROFESSIONAL ? response : withoutProfessionalView(response),
+      analysis: audience === ResponseAudience.PROFESSIONAL && !deps.reviewedSourcesOnly ? response : parentAnalysis,
       narrative,
       disclaimer: LEGAL_DISCLAIMER,
       case_context: caseId
