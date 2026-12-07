@@ -65,6 +65,7 @@ const ERROR_MESSAGES: Record<string, string> = {
   NOT_FOUND: "This assistant is not available right now.",
   SIGN_IN_REQUIRED: "Please sign in to use the assistant.",
   INVALID_REQUEST: "Your question could not be sent. Check it and try again.",
+  GENERAL_QUESTIONS_ONLY: "This version answers general questions only. Keep case documents in your workspace.",
   CASE_SOURCE_UNAVAILABLE: "Your case documents could not be loaded. Try again in a moment.",
   CHATBOT_STORE_NOT_CONFIGURED: "The assistant is not set up yet.",
   CHATBOT_STORE_UNAVAILABLE: "The assistant could not save this conversation. Try again in a moment.",
@@ -85,6 +86,7 @@ type Phase =
 interface StoredMessage { id: string; role: string; mode: string | null; content: string; createdAt: string }
 
 export default function LegalChatPanel() {
+  const reviewedStarter = import.meta.env.VITE_LEGAL_CHAT_REVIEWED_STARTER === "true";
   const [mode, setMode] = useState<string>(CHAT_MODES[0].value);
   const [query, setQuery] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -113,6 +115,7 @@ export default function LegalChatPanel() {
 
   useEffect(() => {
     void loadSessions();
+    if (reviewedStarter) return;
     void (async () => {
       try {
         const res = await apiFetch("/api/workspace/cases");
@@ -180,10 +183,10 @@ export default function LegalChatPanel() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           query: question,
-          mode,
+          ...(reviewedStarter ? {} : { mode }),
           ...(session ? { session_id: session } : {}),
-          ...(caseId ? { case_id: caseId } : {}),
-          ...(caseId && professional ? { audience: "professional" } : {}),
+          ...(!reviewedStarter && caseId ? { case_id: caseId } : {}),
+          ...(!reviewedStarter && caseId && professional ? { audience: "professional" } : {}),
         }),
         signal: controller.signal,
       });
@@ -254,6 +257,13 @@ export default function LegalChatPanel() {
       </div>
 
       <form onSubmit={submit} className="mt-6 space-y-3" aria-label="Ask a question">
+        {reviewedStarter && (
+          <p className="rounded-md bg-slate-50 p-3 text-sm text-slate-700">
+            This starter version answers general questions about selected Ontario child-protection procedures.
+            Questions and answers are saved to your Navigator account. Do not paste case documents or personal details here.
+          </p>
+        )}
+        {!reviewedStarter && <>
         <div>
           <label htmlFor="legal-chat-case" className="block text-sm font-medium text-slate-700">Case</label>
           <select id="legal-chat-case" value={caseId} onChange={(e) => chooseCase(e.target.value)}
@@ -283,6 +293,7 @@ export default function LegalChatPanel() {
             {CHAT_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
         </div>
+        </>}
         <div>
           <label htmlFor="legal-chat-query" className="block text-sm font-medium text-slate-700">Your question</label>
           <textarea id="legal-chat-query" value={query} onChange={(e) => setQuery(e.target.value)} rows={4} maxLength={MAX_QUERY_CHARS}
@@ -329,12 +340,12 @@ export default function LegalChatPanel() {
           <article className="space-y-4 rounded-md border border-slate-200 bg-white p-5" aria-labelledby="legal-chat-transcript">
             <h2 id="legal-chat-transcript" className="text-base font-semibold text-slate-900">{phase.title || "Saved conversation"}</h2>
             <p className="text-xs text-slate-600">
-              This is the saved transcript. The full analysis, sources and next steps were shown when each answer was first given.
+              This is the saved transcript, including the source summaries from each answer.
             </p>
             {phase.messages.map((m) => (
               <div key={m.id} className={m.role === "user" ? "text-slate-900" : "whitespace-pre-line text-slate-800"}>
                 <p className="text-xs uppercase tracking-wide text-slate-500">{m.role === "user" ? "You" : "Assistant"}</p>
-                <p className="mt-1">{m.content}</p>
+                {m.role === "assistant" ? <SavedAssistantMessage content={m.content} /> : <p className="mt-1">{m.content}</p>}
               </div>
             ))}
           </article>
@@ -342,6 +353,26 @@ export default function LegalChatPanel() {
       </section>
     </main>
   );
+}
+
+function SavedAssistantMessage({ content }: { content: string }) {
+  try {
+    const saved = JSON.parse(content) as Partial<ChatResponse>;
+    const view = saved.analysis?.parent_friendly_view;
+    if (view) {
+      const points = Array.isArray(view.key_points) ? view.key_points.filter((text) => typeof text === "string") : [];
+      const narrative = saved.narrative?.status === "ok" ? saved.narrative.text : null;
+      return (
+        <div className="mt-1 space-y-2">
+          {typeof view.what_this_means_for_you === "string" && <p>{view.what_this_means_for_you}</p>}
+          {typeof narrative === "string" && <p>{narrative}</p>}
+          {points.length > 0 && <ul className="list-disc space-y-1 pl-5">{points.map((point, i) => <li key={i}>{point}</li>)}</ul>}
+          {typeof saved.disclaimer === "string" && <p className="text-xs text-slate-600">{saved.disclaimer}</p>}
+        </div>
+      );
+    }
+  } catch { /* History from older versions can be plain text. */ }
+  return <p className="mt-1">{content}</p>;
 }
 
 function Answer({ response, question }: { response: ChatResponse; question: string }) {

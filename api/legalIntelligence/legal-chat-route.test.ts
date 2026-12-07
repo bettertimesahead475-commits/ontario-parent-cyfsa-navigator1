@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import golden from '../../shared/legal-intelligence/fixtures/retrieval.golden.json';
 import type { SectionRow } from '../../shared/legal-intelligence/retrieval';
 import type { D1PreparedLike, D1Like } from '../../shared/legal-intelligence/d1-kb';
-import { legalModelForAnalyzer, loadLegalKnowledgeBase, onRequest, onRequestPost } from '../../functions/api/v2/legal-chat';
+import { legalModelForAnalyzer, loadLegalKnowledgeBase, onRequest, onRequestPost, REVIEWED_CORPUS_VERSION } from '../../functions/api/v2/legal-chat';
 import { ANALYZER_MODELS } from '../../api/services/analyzerModels';
 
 const post = (env: Record<string, string | undefined>, headers: Record<string, string> = {}) =>
@@ -76,6 +76,16 @@ describe('loadLegalKnowledgeBase (LEGAL_KB_DB)', () => {
   it('returns null, not a throw, when the database cannot be read', async () => {
     const broken = { prepare: () => { throw new Error('no such table: sections'); }, batch: async () => [] } as D1Like;
     expect(await loadLegalKnowledgeBase({ LEGAL_KB_DB: broken })).toBeNull();
+  });
+
+  it('loads only the complete reviewed public corpus and fails closed on modified text', async () => {
+    const seed = fs.readFileSync(new URL('../../d1/legal-kb/seed-on-cyfsa-part-v-starter-2026-12-06.sql', import.meta.url), 'utf8');
+    const env = { LEGAL_KB_DB: asD1(db), LEGAL_CHAT_VERIFIED_CORPUS_VERSION: REVIEWED_CORPUS_VERSION };
+    db.exec(seed);
+    expect((await loadLegalKnowledgeBase(env))?.rows.map((row) => row.section_number)).toEqual(['79', '88', '89', '90', '94', '101', '102']);
+    expect(await loadLegalKnowledgeBase({ ...env, LEGAL_CHAT_VERIFIED_CORPUS_VERSION: 'unreviewed' })).toBeNull();
+    db.exec("UPDATE sections SET text = 'changed' WHERE section_number = '88'");
+    expect(await loadLegalKnowledgeBase(env)).toBeNull();
   });
 
   it('loads every section and authority citation from a seeded database', async () => {

@@ -35,7 +35,7 @@ export default defineConfig({
   webServer: {
     command: `npx vite --host ${HOST} --port ${PORT} --strictPort`,
     url: `http://${HOST}:${PORT}/`,
-    env: { E2E_MOCK_AUTH: "1", DISABLE_HMR: "true" },
+    env: { E2E_MOCK_AUTH: "1", VITE_E2E_LEGACY_WORKSPACE: "1", DISABLE_HMR: "true" },
     reuseExistingServer: !process.env.CI,
     cwd: REPO_ROOT,
     stdout: "pipe",

@@ -201,6 +201,35 @@ describe('handleLegalChat: sessions, persistence and usage', () => {
     expect(r.body.disclaimer).toBe(analysis.disclaimer);
   });
 
+  it('answers from matching reviewed sources without a paid narrative or historical extrapolation', async () => {
+    let providerCalls = 0;
+    const row = {
+      ...fixture.rows[0], section_number: '88', title: 'Time in place of safety',
+      keywords: ['first hearing', 'place of safety'], text: 'Reviewed summary of the options under section 88.',
+      effective_date: '2026-07-01', superseded_date: null,
+    };
+    const d = deps({ reviewedSourcesOnly: true, rows: [row], model: async () => {
+      providerCalls++; return { text: 'No', model: 'test-stub', inputTokens: 1, outputTokens: 1 };
+    } });
+    const current = await handleLegalChat(ALICE, { query: 'When is the first hearing?' }, d);
+    expect(current.status).toBe(200);
+    expect(current.body.analysis).toMatchObject({
+      citations: [{ section_number: '88' }],
+      parent_friendly_view: { key_points: ['CYFSA s. 88: Reviewed summary of the options under section 88.'] },
+    });
+    expect(current.body.analysis).not.toHaveProperty('professional_legal_view');
+    expect(JSON.parse(d.store.messages[1].content).analysis).not.toHaveProperty('professional_legal_view');
+    expect(d.store.usage[0]).toMatchObject({ inputTokens: 0, outputTokens: 0 });
+    const historical = await handleLegalChat(ALICE, { query: 'First hearing', event_date: '2025-09-09' }, d);
+    expect(historical.body.analysis).toMatchObject({ citations: [], parent_friendly_view: { key_points: [] } });
+    const unrelated = await handleLegalChat(ALICE, { query: 'A recipe for rice' }, d);
+    expect(unrelated.body.analysis).toMatchObject({ citations: [] });
+    const privateFile = await handleLegalChat(ALICE, { query: 'First hearing', document_text: 'Synthetic private content' }, d);
+    expect(privateFile).toEqual({ status: 400, body: { error: 'GENERAL_QUESTIONS_ONLY' } });
+    expect(d.cases.calls).toHaveLength(0);
+    expect(providerCalls).toBe(0);
+  });
+
   it('continues an existing session owned by the same account', async () => {
     const d = deps();
     d.store.sessions.set(SESSION_ID, { id: SESSION_ID, userId: 'uid-alice', caseId: null });

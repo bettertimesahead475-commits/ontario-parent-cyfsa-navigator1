@@ -2,6 +2,8 @@
  * Complete customer journey through the real UI, in one serial run that shares one in-memory backend. Only the
  * external edges are replaced (see backend.ts): Firebase identity (stub), the database and object store (in-memory),
  * the paid-session lookup (synthetic), and the AI (mocked reports). Synthetic documents only (e2e/fixtures).
+ * This legacy backend journey opts into the dev-only cloud filing fixture. The customer default browser-local
+ * upload and restoration path is covered separately in case-workspace.spec.ts.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -34,6 +36,7 @@ async function startTab(page: Page, opts: { signedOut?: boolean; identity?: stri
   await page.addInitScript(([signedOut, identity, key, value]) => {
     if (sessionStorage.getItem("e2e_seeded")) return;
     sessionStorage.setItem("e2e_seeded", "1");
+    localStorage.setItem("e2e_legacy_workspace_fixture", "1");
     if (identity) localStorage.setItem("e2e_identity", identity);
     if (signedOut) localStorage.setItem("e2e_signed_out", "1");
     localStorage.setItem(key, value);

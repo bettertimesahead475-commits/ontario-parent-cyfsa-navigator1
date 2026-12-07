@@ -18,6 +18,19 @@ function rows(value: unknown): Array<Record<string, any>> {
 
 const enc = encodeURIComponent;
 
+function historyContent(role: string, value: unknown): string {
+  const content = String(value);
+  if (role !== 'assistant') return content;
+  try {
+    const saved = JSON.parse(content);
+    if (saved?.analysis && typeof saved.analysis === 'object' && !Array.isArray(saved.analysis)) {
+      delete saved.analysis.professional_legal_view;
+      return JSON.stringify(saved);
+    }
+  } catch { /* Legacy plain-text messages are displayed as text. */ }
+  return content;
+}
+
 export async function listSessions(rest: RestCall, uid: string, limit = 50): Promise<SessionSummary[]> {
   const out = rows(await rest('GET',
     `chatbot_sessions?select=id,title,case_id,updated_at&user_id=eq.${enc(uid)}&order=updated_at.desc&limit=${Math.min(limit, 100)}`));
@@ -36,7 +49,7 @@ export async function getSessionWithMessages(rest: RestCall, uid: string, sessio
   return {
     session: { id: String(found[0].id), title: found[0].title ?? null, caseId: found[0].case_id ?? null, updatedAt: String(found[0].updated_at) },
     messages: messages.map((m) => ({
-      id: String(m.id), role: String(m.role), mode: m.mode ?? null, content: String(m.content),
+      id: String(m.id), role: String(m.role), mode: m.mode ?? null, content: historyContent(String(m.role), m.content),
       createdAt: String(m.created_at), promptInjectionDetected: m.prompt_injection_detected === true,
     })),
   };

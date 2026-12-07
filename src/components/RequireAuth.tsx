@@ -7,7 +7,7 @@
  * lawyer directory, the free "OPA Coach" chat, etc.) stays reachable with zero sign-in, per
  * the explicit rule that informational content is always free and never gated.
  */
-import { useEffect, useState, ReactNode } from "react";
+import { Fragment, useEffect, useState, ReactNode } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, User } from "firebase/auth";
 import { auth, signInMinimal } from "../utils/firebase";
 import { Shield, Loader2 } from "lucide-react";
@@ -123,5 +123,7 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  // A direct sign-in as another account must clear private component state even without an
+  // intermediate signed-out render (for example, a session change in another browser tab).
+  return <Fragment key={user.uid}>{children}</Fragment>;
 }
