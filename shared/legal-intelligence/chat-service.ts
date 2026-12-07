@@ -1,3 +1,4 @@
+import { eligibleSections } from './retrieval';
 /**
  * Feature-flagged legal chat service (POST /api/v2/legal-chat).
  *
@@ -322,7 +323,7 @@ export async function handleLegalChat(
   let narrative: NarrativeResult = { status: 'not_requested' };
   const modelTimeoutMs = deps.modelTimeoutMs ?? MODEL_TIMEOUT_MS;
   let modelUsage: { inputTokens: number; outputTokens: number } | null = null;
-  if (deps.model) {
+  if (deps.model && (!request.event_date || response.citations.length > 0)) {
     const sections = response.citations.map((c) => ({ section_number: c.section_number, title: c.title, citation: c.relevance_explanation }));
     const findingsForModel = analyzerFindings.map((f) => ({ label: f.label, summary: f.summary }));
     const user = buildAssistantUserMessage({
@@ -338,7 +339,7 @@ export async function handleLegalChat(
         modelTimeoutMs,
       );
       modelUsage = { inputTokens: out.inputTokens, outputTokens: out.outputTokens };
-      const guard: NarrativeGuard = guardNarrative(out.text, deps.rows, deps.authorityCitations);
+      const guard: NarrativeGuard = guardNarrative(out.text, eligibleSections(deps.rows, request.event_date ?? null), deps.authorityCitations);
       narrative =
         guard.status === 'ok'
           ? { status: 'ok', text: guard.text, verified_citations: guard.verifiedCitations }
