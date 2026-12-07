@@ -1,8 +1,9 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { DatabaseSync } from 'node:sqlite';
 import golden from '../../shared/legal-intelligence/fixtures/retrieval.golden.json';
-import { searchSections, type SectionRow } from '../../shared/legal-intelligence/retrieval';
+import { searchSections, verifySections, type SectionRow } from '../../shared/legal-intelligence/retrieval';
 import {
   listLearningQueue,
   loadKnowledgeBaseFromD1,
@@ -65,6 +66,22 @@ beforeEach(() => {
 });
 
 describe('D1 knowledge base loader', () => {
+  it('imports and replays the reviewed Ontario snapshot and retrieves an official citation', async () => {
+    const sql = execFileSync(process.execPath, ['scripts/db/export-ontario-legal-kb.mjs'], { encoding: 'utf8' });
+    db.exec(sql);
+    db.exec(sql);
+    const kb = await loadKnowledgeBaseFromD1(d1(db));
+    expect(kb.authorityCitations).toHaveLength(2);
+    expect(kb.rows).toHaveLength(4);
+    const hits = searchSections(kb.rows, '88 five days place of safety');
+    const citations = verifySections(kb.rows, hits);
+    expect(hits[0]?.section_id).toBe('cyfsa_2017_88');
+    expect(citations[0]?.source_url).toBe(OFFICIAL);
+    expect(searchSections(kb.rows, '88 five days', '2026-12-06')).toEqual([]);
+    db.exec("UPDATE sections SET text = 'changed' WHERE section_id = 'cyfsa_2017_88'");
+    expect(() => db.exec(sql)).toThrow(/UNIQUE constraint/);
+  });
+
   it('loads the golden corpus and returns the same retrieval results as the Python engine', async () => {
     seed(db, fixture.rows);
     const kb = await loadKnowledgeBaseFromD1(d1(db));
