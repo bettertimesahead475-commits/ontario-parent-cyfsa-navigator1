@@ -80,6 +80,15 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "
     const docs = page.getByRole("region", { name: "Files saved in this browser" });
     await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
     if (rapidSecond) await expect(docs.getByText(secondName, { exact: true })).toBeVisible();
+    await expect(docs.getByRole("heading", { name: "Parent Case Binder" })).toBeVisible();
+    await expect(docs.getByText(/Oldest upload first/)).toBeVisible();
+    const findFile = docs.getByRole("searchbox", { name: "Find a file in this binder" });
+    await findFile.fill("not a matching filename");
+    await expect(docs.getByText("No files match that filename.")).toBeVisible();
+    await expect(docs.getByText(FILE, { exact: true })).toHaveCount(0);
+    await findFile.fill("affidavit");
+    await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
+    if (rapidSecond) await expect(docs.getByText(secondName, { exact: true })).toHaveCount(0);
     await page.reload();
     await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
     const docRow = docs.getByRole("listitem").filter({ has: page.getByText(FILE, { exact: true }) });
