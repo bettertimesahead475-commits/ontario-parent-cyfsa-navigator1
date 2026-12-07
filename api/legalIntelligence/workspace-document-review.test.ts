@@ -100,6 +100,31 @@ describe('case document review', () => {
       .rejects.toMatchObject({ code: 'CASE_REVIEW_COULD_NOT_VERIFY' });
   });
 
+  it('answers a case-process question without uploading files or requiring a document quote', async () => {
+    const data = testD1();
+    try {
+      const rows = (await loadCaseReviewSupplement(data.binding))!;
+      const i = rows.findIndex(r => r.section_number.startsWith('Rule '));
+      expect(i).toBeGreaterThanOrEqual(0);
+      const ref = `L${i + 1}`;
+      const answer = { ...supported, answer: `Court procedure and deadlines can depend on the step in the case [${ref}].`,
+        points: [], law: [ref],
+        nextStep: { action: 'Put the hearing notice and current order together.', why: 'They identify what the hearing is about.' },
+        ahead: { question: 'What if the papers do not match?', answer: 'Bring both copies to duty counsel and show them the difference.' } };
+      const good = createMockLegalModel(JSON.stringify(answer));
+      const general = await workspaceReview(parseWorkspaceReview({ question: 'What should I bring to my hearing?', documents: [] }), rows, good.model);
+      expect(general.answer).toMatch(/^General information, not a finding about your case/);
+      expect(general.points).toEqual([]);
+      expect(general.legalSources).toHaveLength(1);
+      expect(JSON.parse(good.calls[0].user).documents).toEqual([]);
+      const beyondFiles = await workspaceReview(parseWorkspaceReview(sample), rows, good.model);
+      expect(beyondFiles.answer).toBe(general.answer);
+      const wrong = createMockLegalModel(JSON.stringify({ ...answer, answer: `The court ordered visits in your case [${ref}].` }));
+      await expect(workspaceReview(parseWorkspaceReview(sample), rows, wrong.model))
+        .rejects.toMatchObject({ code: 'CASE_REVIEW_COULD_NOT_VERIFY' });
+    } finally { data.db.close(); }
+  });
+
   it('rejects excess selected text without silently dropping it', () => {
     expect(() => parseWorkspaceReview({ ...sample, documents: [
       { name: 'first', text: 'a'.repeat(50_000) }, { name: 'second', text: 'b'.repeat(41_000) },

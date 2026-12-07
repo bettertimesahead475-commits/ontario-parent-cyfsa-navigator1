@@ -168,6 +168,14 @@ describe("browser case Legal Assistant", () => {
     expect(await screen.findByText(/No files in this case have readable text/)).toBeTruthy();
     expect(screen.queryByRole("button", { name: SEND })).toBeNull();
     expect(mockApiFetch).not.toHaveBeenCalled();
+    question("What should I bring to a first hearing?");
+    const ask = () => fireEvent.click(screen.getByRole("button", { name: "Ask without sending files" }));
+    ask();
+    expect(mockApiFetch).not.toHaveBeenCalled();
+    choose(/No files will be sent/);
+    ask();
+    await screen.findByText("Your question: What should I bring to a first hearing?");
+    expect(requestBody(0)).toEqual({ question: "What should I bring to a first hearing?", documents: [] });
   });
 
   it("clears in-flight UI and aborts when the signed-in account changes, even if the response arrives late", async () => {
@@ -193,7 +201,7 @@ describe("browser case Legal Assistant", () => {
     await act(async () => finishRequest(json()));
     expect(screen.queryByText(/Check when the notice was actually delivered/)).toBeNull();
     expect((screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement).value).toBe("");
-    expect((screen.getByRole("checkbox", { name: CONSENT }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: /No files will be sent/ }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("rejects stale case data and shows a safe server error without an echoed message", async () => {

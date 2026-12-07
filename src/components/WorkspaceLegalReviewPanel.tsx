@@ -180,7 +180,7 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
   const changedDocuments = chosen.length !== selected.length;
   const tooManyCharacters = characterCount > MAX_DOCUMENT_CHARS;
   const questionTooLong = question.length > MAX_QUESTION_CHARS;
-  const canSend = !busy && !loading && !loadError && !changedDocuments && chosen.length > 0
+  const canSend = !busy && !loading && (!loadError || selected.length === 0) && !changedDocuments
     && chosen.length <= MAX_FILES && !tooManyCharacters && Boolean(question.trim()) && !questionTooLong && consent;
 
   function toggleDocument(key: string) {
@@ -232,8 +232,8 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
 
   return (
     <section aria-label="Legal Assistant document review" className="mb-6 space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-sm">
-      <h2 className="text-base font-bold">Legal Assistant: review your case documents</h2>
-      <p>Ask about statements, dates, gaps, or questions to raise with your lawyer. This is legal information, not legal advice.</p>
+      <h2 className="text-base font-bold">Legal Assistant: ask about your case</h2>
+      <p>Ask about your documents or ask a general Ontario child-protection question, such as what to expect at a hearing. If the files do not answer your question, the assistant can give general guidance and say what the record does not establish. This is legal information, not legal advice.</p>
       <p className="text-xs text-slate-600">
         Original files stay in this browser. Navigator receives the names and extracted text of the files you choose.
         The AI provider receives the text, your question, and up to two previous turns for that selection. It does not attach the original file or send the filename as a separate field. The selected text can still contain personal details.
@@ -244,12 +244,11 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
         Leaving clears them. The assistant is not your lawyer. Do not assume what you send is privileged.
       </p>
       {loading && <p role="status">Finding this case’s files in your browser…</p>}
-      {loadError && <p role="alert">This browser could not open your case files. Try reloading this page.</p>}
-      {!loading && !loadError && documents.length === 0 && <p>No files in this case have readable text saved in this browser. Run or retry text extraction in Document Analyzer first. Nothing has been sent.</p>}
-      {documents.length > 0 && (
-        <form onSubmit={submit} className="space-y-3">
-          <fieldset disabled={busy} className="space-y-2">
-            <legend className="font-semibold">Choose up to six files from this case</legend>
+      {loadError && <p role="alert">This browser could not open your case files. You can still ask a general question or reload to try opening the files again.</p>}
+      {!loading && !loadError && documents.length === 0 && <p>No files in this case have readable text saved in this browser. You can still ask a general question. To review a file, run or retry text extraction in Document Analyzer. Nothing has been sent.</p>}
+      <form onSubmit={submit} className="space-y-3">
+          {documents.length > 0 && <fieldset disabled={busy} className="space-y-2">
+            <legend className="font-semibold">Choose up to six files from this case, or leave them unchecked</legend>
             {documents.map(doc => (
               <label key={doc.key} className="flex gap-2 items-start">
                 <input type="checkbox" checked={selected.includes(doc.key)}
@@ -258,9 +257,9 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
                 <span className="break-all">{doc.name} <span className="text-xs text-slate-600">({doc.text.length.toLocaleString()} characters)</span></span>
               </label>
             ))}
-          </fieldset>
+          </fieldset>}
           <p aria-live="polite" className="text-xs text-slate-600">
-            {chosen.length} of {MAX_FILES} files, {characterCount.toLocaleString()} of {MAX_DOCUMENT_CHARS.toLocaleString()} characters.
+            {chosen.length === 0 ? "No files selected. Only your question and recent turns from this selection will be sent." : `${chosen.length} of ${MAX_FILES} files, ${characterCount.toLocaleString()} of ${MAX_DOCUMENT_CHARS.toLocaleString()} characters.`}
           </p>
           {tooManyCharacters && <p role="alert">The selected files exceed 90,000 characters. Uncheck a file to continue. No text will be cut off.</p>}
           {changedDocuments && (
@@ -276,15 +275,16 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
           {questionTooLong && <p role="alert">Your question is longer than 4,000 characters. Shorten it before sending.</p>}
           <label className="flex items-start gap-2">
             <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} disabled={busy} className="mt-1" />
-            <span>I agree to send the selected files’ extracted text, my question, and any previous turns shown here to the AI provider for this request.</span>
+            <span>{chosen.length > 0
+              ? "I agree to send the selected files’ extracted text, my question, and any previous turns shown here to the AI provider for this request."
+              : "I agree to send my question and any previous turns shown here to the AI provider for this request. No files will be sent."}</span>
           </label>
           <button type="submit" disabled={!canSend} className="rounded-lg bg-brand-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
-            {busy ? "Reviewing documents…" : "Review selected documents"}
+            {busy ? "Preparing an answer…" : chosen.length > 0 ? "Review selected documents" : "Ask without sending files"}
           </button>
-          {busy && <p role="status">Reviewing the selected documents.</p>}
+          {busy && <p role="status">Preparing an answer.</p>}
           {error && <p role="alert">{error}</p>}
-        </form>
-      )}
+      </form>
       {turns.length > 0 && (
         <div className="space-y-3" aria-label="Review conversation">
           {turns.map((turn, index) => <Fragment key={index}><ReviewAnswer turn={turn} /></Fragment>)}
