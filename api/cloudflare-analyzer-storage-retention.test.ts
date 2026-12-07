@@ -71,7 +71,7 @@ describe('scheduled Analyzer storage retention', () => {
     expect(await runAnalyzerStorageRetention(env, fetcher, now)).toEqual({ mode: 'apply', eligible: 1, removed: 1 });
     expect(fetcher).toHaveBeenCalledTimes(3);
     expect(fetcher.mock.calls[2][0]).toBe(origin + '/storage/v1/object/analysis_jobs');
-    expect(fetcher.mock.calls[2][1]).toMatchObject({ method: 'DELETE', body: JSON.stringify({ prefixes: [object.object_name] }), redirect: 'error' });
+    expect(fetcher.mock.calls[2][1]).toMatchObject({ method: 'DELETE', body: JSON.stringify({ prefixes: [object.object_name] }), redirect: 'manual' });
   });
 
   it('fails visibly on incomplete deletion instead of reporting success', async () => {

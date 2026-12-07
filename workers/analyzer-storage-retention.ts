@@ -69,7 +69,7 @@ export async function runAnalyzerStorageRetention(
   const { base, since, headers } = configured(env, now);
   const snapshot = async (): Promise<Candidate[]> => {
     const res = await fetcher(base + '/rest/v1/rpc/navigator_analysis_storage_expiry_candidates', {
-      method: 'POST', headers, redirect: 'error', signal: AbortSignal.timeout(8000),
+      method: 'POST', headers, redirect: 'manual', signal: AbortSignal.timeout(8000),
       body: JSON.stringify({ p_since: new Date(since).toISOString(), p_limit: PAGE_SIZE }),
     });
     if (!res.ok) throw new Error('RETENTION_DISCOVERY_FAILED');
@@ -86,7 +86,7 @@ export async function runAnalyzerStorageRetention(
   if (!unchanged.length) return { mode, eligible: expired.length, removed: 0 };
   const names = unchanged.map(row => row.object_name);
   const res = await fetcher(base + '/storage/v1/object/analysis_jobs', {
-    method: 'DELETE', headers, redirect: 'error', signal: AbortSignal.timeout(10000),
+    method: 'DELETE', headers, redirect: 'manual', signal: AbortSignal.timeout(10000),
     body: JSON.stringify({ prefixes: names }),
   });
   if (!res.ok) throw new Error('RETENTION_DELETE_FAILED');
