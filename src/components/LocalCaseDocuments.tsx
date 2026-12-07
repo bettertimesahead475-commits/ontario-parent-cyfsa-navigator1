@@ -25,8 +25,13 @@ export default function LocalCaseDocuments({ matterId, compact = false }: { matt
   const caseId = matterId === undefined ? (owner ? readLocalSelectedCase(owner) : null) : matterId;
   const [loaded, setLoaded] = useState<{ owner: string; caseId: string | null; records: LocalWorkspaceRecord[] } | null>(null);
   const [notice, setNotice] = useState('');
+  const [search, setSearch] = useState('');
   const records = loaded?.owner === owner && loaded.caseId === caseId ? loaded.records : [];
+  const searchTerm = search.trim().toLowerCase();
+  const visibleRecords = searchTerm ? records.filter(row => row.filename.toLowerCase().includes(searchTerm)) : records;
+  const unfiledCount = records.filter(row => row.caseId === null).length;
   useEffect(() => {
+    setSearch('');
     setNotice('');
     if (!owner) return;
     let generation = 0;
@@ -59,20 +64,31 @@ export default function LocalCaseDocuments({ matterId, compact = false }: { matt
 
   return (
     <section aria-label="Files saved in this browser" className="mb-4 rounded-xl border border-slate-200 bg-white p-4 text-sm space-y-3">
-      <h2 className="font-bold">Files saved in this browser</h2>
+      <h2 className="font-bold">{compact ? "Files saved in this browser" : "Parent Case Binder"}</h2>
       <p className="text-slate-700">Analyzer uploads and finished reports are filed here automatically on this device. This library does not sync to Google Drive or another device. Download copies before clearing browser data.</p>
       <p className="text-xs text-slate-600">Running an analysis still sends the document for processing. Saving or reopening it here does not run another analysis.</p>
+      {!compact && records.length > 0 && (
+        <div className="space-y-2">
+          <p className="text-slate-700">{records.length} {records.length === 1 ? 'file' : 'files'} · Oldest upload first{unfiledCount > 0 ? ` · ${unfiledCount} uploaded without a case selected` : ''}</p>
+          <label className="block">
+            <span className="block font-semibold mb-1">Find a file in this binder</span>
+            <input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search by filename" className="w-full max-w-sm rounded border border-slate-300 p-2" />
+          </label>
+        </div>
+      )}
       {notice && <p role="status" className="text-red-800">{notice}</p>}
       {compact
         ? <a className="font-semibold underline" href="/case-workspace">Open Case Workspace</a>
         : records.length === 0
           ? <p>No files saved in this browser for this case yet. <a className="font-semibold underline" href="/document-analyzer">Go to Document Analyzer</a>.</p>
-          : <ul className="space-y-3">{records.map(row => (
+          : visibleRecords.length === 0
+            ? <p role="status">No files match that filename.</p>
+            : <ul className="space-y-3">{visibleRecords.map(row => (
             <li key={row.key} className="rounded-lg border border-slate-200 p-3 space-y-2">
               <div className="flex flex-wrap items-center gap-3">
                 <p className="font-semibold break-all">{row.filename}</p>
                 {row.caseId === null && <span className="text-xs text-slate-600">No case selected at upload</span>}
-                <time className="text-xs text-slate-600" dateTime={row.uploadedAt || row.savedAt}>{new Date(row.uploadedAt || row.savedAt).toLocaleDateString()}</time>
+                <time className="text-xs text-slate-600" dateTime={row.uploadedAt || row.savedAt}>{row.uploadedAt ? 'Uploaded ' : 'Saved '}{new Date(row.uploadedAt || row.savedAt).toLocaleDateString()}</time>
                 {row.originalContent && <button type="button" className="font-semibold underline" onClick={() => {
                   try { downloadOriginal(row); } catch { setNotice('The original could not be downloaded.'); }
                 }}>Download original</button>}
