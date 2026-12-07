@@ -125,6 +125,27 @@ describe('case document review', () => {
     } finally { data.db.close(); }
   });
 
+  it('discusses two saved Analyzer summaries without turning them into case evidence', async () => {
+    const input = parseWorkspaceReview({ question: 'What did my analysis flag across both files?', documents: [
+      { name: 'First report.txt', text: '', analysisNotes: ['The earlier analysis flagged a missing service record.'] },
+      { name: 'Second report.txt', text: 'The fictional visit log checks off both visits.', analysisNotes: ['The earlier analysis flagged the need to compare the dates.'] },
+    ] });
+    const prior = { ...supported, answer: 'The earlier analysis flagged a missing service record [A1] and suggested comparing the dates [A2].',
+      law: [], points: [],
+      nextStep: { action: 'Put the original records next to each other.', why: 'You can check the analysis against both original files.' },
+      ahead: { question: 'Do those notes prove anything?', answer: 'No. These are earlier automated notes, not evidence.' } };
+    const m = createMockLegalModel(JSON.stringify(prior));
+    const result = await workspaceReview(input, [], m.model);
+    expect(result.answer).toMatch(/^Discussion of saved Analyzer notes, not a finding/);
+    expect(result.analysisSources).toEqual([{ id: 'A1', document: 'First report.txt' }, { id: 'A2', document: 'Second report.txt' }]);
+    const user = JSON.parse(m.calls[0].user);
+    expect(user.analysis_notes_not_evidence).toHaveLength(2);
+    expect(user.documents.map((doc: { id: string }) => doc.id)).toEqual(['D2:P1']);
+    expect(m.calls[0].user).not.toContain('First report.txt');
+    const bad = createMockLegalModel(JSON.stringify({ ...prior, answer: 'The court found the notice was late [A1].' }));
+    await expect(workspaceReview(input, [], bad.model)).rejects.toMatchObject({ code: 'CASE_REVIEW_COULD_NOT_VERIFY' });
+  });
+
   it('rejects excess selected text without silently dropping it', () => {
     expect(() => parseWorkspaceReview({ ...sample, documents: [
       { name: 'first', text: 'a'.repeat(50_000) }, { name: 'second', text: 'b'.repeat(41_000) },

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, useSyncExternalStore, type FormE
 import { onAuthStateChanged } from "firebase/auth";
 import { apiFetch } from "../utils/api";
 import { auth } from "../utils/firebase";
-import { listBrowserWorkspaceDocuments, LOCAL_WORKSPACE_EVENT } from "../utils/caseWorkspace/localWorkspace";
+import { listBrowserWorkspaceDocuments, LOCAL_WORKSPACE_EVENT, type LocalWorkspaceRecord } from "../utils/caseWorkspace/localWorkspace";
 import { looksLikeRawFile } from "../utils/caseWorkspace/syncClient";
 
 const MAX_FILES = 6;
@@ -14,6 +14,7 @@ interface ReviewDocument {
   key: string;
   name: string;
   text: string;
+  analysisNotes?: string[];
 }
 
 interface ReviewPoint {
@@ -31,6 +32,7 @@ interface ReviewResponse {
   nextStep: { action: string; why: string };
   ahead: { question: string; answer: string };
   disclaimer: string;
+  analysisSources?: { id: string; document: string }[];
 }
 
 interface ReviewTurn {
@@ -40,6 +42,15 @@ interface ReviewTurn {
 
 const getOwner = () => auth.currentUser?.uid ?? null;
 const subscribe = (listener: () => void) => onAuthStateChanged(auth, listener);
+
+function briefNotes(row: LocalWorkspaceRecord): string[] {
+  const report = row.reports?.deep || row.reports?.basic;
+  if (!report) return [];
+  const strings = (value: unknown) => Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
+  return [...new Set([report.fileSummary, ...strings(report.lawyerCaseBrief), ...strings(report.whatToVerify)]
+    .filter((value): value is string => typeof value === "string" && Boolean(value.trim()))
+    .map(value => value.trim().slice(0, 550)))].slice(0, 5);
+}
 
 function getSafeSourceUrl(raw: string): string | null {
   try {
@@ -69,6 +80,8 @@ function readReviewResponse(value: unknown): ReviewResponse | null {
   if (!Array.isArray(response.legalSources) || !response.legalSources.every(s => s && typeof s.section === "string" && typeof s.url === "string")) return null;
   if (!response.nextStep || typeof response.nextStep.action !== "string" || !response.nextStep.action.trim() || typeof response.nextStep.why !== "string") return null;
   if (!response.ahead || typeof response.ahead.question !== "string" || typeof response.ahead.answer !== "string") return null;
+  if (response.analysisSources !== undefined && (!Array.isArray(response.analysisSources) ||
+    !response.analysisSources.every(source => source && typeof source.id === "string" && typeof source.document === "string"))) return null;
   return response as ReviewResponse;
 }
 
@@ -112,6 +125,13 @@ function ReviewAnswer({ turn }: { turn: ReviewTurn }) {
           </ul>
         </div>
       )}
+      {Boolean(response.analysisSources?.length) && (
+        <div>
+          <h3 className="font-semibold">Case brief notes discussed</h3>
+          <ul className="list-disc pl-5">{response.analysisSources?.map(source =>
+            <li key={source.id}>[{source.id}] {source.document} · saved Analyzer notes, not evidence</li>)}</ul>
+        </div>
+      )}
       {response.legalSources.length > 0 && (
         <div>
           <h3 className="font-semibold">Legal sources</h3>
@@ -149,8 +169,12 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
       void listBrowserWorkspaceDocuments(owner, caseId).then(rows => {
         if (id !== generation || getOwner() !== owner) return;
         // The library also returns unassigned files for display. Sharing requires an exact owner and case match.
-        setDocuments(rows.filter(row => row.owner === owner && row.caseId === caseId && row.extractedText?.trim() && !looksLikeRawFile(row.extractedText))
-          .map(row => ({ key: row.key, name: row.filename, text: row.extractedText })));
+        setDocuments(rows.filter(row => row.owner === owner && row.caseId === caseId)
+          .map(row => {
+            const text = row.extractedText?.trim() && !looksLikeRawFile(row.extractedText) ? row.extractedText : "";
+            const analysisNotes = briefNotes(row);
+            return { key: row.key, name: row.filename, text, ...(analysisNotes.length ? { analysisNotes } : {}) };
+          }));
         setLoadError(false);
         setLoading(false);
       }).catch(() => {
@@ -175,8 +199,10 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
     };
   }, [owner, caseId]);
 
-  const chosen = selected.map(key => documents.find(doc => doc.key === key)).filter((doc): doc is ReviewDocument => Boolean(doc));
-  const characterCount = chosen.reduce((count, doc) => count + doc.text.length, 0);
+  const available = documents.filter(doc => doc.text || doc.analysisNotes?.length);
+  const displayOnly = documents.filter(doc => !doc.text && !doc.analysisNotes?.length);
+  const chosen = selected.map(key => available.find(doc => doc.key === key)).filter((doc): doc is ReviewDocument => Boolean(doc));
+  const characterCount = chosen.reduce((count, doc) => count + doc.text.length + (doc.analysisNotes ?? []).reduce((n, note) => n + note.length, 0), 0);
   const changedDocuments = chosen.length !== selected.length;
   const tooManyCharacters = characterCount > MAX_DOCUMENT_CHARS;
   const questionTooLong = question.length > MAX_QUESTION_CHARS;
@@ -209,7 +235,7 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
         signal: controller.signal,
         body: JSON.stringify({
           question: submittedQuestion,
-          documents: chosen.map(({ name, text }) => ({ name, text })),
+          documents: chosen.map(({ name, text, analysisNotes }) => ({ name, text, ...(analysisNotes ? { analysisNotes } : {}) })),
           ...(history.length > 0 ? { history } : {}),
         }),
       });
@@ -236,7 +262,7 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
       <p>Ask about your documents or ask a general Ontario child-protection question, such as what to expect at a hearing. If the files do not answer your question, the assistant can give general guidance and say what the record does not establish. This is legal information, not legal advice.</p>
       <p className="text-xs text-slate-600">
         Original files stay in this browser. Navigator receives the names and extracted text of the files you choose.
-        The AI provider receives the text, your question, and up to two previous turns for that selection. It does not attach the original file or send the filename as a separate field. The selected text can still contain personal details.
+        The AI provider receives selected text and any analysis notes shown in the case brief below, your question, and up to two previous turns for that selection. It does not attach the original file or send the filename as a separate field. The selected text can still contain personal details.
         The provider may keep that information under its own rules, separate from Navigator’s temporary Analyzer storage policy.
       </p>
       <p className="text-xs text-slate-600">
@@ -245,19 +271,31 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
       </p>
       {loading && <p role="status">Finding this case’s files in your browser…</p>}
       {loadError && <p role="alert">This browser could not open your case files. You can still ask a general question or reload to try opening the files again.</p>}
-      {!loading && !loadError && documents.length === 0 && <p>No files in this case have readable text saved in this browser. You can still ask a general question. To review a file, run or retry text extraction in Document Analyzer. Nothing has been sent.</p>}
+      {!loading && !loadError && available.length === 0 && <p>No files in this case have readable text saved in this browser. You can still ask a general question. To review a file, run or retry text extraction in Document Analyzer. Nothing has been sent.</p>}
       <form onSubmit={submit} className="space-y-3">
-          {documents.length > 0 && <fieldset disabled={busy} className="space-y-2">
+          {available.length > 0 && <fieldset disabled={busy} className="space-y-2">
             <legend className="font-semibold">Choose up to six files from this case, or leave them unchecked</legend>
-            {documents.map(doc => (
+            {available.map(doc => (
               <label key={doc.key} className="flex gap-2 items-start">
                 <input type="checkbox" checked={selected.includes(doc.key)}
                   disabled={!selected.includes(doc.key) && selected.length >= MAX_FILES}
                   onChange={() => toggleDocument(doc.key)} className="mt-1" />
-                <span className="break-all">{doc.name} <span className="text-xs text-slate-600">({doc.text.length.toLocaleString()} characters)</span></span>
+                <span className="break-all">{doc.name} <span className="text-xs text-slate-600">({doc.text.length.toLocaleString()} document characters{doc.analysisNotes?.length ? " · Analysis notes available" : ""})</span></span>
               </label>
             ))}
           </fieldset>}
+          {displayOnly.length > 0 && <details>
+            <summary>Files not ready for chat ({displayOnly.length})</summary>
+            <ul className="list-disc pl-5">{displayOnly.map(doc => <li key={doc.key}>{doc.name} (no readable text or saved analysis)</li>)}</ul>
+          </details>}
+          {chosen.some(doc => doc.analysisNotes?.length) && <section aria-label="Selected case brief" className="rounded-lg bg-slate-50 p-3">
+            <h3 className="font-semibold">Case brief: analysis notes for the selected files</h3>
+            <p className="text-xs text-slate-700">These are saved Analyzer summaries, not evidence or court findings. Check the originals for case facts.</p>
+            {chosen.map(doc => doc.analysisNotes?.length ? <details key={doc.key} className="mt-2">
+              <summary>{doc.name}</summary>
+              <ul className="list-disc pl-5">{doc.analysisNotes.map((note, index) => <li key={index}>{note}</li>)}</ul>
+            </details> : null)}
+          </section>}
           <p aria-live="polite" className="text-xs text-slate-600">
             {chosen.length === 0 ? "No files selected. Only your question and recent turns from this selection will be sent." : `${chosen.length} of ${MAX_FILES} files, ${characterCount.toLocaleString()} of ${MAX_DOCUMENT_CHARS.toLocaleString()} characters.`}
           </p>
@@ -276,7 +314,7 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
           <label className="flex items-start gap-2">
             <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} disabled={busy} className="mt-1" />
             <span>{chosen.length > 0
-              ? "I agree to send the selected files’ extracted text, my question, and any previous turns shown here to the AI provider for this request."
+              ? "I agree to send the selected files’ extracted text, any case brief notes shown above, my question, and any previous turns shown here to the AI provider for this request."
               : "I agree to send my question and any previous turns shown here to the AI provider for this request. No files will be sent."}</span>
           </label>
           <button type="submit" disabled={!canSend} className="rounded-lg bg-brand-700 px-4 py-2 font-semibold text-white disabled:opacity-50">

@@ -45,7 +45,7 @@ const PrivacyNoticeTab = lazy(() => import("./components/PrivacyNoticeTab"));
 const DataDeletionPage = lazy(() => import("./components/DataDeletionPage"));
 const CaseActionWorkspace = lazy(() => import("./components/CaseActionWorkspace"));
 const RequireAuth = lazy(() => import("./components/RequireAuth"));
-const LegalChatPanel = lazy(() => import("./components/LegalChatPanel"));
+const LegalAssistantPage = lazy(() => import("./components/LegalAssistantPage"));
 const MigrationNotice = lazy(() => import("./components/MigrationNotice"));
 import { onAuthStateChanged, User as FirebaseUser } from "firebase/auth";
 import { setQueueOwnerProvider } from "./utils/caseWorkspace/durableQueue";
@@ -510,7 +510,7 @@ export default function App() {
 
           <Route path="/legal-chat">
             <RequireAuth>
-              {legalEnabled ? <LegalChatPanel /> : <LegalAssistantUnavailable />}
+              {legalEnabled ? <LegalAssistantPage /> : <LegalAssistantUnavailable />}
             </RequireAuth>
           </Route>
 

@@ -141,6 +141,28 @@ describe("browser case Legal Assistant", () => {
     expect(requestBody(4).documents.map((doc: { name: string }) => doc.name)).toEqual(["affidavit.txt", "not selected.txt"]);
   });
 
+  it("shows a browser-local case brief and sends only chosen analysis notes with consent", async () => {
+    mockList.mockResolvedValue([
+      { ...documentRow("a", "first.txt", ""), reports: { basic: { fileSummary: "QA earlier analysis one" } } },
+      { ...documentRow("b", "second.txt", "Source text."), reports: { deep: { fileSummary: "DO_NOT_SEND report" } } },
+      { ...documentRow("c", "other matter.txt", "", "case-b"), reports: { deep: { fileSummary: "DO_NOT_SHOW other matter" } } },
+    ]);
+    render(<WorkspaceLegalReviewPanel caseId={CASE} />);
+    await screen.findByRole("checkbox", { name: /^first\.txt/ });
+    expect(screen.queryByRole("checkbox", { name: /^other matter\.txt/ })).toBeNull();
+    choose(/^first\.txt/);
+    expect(screen.getByRole("region", { name: "Selected case brief" }).textContent).toContain("QA earlier analysis one");
+    question("What did my case brief flag?");
+    send();
+    expect(mockApiFetch).not.toHaveBeenCalled();
+    choose(CONSENT);
+    send();
+    expect(requestBody(0)).toEqual({ question: "What did my case brief flag?", documents: [
+      { name: "first.txt", text: "", analysisNotes: ["QA earlier analysis one"] },
+    ] });
+    await screen.findByText("Your question: What did my case brief flag?");
+  });
+
   it("does not silently shorten oversized selections or questions, and caps the number of files", async () => {
     mockList.mockResolvedValue(Array.from({ length: 7 }, (_, i) =>
       documentRow(String(i + 1), "file " + (i + 1) + ".txt", "text ".repeat(i < 2 ? 10_000 : 2))));
