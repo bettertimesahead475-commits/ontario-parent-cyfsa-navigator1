@@ -150,7 +150,7 @@ export async function handleCaseTimeline(
 
     const promptText = `Build the cross-document timeline from the following documents. Merge overlapping events, order everything chronologically where dates are known (undated items go in an "undated" group at the end), and apply every rule above.\n\n${documentBlock}${claimsBlock}`;
 
-    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher);
+    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher, 'general');
     const response = await generate(
       {
         system: CASE_TIMELINE_SYSTEM_INSTRUCTION,

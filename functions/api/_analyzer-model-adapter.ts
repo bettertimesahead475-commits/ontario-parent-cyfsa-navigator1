@@ -1,3 +1,5 @@
+import type Anthropic from '@anthropic-ai/sdk';
+import { createOrchestrator, messagesInputTokens, OrchestratorError, orchestratorModel, requireOrchestratorCaseData, useOrchestrator, type ModelRoute, type OrchestratorEnv } from '../../shared/perplexity-orchestrator';
 import { providerDiagnostic } from '../../shared/providerDiagnostics';
 import { apiKeyHygiene, normalizeApiKey } from './_supabase-key';
 /**
@@ -25,7 +27,7 @@ export function effectiveMaxTokens(model: string, requested: number | undefined,
 }
 import type { GenerateFn, GenerateResult } from '../../api/services/analyzerSections';
 
-export interface ModelAdapterEnv {
+export interface ModelAdapterEnv extends OrchestratorEnv {
   ANTHROPIC_API_KEY?: string;
   ANTHROPIC_API_URL?: string;
   /** Experimental. 'on' enables prompt-cache breakpoints for requests that name a cachedPrefix. Unset: request bodies are unchanged. */
@@ -40,12 +42,12 @@ type RequestMessage = { role: string; content: string | Array<Record<string, unk
  * ephemeral cache breakpoint and the rest follows it unmarked. The text is identical either way; only the breakpoint differs.
  */
 export function buildRequestMessages(
-  messages: Array<{ role: string; content: Array<string | { text: string }> }>,
+  messages: Array<{ role: string; content: string | Array<string | { text: string }> }>,
   cachedPrefix?: string
 ): RequestMessage[] {
   const flat = messages.map((m) => ({
     role: m.role,
-    text: m.content.map((c) => (typeof c === 'string' ? c : c.text)).join('\n'),
+    text: typeof m.content === 'string' ? m.content : m.content.map((c) => (typeof c === 'string' ? c : c.text)).join('\n'),
   }));
   const single = flat.length === 1 && flat[0].role === 'user' ? flat[0] : null;
   if (!cachedPrefix || !single || !single.text.startsWith(cachedPrefix) || single.text.length <= cachedPrefix.length) {
@@ -64,13 +66,16 @@ export function buildRequestMessages(
 
 export function createCloudflareGenerateFn(
   env: ModelAdapterEnv,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  route: ModelRoute = 'branded',
+  synthetic = false,
 ): GenerateFn {
   return async (options, model): Promise<GenerateResult> => {
     // Remove paste damage (line breaks, NBSP, BOM, zero-width characters) that Cloudflare's edge
     // rejects with an empty HTTP 400 before the request reaches Anthropic.
-    const apiKey = normalizeApiKey(env.ANTHROPIC_API_KEY) ?? '';
-    if (!apiKey) {
+    const routed = useOrchestrator(env);
+    const apiKey = routed ? '' : (normalizeApiKey(env.ANTHROPIC_API_KEY) ?? '');
+    if (!routed && !apiKey) {
       throw new AnalyzerError(
         'AI_PROVIDER_CONFIGURATION_ERROR',
         500,
@@ -80,7 +85,19 @@ export function createCloudflareGenerateFn(
     }
 
     const approvedModel = requireApprovedModel(model);
-    const wireModel = resolveAnthropicWireModel(approvedModel);
+    const directModel = resolveAnthropicWireModel(approvedModel);
+    let wireModel = directModel;
+    let orchestrator: ReturnType<typeof createOrchestrator> | undefined;
+    if (routed) {
+      try {
+        if (!synthetic) requireOrchestratorCaseData(env);
+        wireModel = orchestratorModel(env, directModel, route);
+        orchestrator = createOrchestrator(env, fetcher);
+      } catch {
+        throw new AnalyzerError('AI_PROVIDER_CONFIGURATION_ERROR', 503, 'The alternate analysis provider is not configured for this request. Nothing was charged.', false);
+      }
+    }
+    const modelFamily = wireModel.startsWith('anthropic/') ? wireModel.slice('anthropic/'.length) : wireModel;
     const baseUrl = env.ANTHROPIC_API_URL || 'https://api.anthropic.com/v1/messages';
 
     const maxRetries = options.retries ?? 0;
@@ -99,6 +116,7 @@ export function createCloudflareGenerateFn(
       const timeoutMs = Math.max(1000, Math.min(overallBudget, remainingTime));
       const attemptStart = Date.now();
 
+      let retryAfterMs: number | undefined;
       let activeTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         const controller = new AbortController();
@@ -114,15 +132,15 @@ export function createCloudflareGenerateFn(
         const bounded = <T>(p: Promise<T>): Promise<T> => Promise.race([p, deadline]);
 
         const thinkingRequested = Boolean((options as any).enableThinking);
-        const thinkingFields = buildThinkingRequestFields(wireModel, thinkingRequested, (options as any).thinkingBudget);
+        const thinkingFields = !routed || wireModel.startsWith('anthropic/') ? buildThinkingRequestFields(modelFamily, thinkingRequested, (options as any).thinkingBudget) : {};
         const requestBody: Record<string, unknown> = {
           model: wireModel,
-          max_tokens: effectiveMaxTokens(wireModel, options.max_tokens, thinkingRequested),
+          max_tokens: effectiveMaxTokens(modelFamily, options.max_tokens, thinkingRequested),
           stream: true,
           system: options.system,
           messages: buildRequestMessages(
             options.messages,
-            env.ANALYZER_PROMPT_CACHE === 'on' ? (options as { cachedPrefix?: string }).cachedPrefix : undefined
+            !routed && env.ANALYZER_PROMPT_CACHE === 'on' ? (options as { cachedPrefix?: string }).cachedPrefix : undefined
           ),
           ...thinkingFields,
         };
@@ -131,7 +149,10 @@ export function createCloudflareGenerateFn(
         let response: Response;
         let rawBody = '';
         {
-          response = await bounded(fetcher(baseUrl, {
+          try {
+            response = orchestrator
+              ? await bounded(orchestrator.send(requestBody as unknown as Anthropic.MessageCreateParamsStreaming, controller.signal, timeoutMs))
+              : await bounded(fetcher(baseUrl, {
             method: 'POST',
             headers: {
               'x-api-key': apiKey,
@@ -142,6 +163,17 @@ export function createCloudflareGenerateFn(
             body: JSON.stringify(requestBody),
             signal: controller.signal,
           }));
+          } catch (error) {
+            if (!(error instanceof OrchestratorError)) throw error;
+            retryAfterMs = error.retryAfterMs;
+            if (error.status === 429) {
+              throw new AnalyzerError('AI_RATE_LIMITED', 429, 'The AI service is busy. Please try again later. Nothing was charged.', true);
+            }
+            if (error.status === 502 || error.status === 503 || error.status >= 500) {
+              throw new AnalyzerError('AI_PROVIDER_TEMPORARILY_UNAVAILABLE', 503, 'The AI analysis engine is temporarily unavailable. Nothing was charged.', true);
+            }
+            throw new AnalyzerError('AI_PROVIDER_CONFIGURATION_ERROR', 503, 'The alternate analysis provider rejected the configured request. Nothing was charged.', false);
+          }
 
           const contentType = response.headers.get('content-type') || '';
           if (!response.ok || !contentType.includes('text/event-stream')) {
@@ -274,7 +306,7 @@ export function createCloudflareGenerateFn(
                             if (evt.type === 'content_block_delta' && evt.delta?.type === 'text_delta') {
                               if (evt.delta.text) textParts.push(evt.delta.text);
                             } else if (evt.type === 'message_start' && evt.message?.usage) {
-                              inputTokens = evt.message.usage.input_tokens || 0;
+                              inputTokens = routed ? messagesInputTokens(evt.message.usage) : (evt.message.usage.input_tokens || 0);
                             } else if (evt.type === 'error') {
                               throw new AnalyzerError('AI_PROVIDER_TEMPORARILY_UNAVAILABLE', 503, 'The AI provider interrupted the analysis. Nothing was charged.', true);
                             } else if (evt.type === 'message_stop') {
@@ -330,11 +362,11 @@ export function createCloudflareGenerateFn(
         } else {
           const data = JSON.parse(rawBody) as {
             content?: Array<{ type: string; text?: string }>;
-            usage?: { input_tokens?: number; output_tokens?: number };
+            usage?: { input_tokens?: number; output_tokens?: number; cache_creation_input_tokens?: number; cache_read_input_tokens?: number };
             stop_reason?: string | null;
           };
           text = data.content?.filter((c) => c.type === 'text').map((c) => c.text).join('') || '';
-          inputTokens = data.usage?.input_tokens ?? 0;
+          inputTokens = routed ? messagesInputTokens(data.usage) : (data.usage?.input_tokens ?? 0);
           outputTokens = data.usage?.output_tokens ?? 0;
           stopReason = data.stop_reason ?? undefined;
         }
@@ -369,8 +401,10 @@ export function createCloudflareGenerateFn(
           break;
         }
 
+        // Only an explicit 429 Retry-After proves the Orchestrator did not bill this attempt.
+        if (routed && (!(err instanceof AnalyzerError) || err.code !== 'AI_RATE_LIMITED' || retryAfterMs === undefined)) break;
         if (attempt <= maxRetries) {
-          const backoffMs = Math.min(1000 * Math.pow(2, attempt), 3000);
+          const backoffMs = Math.max(Math.min(1000 * Math.pow(2, attempt), 3000), retryAfterMs ?? 0);
           const remainingAfter = overallBudget - (Date.now() - overallStart);
           if (remainingAfter <= backoffMs) {
             break;
@@ -384,8 +418,10 @@ export function createCloudflareGenerateFn(
     }
 
     if (lastError instanceof AnalyzerError) {
+      if (routed && lastError.retryable) throw new AnalyzerError(lastError.code, lastError.statusCode, lastError.userMessage, false);
       throw lastError;
     }
+    if (routed) throw new AnalyzerError('AI_PROVIDER_TEMPORARILY_UNAVAILABLE', 503, 'The AI analysis engine did not respond in time. Nothing was charged.', false);
     logAnalyzerDiagnostic(`provider transport after ${attempt} attempt(s)`, lastError ?? new Error('unknown'));
     throw new AnalyzerError(
       'AI_PROVIDER_TEMPORARILY_UNAVAILABLE',

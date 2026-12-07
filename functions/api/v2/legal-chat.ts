@@ -75,7 +75,7 @@ async function legalChatDeps(env: Env, fetcher: typeof fetch): Promise<LegalChat
     return null;
   }
   const model =
-    env.LEGAL_CHAT_LLM_ENABLED === 'true' ? legalModelForAnalyzer(createCloudflareGenerateFn(env, fetcher)) : undefined;
+    env.LEGAL_CHAT_LLM_ENABLED === 'true' ? legalModelForAnalyzer(createCloudflareGenerateFn(env, fetcher, 'general')) : undefined;
   return {
     rows: kb.rows,
     authorityCitations: kb.authorityCitations,

@@ -414,7 +414,7 @@ export async function handleRequestCaseAssessment(
 
     // 3. Generate from the case's own sources only. One call, no automatic retry: retries are the customer's
     // explicit choice and are bounded by the breaker and the per-source-set limit.
-    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher);
+    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher, 'general');
     const prompt = buildCaseAssessmentRequest(packet);
     let result;
     modelCalled = true;

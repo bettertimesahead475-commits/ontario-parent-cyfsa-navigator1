@@ -10,8 +10,9 @@
 
 import { normalizeApiKey } from './_supabase-key';
 import { resolveSupabaseTarget } from './_supabase-target';
+import { hasOrchestratorKey, useOrchestrator, type OrchestratorEnv } from '../../shared/perplexity-orchestrator';
 
-export interface StatusEnv {
+export interface StatusEnv extends OrchestratorEnv {
   /** Deployment label reported by /api/status: 'production' or 'staging'. Unset reports 'unconfigured'. */
   APP_ENVIRONMENT?: string;
   ANALYZER_ENABLED?: string;
@@ -73,6 +74,11 @@ export async function statusResponse(request: Request, env: StatusEnv, verifiedA
   const hasSupabaseUrl = formatStatus(resolveSupabaseTarget(env).url);
   const hasSupabaseKey = providerKeyStatus(resolveSupabaseTarget(env).serviceRoleKey, 'supabase');
   const hasAnthropicKey = providerKeyStatus(env.ANTHROPIC_API_KEY, 'anthropic');
+  const orchestratorSelected = useOrchestrator(env);
+  const hasPerplexityKey = hasOrchestratorKey(env);
+  const providerReady = orchestratorSelected
+    ? hasPerplexityKey && env.PERPLEXITY_ORCHESTRATOR_ALLOW_CASE_DATA === 'true' && Boolean(env.PERPLEXITY_ORCHESTRATOR_MODEL_MAP)
+    : hasAnthropicKey === 'configured';
   const hasGeminiKey = providerKeyStatus(env.GEMINI_API_KEY, 'gemini');
   const unusable = ([['STAGING_SUPABASE_SERVICE_ROLE_KEY', hasSupabaseKey], ['ANTHROPIC_API_KEY', hasAnthropicKey], ['GEMINI_API_KEY', hasGeminiKey]] as const)
     .filter(([, status]) => status === 'unusable').map(([name]) => name);
@@ -87,7 +93,7 @@ export async function statusResponse(request: Request, env: StatusEnv, verifiedA
     hasFirebase === 'configured' &&
     hasSupabaseUrl === 'configured' &&
     hasSupabaseKey === 'configured' &&
-    hasAnthropicKey === 'configured';
+    providerReady;
 
   // Check admin authorization
   const authHeader = request.headers.get('Authorization') || '';
@@ -115,6 +121,7 @@ export async function statusResponse(request: Request, env: StatusEnv, verifiedA
           supabaseStaging: hasSupabaseUrl,
           supabaseRpcKey: hasSupabaseKey,
           anthropicApi: hasAnthropicKey,
+          ...(orchestratorSelected ? { perplexityOrchestrator: hasPerplexityKey ? 'configured' : 'missing' } : {}),
           directAnalyzer: isDirectAnalyzerActive ? 'active' : 'disabled',
           analyzerJobQueue: hasQueueProducer ? 'configured' : 'missing',
         },

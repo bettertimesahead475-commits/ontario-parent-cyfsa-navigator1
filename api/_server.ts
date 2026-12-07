@@ -14,6 +14,8 @@ import fs from "fs";
 import dotenv from "dotenv";
 import compression from "compression";
 import Anthropic from "@anthropic-ai/sdk";
+import { createOrchestrator, messagesInputTokens, orchestratorModel, requireOrchestratorCaseData, useOrchestrator } from "../shared/perplexity-orchestrator.js";
+import { createCloudflareGenerateFn } from "../functions/api/_analyzer-model-adapter.js";
 import { GoogleGenAI } from "@google/genai";
 import { requestAccess, approvePayment, verifyAccessCode, verifySessionToken, getActivePaidSession, getSupabase, revokeSession, revokeAllSessionsForUid, checkAndConsumeFreeToolUse, isSessionBoundToIdentity, isVerifiedSiteOwner, getConfiguredProjectRef, TIER_PRICES, isAnalyzerTier, isCaseAccessTier, hasCaseAccess, hasAnalyzerAccess, hasForensicInDepthAccess, type Tier, type FreeTool } from "./services/access.js";
 import { logServerError, publicErrorMessage } from "./services/publicErrors.js";
@@ -335,6 +337,18 @@ async function generateContentWithFallback(
   durationMs: number;
   stopReason?: string;
 }> {
+  if (useOrchestrator(process.env)) {
+    return createCloudflareGenerateFn(process.env)({
+      ...params,
+      system: params.system || '',
+      messages: params.messages.map(message => ({
+        role: message.role === 'assistant' ? 'assistant' : 'user',
+        content: (Array.isArray(message.content) ? message.content : [message.content]).map((part: any) =>
+          typeof part === 'string' ? part : (typeof part?.text === 'string' ? part.text : JSON.stringify(part))),
+      })),
+      timeoutMs: params.timeoutMs ?? (primaryModel === ANALYZER_MODELS.FORENSIC ? MODEL_TIMEOUTS.FORENSIC : MODEL_TIMEOUTS.QUICK),
+    }, primaryModel);
+  }
   const client = getAnthropicClient();
   const model = requireApprovedModel(primaryModel);
   const wireModel = resolveAnthropicWireModel(model);
@@ -1635,14 +1649,19 @@ For any other section number, including s.70, s.81, and CLRA s.8(1), say the gen
 
   registerLifecycleRoutes(app);
   registerDocumentRoutes(app, ocrSingleSourceWithGemini, async page => {
-    const response = await getAnthropicClient().messages.create({
+    const params: Anthropic.MessageCreateParamsNonStreaming = {
       model: "claude-sonnet-5", max_tokens: 8000,
       system: SOURCE_SYSTEM + '\nReturn ONLY a JSON array (maximum 50 items), each with page_id, page_number, classification, normalized_statement, exact_quote, confidence (0–1 or null), review_state UNREVIEWED. Classifications: FACT, ALLEGATION, OPINION, PROFESSIONAL_ASSESSMENT, INFERENCE, UNVERIFIED_CLAIM, UNKNOWN. Classify attributed allegations as ALLEGATION, never FACT. Quote only this page. No legal conclusions. Empty array if no supported items.',
       messages: [{role: 'user', content: JSON.stringify({page_id:page.id,page_number:page.page_number,untrusted_source_text:page.text})}],
-    });
+    };
+    const routed = useOrchestrator(process.env);
+    if (routed) requireOrchestratorCaseData(process.env);
+    const response = routed
+      ? await createOrchestrator(process.env).message({ ...params, model: orchestratorModel(process.env, params.model, 'general') })
+      : await getAnthropicClient().messages.create(params);
     if (response.stop_reason !== 'end_turn') throw new Error('Incomplete evidence response');
     const raw=response.content.filter(part=>part.type==='text').map(part=>part.text).join('');
-    return {items:JSON.parse(raw),usage:{input_tokens:response.usage.input_tokens,output_tokens:response.usage.output_tokens}};
+    return {items:JSON.parse(raw),usage:{input_tokens:routed ? messagesInputTokens(response.usage) : response.usage.input_tokens,output_tokens:response.usage.output_tokens}};
   }, aiCostLimiter, async (req,res,next) => {
     try { if (await requireCaseAccess(req,res)) next(); }
     catch { res.status(503).json({code:'SOURCE_UNAVAILABLE',error:'Source operation unavailable.'}); }

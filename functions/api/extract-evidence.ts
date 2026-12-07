@@ -98,7 +98,7 @@ export async function handleExtractEvidence(request: Request, env: ExtractEviden
     }
 
     const todayIso = (deps.now ? deps.now() : new Date()).toISOString().slice(0, 10);
-    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher);
+    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher, 'general');
     const response = await generate(
       {
         system: buildEvidenceSystemInstruction(todayIso),

@@ -1,6 +1,7 @@
 /** Fixed synthetic provider check. No report store, queue, entitlement or credit access. */
 import { verifyFirebaseRequest } from '../_auth-check';
-import { createCloudflareGenerateFn } from '../_analyzer-model-adapter';
+import { createCloudflareGenerateFn, type ModelAdapterEnv } from '../_analyzer-model-adapter';
+import { createOrchestrator, OrchestratorError, useOrchestrator } from '../../../shared/perplexity-orchestrator';
 import { runSectionedAnalysis } from '../../../api/services/analyzerSections';
 import { DEFAULT_QUICK_MODEL, DEFAULT_FORENSIC_MODEL } from '../../../api/services/analyzerModels';
 import { providerDiagnostic } from '../../../shared/providerDiagnostics';
@@ -8,7 +9,7 @@ import { replaceAngleTags, replaceEmailAddresses } from '../../../shared/linearT
 import { AnalyzerError } from '../../../api/services/analyzerErrors';
 import { listGeminiModels, resolveGeminiModel, GeminiError } from '../_gemini';
 
-type Env = {
+type Env = ModelAdapterEnv & {
   ANALYZER_PROVIDER_EXECUTOR?: { checkProvider(token: string, mode: string): Promise<{ status: number; body: unknown }> };
   FIREBASE_PROJECT_ID?: string; STAGING_PROVIDER_CHECKS_ENABLED?: string; ANALYZER_ENABLED?: string;
   STAGING_PROVIDER_CHECK_UIDS?: string; ANTHROPIC_API_KEY?: string; GEMINI_API_KEY?: string;
@@ -30,6 +31,10 @@ export async function handleProviderCheck(request: Request, env: Env): Promise<R
     if (request.method === 'GET') {
       if (env.ANALYZER_PROVIDER_EXECUTOR) { const result = await env.ANALYZER_PROVIDER_EXECUTOR.checkProvider(request.headers.get('Authorization')!.slice(7), 'models'); return Response.json(result.body, { status: result.status, headers }); }
       let gemini: string[] = []; let geminiFailure: unknown; try { gemini = await listGeminiModels(env); } catch (error) { geminiFailure = error instanceof GeminiError ? { code: 'GEMINI_' + error.kind, diagnostic: error.diagnostic } : { code: 'GEMINI_UNAVAILABLE' }; }
+      if (useOrchestrator(env)) {
+        const availableOrchestratorModels = await createOrchestrator(env).listModels();
+        return Response.json({ ocrModel: resolveGeminiModel(env, 'ocr'), quickModel: quick, deepModel: deep, geminiFailure, availableGeminiModels: gemini, availableOrchestratorModels }, { headers });
+      }
       const response = await fetch('https://api.anthropic.com/v1/models?limit=100', { headers: { 'x-api-key': env.ANTHROPIC_API_KEY || '', 'anthropic-version': '2023-06-01' }, signal: AbortSignal.timeout(20000) });
       if (!response.ok) {
         const control = await Promise.all(['https://generativelanguage.googleapis.com/v1beta/models?pageSize=1','https://api.anthropic.com/v1/models?limit=1'].map(async url => {
@@ -53,10 +58,11 @@ export async function handleProviderCheck(request: Request, env: Env): Promise<R
     if (env.ANALYZER_PROVIDER_EXECUTOR) { const result = await env.ANALYZER_PROVIDER_EXECUTOR.checkProvider(request.headers.get('Authorization')!.slice(7), body.mode); return Response.json(result.body, { status: result.status, headers }); }
     const started = Date.now();
     const model = body.mode === 'full' ? deep : quick;
-    const run = await runSectionedAnalysis({ mode: body.mode, documentText: fixture, primaryModel: model, verificationModel: body.mode === 'full' ? deep : undefined, generate: createCloudflareGenerateFn(env), deadlineAt: started + (body.mode === 'full' ? 178000 : 98000), requestId: crypto.randomUUID() });
+    const run = await runSectionedAnalysis({ mode: body.mode, documentText: fixture, primaryModel: model, verificationModel: body.mode === 'full' ? deep : undefined, generate: createCloudflareGenerateFn(env, fetch, 'branded', true), deadlineAt: started + (body.mode === 'full' ? 178000 : 98000), requestId: crypto.randomUUID() });
     if (typeof run.report.fileSummary !== 'string' || run.report.fileSummary.length < 40) throw new AnalyzerError('AI_RESPONSE_INVALID',502,'Structured summary missing');
     return Response.json({ mode: body.mode, modelUsed: model, elapsedMs: Date.now()-started, fixture: 'fixed-synthetic-v1', report: run.report, usageByModel: run.usageByModel, sectionTimingsMs: run.sectionTimingsMs, databaseWrites: false, creditLifecycleTested: false, persistenceTested: false }, { headers });
   } catch (error) {
+    if (error instanceof OrchestratorError) return Response.json({ code: 'ORCHESTRATOR_UNAVAILABLE', upstreamStatus: error.status }, { status: error.status === 429 ? 429 : 502, headers });
     return Response.json({ diagnostic: error instanceof AnalyzerError ? error.providerDiagnostic : error instanceof GeminiError ? error.diagnostic : undefined, code: error instanceof AnalyzerError ? error.code : error instanceof GeminiError ? `GEMINI_${error.kind}` : 'PROVIDER_CHECK_FAILED' }, { status: error instanceof AnalyzerError ? error.statusCode : 502, headers });
   }
 }

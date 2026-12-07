@@ -16,6 +16,7 @@
 // ---------------------------------------------------------------------------
 
 import Anthropic from "@anthropic-ai/sdk";
+import { createOrchestrator, orchestratorModel, useOrchestrator } from "../../../shared/perplexity-orchestrator.js";
 import type { Platform } from "./types.js";
 import { getAdapter } from "./adapters/registry.js";
 import { extractFencedBlock } from "../../../shared/linearText.js";
@@ -114,7 +115,9 @@ export async function generateMarketingPosts(opts: GenerateOptions): Promise<{ d
   if (!opts.platforms?.length) throw Object.assign(new Error("At least one platform is required."), { statusCode: 400 });
   if (!opts.topic?.trim()) throw Object.assign(new Error("A topic/theme is required."), { statusCode: 400 });
 
-  const model = CLAUDE_MODELS.has(opts.model || "") ? (opts.model as string) : DEFAULT_MODEL;
+  const directModel = CLAUDE_MODELS.has(opts.model || "") ? (opts.model as string) : DEFAULT_MODEL;
+  const routed = useOrchestrator(process.env);
+  const model = routed ? orchestratorModel(process.env, directModel, 'general') : directModel;
   const variants = Math.min(Math.max(opts.variantsPerPlatform ?? 1, 1), 3);
 
   const platformSpecs = opts.platforms
@@ -143,13 +146,19 @@ Return STRICT JSON — an array of objects, no prose, no markdown fences:
 
 Keep hashtags relevant and non-misleading (e.g. OntarioParents, CYFSA, KnowYourRights, ChildProtection, LegalAidOntario). Do not include a hashtag that implies a guarantee or outcome. Remember: educational only, no legal advice, no fabricated numbers or testimonials.`;
 
-  const resp = await getClient().messages.create({
+  const params: Anthropic.MessageCreateParamsNonStreaming = {
     model,
     max_tokens: 4000,
-    thinking: { type: "disabled" as const },
+    ...(!routed ? { thinking: { type: "disabled" as const } } : {}),
     system: SYSTEM_PROMPT,
     messages: [{ role: "user", content: userPrompt }],
-  });
+  };
+  const resp = routed
+    ? await createOrchestrator(process.env).message(params)
+    : await getClient().messages.create(params);
+  if (routed && resp.stop_reason !== 'end_turn' && resp.stop_reason !== 'stop_sequence') {
+    throw Object.assign(new Error("The content generator did not return a complete draft."), { statusCode: 502 });
+  }
 
   const text = resp.content
     .filter((b) => b.type === "text")

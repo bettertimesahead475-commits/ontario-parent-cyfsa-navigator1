@@ -248,7 +248,7 @@ export async function handleRagQuery(request: Request, env: RagQueryEnv, deps: R
     const systemInstruction = buildSystemInstruction(focusGuidelineFor(focus));
     const promptBody = buildPromptBody(query, history, contextPayload);
 
-    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher);
+    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher, 'general');
     const response = await generate(
       {
         system: systemInstruction,

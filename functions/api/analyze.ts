@@ -32,7 +32,8 @@ function serverAnalysisId(): string {
   return `req_${Date.now()}_${[...bytes].map((x) => (x % 36).toString(36)).join('')}`;
 }
 import { createStagingCreditRpc } from './_staging-credit-rpc';
-import { createCloudflareGenerateFn } from './_analyzer-model-adapter';
+import { createCloudflareGenerateFn, type ModelAdapterEnv } from './_analyzer-model-adapter';
+import { hasOrchestratorKey, useOrchestrator } from '../../shared/perplexity-orchestrator';
 import { DEFAULT_QUICK_MODEL, DEFAULT_FORENSIC_MODEL } from '../../api/services/analyzerModels';
 import {
   runDirectAnalysis,
@@ -90,7 +91,7 @@ export function extractSessionId(raw: unknown): string | null {
   return null;
 }
 
-export interface AnalyzerEnv extends FreeTrialEnv {
+export interface AnalyzerEnv extends FreeTrialEnv, ModelAdapterEnv {
   ANALYZER_ENABLED?: string; // 'true' enables execution; otherwise fails closed with 503
   /** Experimental Forensic reasoning. Only 'adaptive' changes behaviour; unset or any other value keeps the default. */
   ANALYZER_FORENSIC_REASONING?: string;
@@ -310,7 +311,10 @@ export async function handleAnalyzeRequest(
   }
 
   // Verify core platform configuration
-  if (!env.FIREBASE_PROJECT_ID || !env.ANTHROPIC_API_KEY) {
+  const providerReady = useOrchestrator(env)
+    ? hasOrchestratorKey(env) && env.PERPLEXITY_ORCHESTRATOR_ALLOW_CASE_DATA === 'true' && Boolean(env.PERPLEXITY_ORCHESTRATOR_MODEL_MAP)
+    : Boolean(env.ANTHROPIC_API_KEY);
+  if (!env.FIREBASE_PROJECT_ID || !providerReady) {
     return Response.json(
       { error: 'Analyzer service configuration is incomplete.', code: 'CONFIGURATION_ERROR', analyzerReady: false },
       { status: 503, headers: DEFAULT_HEADERS }
