@@ -4532,10 +4532,10 @@ export default function DocumentAnalyzerTab() {
                       </div>
 
                       {COURT_PREP_UI_ENABLED && (
-                        <CourtPrepWorkspace report={selectedReport} documentTitle={selectedReport.documentTitle || "Analysis report"} redact={redactionEnabled} />
+                        <CourtPrepWorkspace report={displayedReport} documentTitle={displayedReport.documentTitle || "Analysis report"} redact={redactionEnabled} />
                       )}
-                      <ParentReportSection report={selectedReport} enabled={PARENT_REPORT_UI_ENABLED} />
-                      {PARENT_QA_UI_ENABLED && <EducationalQa report={selectedReport} />}
+                      <ParentReportSection report={displayedReport} enabled={PARENT_REPORT_UI_ENABLED} />
+                      {PARENT_QA_UI_ENABLED && <EducationalQa report={displayedReport} />}
 
                       {/* Executive File Summary Block */}
                       {displayedReport.fileSummary && (
