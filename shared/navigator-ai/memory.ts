@@ -172,8 +172,7 @@ export function describeMemory(item: MemoryItem, all: readonly MemoryItem[]): st
   return line;
 }
 
-const UUIDISH = () => (globalThis.crypto?.randomUUID ? globalThis.crypto.randomUUID() : `00000000-0000-4000-8000-${Math.random().toString(16).slice(2, 14).padEnd(12, '0')}`);
-export const newMemoryId = UUIDISH;
+export const newMemoryId = (): string => crypto.randomUUID();
 
 /** In-memory store with the same atomic, versioned semantics as the database function. For tests and offline evals. */
 export function createInMemoryMemoryStore(now: () => string = () => new Date().toISOString()): MemoryStore & { all(): MemoryItem[] } {

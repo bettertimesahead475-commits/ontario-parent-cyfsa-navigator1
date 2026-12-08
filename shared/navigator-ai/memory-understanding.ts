@@ -69,14 +69,39 @@ const TITLES = new Set(['mr', 'mrs', 'ms', 'dr', 'st', 'jr', 'sr', 'prof', 'hon'
 const ABBREVIATIONS = new Set(['jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
   's', 'ss', 'r', 'rr', 'no', 'para', 'paras', 'vs', 'v', 'etc', 'approx', 'e.g', 'i.e', 'a.m', 'p.m', 'o.reg', 'reg', 'ont', 'cf']);
 
+/** Sentence ends: a run of . ! ? before space, a closing quote or the end; or a run of newlines. */
+function* sentenceEnds(text: string): Generator<{ at: number; end: number; mark: string }> {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '\n') {
+      let j = i;
+      while (j < text.length && text[j] === '\n') j++;
+      yield { at: i, end: j, mark: '\n' };
+      i = j - 1;
+    } else if ('.!?'.includes(ch)) {
+      let j = i;
+      while (j < text.length && '.!?'.includes(text[j])) j++;
+      if (j === text.length || /[\s"'”’)]/.test(text[j])) yield { at: i, end: j, mark: text.slice(i, j) };
+      i = j - 1;
+    }
+  }
+}
+
+/** The word just before a full stop, e.g. "Dr" or "e.g". */
+function wordBefore(text: string): string {
+  let i = text.length;
+  while (i > 0 && /[A-Za-z.]/.test(text[i - 1])) i--;
+  let w = text.slice(i);
+  while (w && !/[A-Za-z]/.test(w[0])) w = w.slice(1);
+  return w.toLowerCase();
+}
+
 export function sentences(text: string): string[] {
   const out: string[] = [];
   let start = 0;
-  for (const m of text.matchAll(/[.!?]+(?=[\s"'”’)]|$)|\n+/g)) {
-    const at = m.index ?? 0;
-    const end = at + m[0].length;
-    if (m[0] === '.') {
-      const word = /([A-Za-z][A-Za-z.]*)$/.exec(text.slice(start, at))?.[1]?.toLowerCase() ?? '';
+  for (const { at, end, mark } of sentenceEnds(text)) {
+    if (mark === '.') {
+      const word = wordBefore(text.slice(start, at));
       const nextChar = /\S/.exec(text.slice(end))?.[0] ?? '';
       if (TITLES.has(word)) continue;
       if (ABBREVIATIONS.has(word) && !/[A-Z]/.test(nextChar)) continue;
@@ -96,10 +121,10 @@ const AUX_INVERSION = /^(?:is|are|was|were|am|do|does|did|can|could|will|would|s
 const REMEMBER_REQUEST = /^(?:(?:also|and|so|ok(?:ay)?|please|one more thing|hey|oh)[,:]?\s+){0,3}(?:(?:can|could|would|will) you\s+)?(?:please\s+)?(?:remember|note|make a note|keep in mind|save|store|log|don['’]t forget|do not forget)(?:\s+(?:that|this|of this))?[,:]?\s+/i;
 const REFUSAL = /\b(?:don['’]t|do not|never|no need to|not|stop|please don['’]t)\s+(?:please\s+)?(?:remember|save|store|note|record|keep)\b|\b(?:off the record|between us|don['’]t write (?:this|that) down)\b/i;
 const FORGET = /^(?:(?:also|and|so|ok(?:ay)?|please)[,:]?\s+){0,2}(?:can you\s+|could you\s+|please\s+)?(?:forget|delete|remove|erase|drop)\s+(?:that|the (?:note|part) (?:about|that)|what i said about|about|my note about)\s+(.{3,200})$/i;
-const HYPOTHETICAL = /^(?:(?:and|but|so|also)\s+)?(?:if|what if|suppose|supposing|let['’]s say|say that|imagine|hypothetically|assuming|in case|even if|what would happen if|would it matter if)\b|\bhypothetical(?:ly)?\b|\b(?:if|whether)\b/i;
+const HYPOTHETICAL = /(?:^(?:(?:and|but|so|also)\s+)?(?:if|what if|suppose|supposing|let['’]s say|say that|imagine|hypothetically|assuming|in case|even if|what would happen if|would it matter if)\b)|(?:\bhypothetical(?:ly)?\b)|(?:\b(?:if|whether)\b)/i;
 const UNCERTAIN_QUESTION = /\b(?:not sure (?:if|whether|when|what|that)|i wonder|i don['’]t know (?:if|whether|when|what)|do you know (?:if|whether|when)|can you (?:tell|check) (?:me )?(?:if|whether|when))\b/i;
 const BELIEF = /\b(?:i think|i believe|i guess|i assume|i suppose|probably|maybe|perhaps|might be|i['’]m (?:pretty|fairly|almost) sure|i['’]m not (?:100% |totally |completely )?sure|if i remember (?:right|correctly)|around|roughly|sometime|or so|i heard|apparently)\b/i;
-const CORRECTION = /^(?:(?:oh|um|uh)[,]?\s+)?(?:actually|sorry|correction|oops|wait|no[,]|my mistake|i meant|i mean|scratch that|to correct|update)\b|\b(?:changed|moved|rescheduled|postponed|adjourned|pushed(?: back)?|switched|bumped)\b[^.?!]{0,40}\bto\b|\bnot (?:on |the )?(?:\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\binstead\b|\bnow (?:on|is|at)\b|\bno longer\b/i;
+const CORRECTION = /(?:^(?:(?:oh|um|uh)[,]?\s+)?(?:actually|sorry|correction|oops|wait|no[,]|my mistake|i meant|i mean|scratch that|to correct|update)\b)|\b(?:changed|moved|rescheduled|postponed|adjourned|pushed(?: back)?|switched|bumped)\b[^.?!]{0,40}\bto\b|\bnot (?:on |the )?(?:\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)|\binstead\b|\bnow (?:on|is|at)\b|\bno longer\b|\bisn['’]t (?:on )?(?:\d|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)/i;
 const REPORTER = '(?:the |my |our |a |an )?(?:cas|children[’\']?s aid(?: society)?|society|agency|ccas|fcas|worker|caseworker|case worker|cas worker|family service worker|supervisor|police|officer|other parent|father|mother|dad|mom|ex(?:-partner| partner| husband| wife)?|school|teacher|principal|doctor|nurse|foster parent|report|affidavit|application|plan of care|notes|judge|court|they|she|he)';
 const REPORTED = new RegExp(`^(?:(?:and|but|so|also)\\s+)?(${REPORTER})\\b[^.?!]{0,40}?\\b(?:says?|said|claims?|claimed|alleges?|alleged|states?|stated|wrote|writes|reported|reports|accused me of|accuses me of|thinks|believes|told (?:the court|them|me)|is saying|are saying|insists?|suggests?|suggested)\\b`, 'i');
 const DISPUTE = /\b(?:not true|isn['’]t true|untrue|false|a lie|lying|lies|i deny|i denied|i never|i did not|i didn['’]t|that['’]s wrong|which is wrong|incorrect|i dispute|i disagree|made up|exaggerat\w*)\b/i;
@@ -111,16 +136,22 @@ function normalizeReporter(raw: string): string {
   return r.startsWith('the ') ? r : `the ${r}`;
 }
 
-/** Splits a sentence into clauses at boundaries where the speech act can change. */
+/** Splits a sentence (single-spaced) into clauses at boundaries where the speech act can change. */
 function clausesOf(sentence: string): string[] {
-  const parts = sentence.split(/\s*;\s*|,?\s+but\s+|\s*[—–]\s+|:\s+(?=[A-Z])/i);
+  const parts = sentence.split(/ ?; ?|,? but | ?[—–] |: (?=[A-Z])/i);
   const out: string[] = [];
   for (const part of parts) {
     // "…January 15 and can you tell me what to bring?" — split where a question or a new request begins.
-    const pieces = part.split(/,?\s+(?:and|also|so)\s+(?=(?:what|when|where|who|why|how|which|is|are|do|does|did|can|could|will|would|should|please|remember|don['’]t forget)\b)/i);
+    const pieces = part.split(/,? (?:and|also|so) (?=(?:what|when|where|who|why|how|which|is|are|do|does|did|can|could|will|would|should|please|remember|don['’]t forget)\b)/i);
     for (const p of pieces) if (p.trim()) out.push(p.trim());
   }
   return out;
+}
+
+/** "It's on March 14." → "It's on March 14"; closing quotes after the punctuation go too. */
+function withoutEndPunctuation(text: string): string {
+  const unquoted = trimEndChars(text, `"'”’)`);
+  return '.!?'.includes(unquoted.at(-1) ?? '') ? trimEndChars(unquoted, '.!?') : text;
 }
 
 /** Discourse analysis of one message. Pure and deterministic. */
@@ -149,7 +180,7 @@ export function analyzeMessage(text: string): Clause[] {
       const clauseReport = REPORTED.exec(body) ?? (reported && i > 0 && !/\b(?:i|my)\b/i.test(body.split(/\s+/).slice(0, 2).join(' ')) ? reported : null);
       out.push({
         index: out.length,
-        text: forget ? forget[1].replace(/[.!?]+$/, '').trim() : body.replace(/[.!?]+["'”’)]*$/, '').trim(),
+        text: forget ? trimEndChars(forget[1], '.!?').trim() : withoutEndPunctuation(body).trim(),
         act,
         explicit: Boolean(request),
         belief: BELIEF.test(body),
@@ -216,6 +247,20 @@ export function datesIn(text: string): ParsedDate[] {
   return [...text.matchAll(DATE_RE())].map((m) => parseDate(m[0]));
 }
 
+/** Dates with their position in the text. */
+export function dateMentions(text: string): Array<ParsedDate & { index: number; length: number }> {
+  return [...text.matchAll(DATE_RE())].map((m) => ({ ...parseDate(m[0]), index: m.index ?? 0, length: m[0].length }));
+}
+
+/** Removes trailing characters in `chars` (linear time, no backtracking). */
+export function trimEndChars(s: string, chars: string): string {
+  let end = s.length;
+  while (end > 0 && chars.includes(s[end - 1])) end--;
+  return s.slice(0, end);
+}
+
+const SPACE = ' \t\n\r';
+
 /** Same calendar day; a date without a year matches the same day with any year. */
 export function sameDate(a: string | null, b: string | null): boolean {
   if (!a || !b) return false;
@@ -266,9 +311,15 @@ const ROLE_KEY = (r: string) => {
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const titleCase = (s: string) => s.replace(/\b[a-z]/g, (c) => c.toUpperCase());
 
+const LEAD_WORD = /^(?:also|and|so|ok|okay|actually|sorry|well|oh|um|uh|correction|update|wait|no)[,:]? /i;
 function cleanClause(text: string): string {
-  return cap(text.replace(/^(?:(?:also|and|so|ok(?:ay)?|actually|sorry|well|oh|um|uh|correction|update|wait|no)[,:]?\s+)+/i, '').replace(/[.!?,;:\s]+$/, '').trim());
+  let t = text;
+  for (let m = LEAD_WORD.exec(t); m; m = LEAD_WORD.exec(t)) t = t.slice(m[0].length);
+  return cap(trimEndChars(t, `.!?,;:${SPACE}`).trim());
 }
+
+const RULED_OUT_BEFORE = /\b(?:not|instead of|from|rather than|no longer|isn['’]t|wasn['’]t|won['’]t be)\s(?:on\s|the\s)?$/;
+const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b/;
 
 function pickDate(text: string): { date: ParsedDate; replaces: string | null } | null {
   const all = [...text.matchAll(DATE_RE())];
@@ -276,8 +327,12 @@ function pickDate(text: string): { date: ParsedDate; replaces: string | null } |
   let chosen: RegExpMatchArray | null = null;
   let replaces: string | null = null;
   for (const m of all) {
-    const before = text.slice(Math.max(0, (m.index ?? 0) - 14), m.index).toLowerCase();
-    if (/\b(?:not|instead of|from|rather than)\s+(?:on\s+|the\s+)?$/.test(before)) replaces = parseDate(m[0]).value ?? replaces;
+    const at = m.index ?? 0;
+    const before = text.slice(Math.max(0, at - 24), at).toLowerCase();
+    const after = text.slice(at + m[0].length, at + m[0].length + 40).toLowerCase();
+    // "not on March 14", "no longer March 14", "my March 14 hearing was cancelled": a date the parent ruled out.
+    const ruledOut = RULED_OUT_BEFORE.test(before) || RULED_OUT_AFTER.test(after);
+    if (ruledOut) replaces = parseDate(m[0]).value ?? replaces;
     else chosen ??= m;
   }
   return chosen ? { date: parseDate(chosen[0]), replaces } : null;
@@ -456,7 +511,7 @@ export function validateModelCandidates(raw: string, message: string, clauses: r
     const clause = typeof r.clause === 'number' ? clauses[r.clause] : undefined;
     const quote = typeof r.quote === 'string' ? r.quote.trim() : '';
     const content = typeof r.content === 'string' ? r.content.replace(/\s+/g, ' ').trim() : '';
-    if (!clause || quote.length < 3 || !msg.includes(norm(quote)) || !norm(clause.text).includes(norm(quote).replace(/[.!?]+$/, ''))) continue;
+    if (!clause || quote.length < 3 || !msg.includes(norm(quote)) || !norm(clause.text).includes(trimEndChars(norm(quote), '.!?'))) continue;
     if (!isMemoryCategory(r.category) || !isMemoryAssertion(r.assertion)) continue;
     if (content.length < 3 || content.length > MAX_MEMORY_CHARS || !grounded(content, quote)) continue;
     if (sanitizeUntrustedText(content).detected) continue;

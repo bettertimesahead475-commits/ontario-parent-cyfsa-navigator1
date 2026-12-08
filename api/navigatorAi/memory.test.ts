@@ -380,6 +380,95 @@ describe('isolation, atomicity and concurrency', () => {
   });
 });
 
+describe('review regressions', () => {
+  const finding = (over: Partial<CaseSnapshot['analyzerFindings'][number]>) => ({ id: 'f1', summary: '', label: 'fact', analysisMode: null, documentId: 'doc-1', pageNumber: null, quote: null, eventDate: null, origin: 'analysis_item', ...over }) as CaseSnapshot['analyzerFindings'][number];
+
+  it('a document date about something else does not support a hearing date', async () => {
+    const s = createInMemoryMemoryStore();
+    const snapshot: CaseSnapshot = { id: CASE_ID, ownerId: UID, documentText: 'The worker made a home visit on March 14, 2027.', analyzerFindings: [finding({ summary: 'Home visit by the worker', eventDate: '2027-03-14' })] };
+    await say(s, 'My next court date is March 14, 2027.', { caseId: CASE_ID, snapshot });
+    expect((await active(s, CASE_ID))[0]).toMatchObject({ verification: 'user_reported', supportingDocumentIds: [] });
+    const hearing: CaseSnapshot = { ...snapshot, analyzerFindings: [finding({ summary: 'Next hearing before the court', eventDate: '2027-03-14' })] };
+    const t = createInMemoryMemoryStore();
+    await say(t, 'My next court date is March 14, 2027.', { caseId: CASE_ID, snapshot: hearing });
+    expect((await active(t, CASE_ID))[0]).toMatchObject({ verification: 'document_supported', supportingDocumentIds: ['doc-1'] });
+  });
+
+  it('a date the parent rules out is never saved as the date', async () => {
+    for (const text of ['My hearing is no longer on March 14.', 'My court date isn\'t March 14 anymore.', 'My March 14 hearing was cancelled.']) {
+      const s = createInMemoryMemoryStore();
+      await say(s, text);
+      expect((await active(s)).filter((i) => i.value?.endsWith('03-14') && i.category === 'court_date'), text).toEqual([]);
+    }
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    await say(s, 'My hearing is no longer on March 14, it is on April 2, 2027.');
+    expect((await active(s)).map((i) => i.value)).toEqual(['2027-04-02']);
+  });
+
+  it('a correction later in the same message replaces the first date', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027. Actually it is March 21, 2027, not March 14.');
+    const now = await active(s);
+    expect(now.map((i) => i.value)).toEqual(['2027-03-21']);
+    expect(now[0].conflictsWith).toEqual([]);
+  });
+
+  it('two different dates in one message without a correction are a conflict', async () => {
+    const s = createInMemoryMemoryStore();
+    const r = await say(s, 'My next court date is March 14, 2027. My next court date is March 21, 2027.');
+    const now = await active(s);
+    expect(now).toHaveLength(2);
+    expect(now[0].conflictsWith).toEqual([now[1].id]);
+    expect(now[1].conflictsWith).toEqual([now[0].id]);
+    expect(r.clarify.some((c) => /Ask which is correct/.test(c))).toBe(true);
+  });
+
+  it('correcting to a date already noted settles the conflict', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    await say(s, 'My next court date is March 21, 2027.');
+    expect(await active(s)).toHaveLength(2);
+    await say(s, 'Sorry, it is March 21, 2027, not March 14.');
+    const now = await active(s);
+    expect(now.map((i) => [i.value, i.conflictsWith.length, i.verification])).toEqual([['2027-03-21', 0, 'user_confirmed']]);
+  });
+
+  it('editing one side of a conflict to a third date keeps the conflict', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    await say(s, 'My next court date is March 21, 2027.');
+    const [a, b] = await active(s);
+    await s.apply(UID, null, editOps(await s.list(UID, null, { includeHistory: true }), a.id, { content: 'Next court date: March 28, 2027' })!.ops);
+    const now = await active(s);
+    const edited = now.find((i) => i.value === '2027-03-28')!;
+    const other = now.find((i) => i.id === b.id)!;
+    expect(edited.conflictsWith).toEqual([b.id]);
+    expect(other.conflictsWith).toEqual([edited.id]);
+  });
+
+  it('editing one side of a conflict to agree with the other settles it', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    await say(s, 'My next court date is March 21, 2027.');
+    const [a] = await active(s);
+    await s.apply(UID, null, editOps(await s.list(UID, null, { includeHistory: true }), a.id, { content: 'Next court date: March 21, 2027' })!.ops);
+    expect((await active(s)).map((i) => [i.value, i.conflictsWith.length])).toEqual([['2027-03-21', 0]]);
+  });
+
+  it('a correction is accepted when memory is full', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    await seed(s, UID, null, ...Array.from({ length: MAX_MEMORY_ITEMS - 1 }, (_, i) => ({ content: `note number ${i}` })));
+    await say(s, 'Actually my next court date is March 21, 2027, not March 14.');
+    const now = await active(s);
+    expect(now).toHaveLength(MAX_MEMORY_ITEMS);
+    expect(now.filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
+    await say(s, 'My lawyer is Dana Smith.');
+    expect(await active(s)).toHaveLength(MAX_MEMORY_ITEMS);
+  });
+});
+
 describe('long histories', () => {
   it('a 150-message history stays bounded, keeps the latest values and keeps conflicts in the prompt', async () => {
     const s = createInMemoryMemoryStore();

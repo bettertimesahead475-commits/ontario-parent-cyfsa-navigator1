@@ -11,7 +11,7 @@ import {
   CONSEQUENTIAL_CATEGORIES, MAX_MEMORY_ITEMS, newMemoryId, normalizeMemoryContent,
   type MemoryCategory, type MemoryItem, type MemoryOp, type NewMemory,
 } from './memory';
-import { datesIn, sameDate, type MemoryCandidate, type Understanding } from './memory-understanding';
+import { dateMentions, datesIn, sameDate, type MemoryCandidate, type Understanding } from './memory-understanding';
 
 export interface ReconcileContext {
   sessionId: string | null;
@@ -43,17 +43,28 @@ function overlap(a: string, b: string): number {
   return tb.filter((t) => ta.has(t)).length / Math.max(ta.size, new Set(tb).size);
 }
 
+/** Words that must appear near a date in a document for it to support a note of this kind (a home visit on the same day does not support a hearing date). */
+const SUPPORT_CONTEXT: Partial<Record<MemoryCategory, RegExp>> = {
+  court_date: /\b(?:court|hearing|appear|appearance|trial|conference|motion|adjourned|adjournment|returnable|return date|judge|justice)\b/i,
+  deadline: /\b(?:file|filed|filing|serve|served|service|due|deadline|respond|response|answer|submit)\b/i,
+};
+const CONTEXT_WINDOW = 120;
+
 /** Case documents that independently state the same date or name. Only the parent's own case is ever passed in. */
 export function documentSupport(c: Pick<MemoryCandidate, 'value' | 'content' | 'slot' | 'category'>, snapshot: CaseSnapshot | null | undefined): string[] {
   if (!snapshot || !c.value) return [];
   const isDate = /^(?:\d{4}|-)-?\d{2}-\d{2}$/.test(c.value) || /^--\d{2}-\d{2}$/.test(c.value);
+  const context = SUPPORT_CONTEXT[c.category];
   const out = new Set<string>();
   const mentions = (text: string | null | undefined) => {
     if (!text) return false;
-    return isDate ? datesIn(text).some((d) => sameDate(d.value, c.value)) : c.value!.length >= 4 && norm(text).includes(norm(c.value!));
+    if (!isDate) return c.value!.length >= 4 && norm(text).includes(norm(c.value!));
+    return dateMentions(text).some((d) => sameDate(d.value, c.value)
+      && (!context || context.test(text.slice(Math.max(0, d.index - CONTEXT_WINDOW), d.index + d.length + CONTEXT_WINDOW))));
   };
   for (const f of snapshot.analyzerFindings) {
-    if ((isDate && sameDate(f.eventDate, c.value)) || mentions(f.quote) || mentions(f.summary)) out.add(f.documentId ?? snapshot.id);
+    const eventMatch = isDate && sameDate(f.eventDate, c.value) && (!context || context.test(`${f.summary ?? ''} ${f.quote ?? ''}`));
+    if (eventMatch || mentions(f.quote) || mentions(f.summary)) out.add(f.documentId ?? snapshot.id);
   }
   if (!out.size && mentions(snapshot.documentText)) out.add(snapshot.id);
   return [...out].slice(0, 5);
@@ -100,20 +111,40 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
   const clarify: string[] = [];
   const forgotten: MemoryItem[] = [];
   const retired = new Set<string>();
+  // Notes created earlier in this same message take part in every comparison, like stored ones.
+  const pending = new Map<string, NewMemory>();
+  const asItem = (r: NewMemory): MemoryItem => ({ ...r, userId: '', caseId: null, status: 'active', supersededBy: null, version: 0, createdAt: '', updatedAt: '\uffff' });
   const patches = new Map<string, Extract<MemoryOp, { op: 'patch' }>>();
   const patch = (item: MemoryItem, set: Extract<MemoryOp, { op: 'patch' }>['set']) => {
+    const rec = pending.get(item.id);
+    if (rec) { Object.assign(rec, set); return; }
     const cur = patches.get(item.id);
     if (cur) cur.set = { ...cur.set, ...set };
     else { const p = { op: 'patch' as const, id: item.id, version: item.version, set }; patches.set(item.id, p); ops.push(p); }
   };
+  const insert = (record: NewMemory) => { ops.push({ op: 'insert', record }); saved.push(record); pending.set(record.id, record); };
+  /** A note from this message that is replaced before it is ever stored is simply not inserted. */
+  const drop = (id: string, by: string | null) => {
+    const rec = pending.get(id)!;
+    pending.delete(id);
+    ops.splice(ops.findIndex((o) => o.op === 'insert' && o.record === rec), 1);
+    saved.splice(saved.indexOf(rec), 1);
+    for (let k = ops.length - 1; k >= 0; k--) {
+      const o = ops[k];
+      if (o.op === 'supersede' && o.by === id) { if (by) ops[k] = { ...o, by }; else { ops.splice(k, 1); retired.delete(o.id); } }
+    }
+    for (const r of pending.values()) if (r.conflictsWith.includes(id)) Object.assign(r, { conflictsWith: r.conflictsWith.filter((x) => x !== id) });
+    for (const p of patches.values()) if (p.set.conflictsWith?.includes(id)) p.set = { ...p.set, conflictsWith: p.set.conflictsWith.filter((x) => x !== id) };
+  };
   const retire = (item: MemoryItem, op: 'supersede' | 'retract', by?: string) => {
     if (retired.has(item.id)) return;
     retired.add(item.id);
+    if (pending.has(item.id)) { drop(item.id, op === 'supersede' ? by! : null); return; }
     const p = patches.get(item.id);
     if (p) { ops.splice(ops.indexOf(p), 1); patches.delete(item.id); }
     ops.push(op === 'supersede' ? { op, id: item.id, version: item.version, by: by! } : { op, id: item.id, version: item.version });
   };
-  const live = () => active.filter((i) => !retired.has(i.id));
+  const live = () => [...active.filter((i) => !retired.has(i.id)), ...[...pending.values()].map(asItem)];
 
   for (const phrase of understanding.forget) {
     for (const item of live()) {
@@ -133,41 +164,56 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
 
     if (c.assertion === 'question') {
       const known = current.some((i) => i.category === c.category && sameValue(i.value, c.value));
-      if (!known && room > 0) { const r = recordFrom(c, ctx); ops.push({ op: 'insert', record: r }); saved.push(r); room--; }
+      if (!known && room > 0) { insert(recordFrom(c, ctx)); room--; }
       continue;
     }
 
     const duplicate = current.find((i) => i.assertion !== 'question' && ((c.slot && i.slot === c.slot && sameValue(i.value, c.value)) || norm(i.content) === norm(c.content)));
     if (duplicate) {
+      // "Actually it's March 21, not March 14" when March 21 is already noted: the other value is retired.
+      if (c.correction || c.replaces) {
+        const stale = current.filter((i) => i.id !== duplicate.id && i.slot && i.slot === duplicate.slot && i.assertion !== 'question' && !sameValue(i.value, duplicate.value)
+          && (sameValue(i.value, c.replaces) || duplicate.conflictsWith.includes(i.id) || i.conflictsWith.includes(duplicate.id)));
+        for (const old of stale) retire(old, 'supersede', duplicate.id);
+        if (stale.length) {
+          patch(duplicate, {
+            conflictsWith: duplicate.conflictsWith.filter((x) => !stale.some((o) => o.id === x)),
+            ...(c.needsConfirmation || duplicate.verification === 'document_supported' ? {} : { verification: 'user_confirmed' as const }),
+            confidence: Math.max(duplicate.confidence, c.confidence),
+          });
+        }
+      }
       // Saying it again settles a detail that was waiting for confirmation (but not one heard only by voice again).
       const support = documentSupport(c, ctx.caseSnapshot);
       if (support.length && duplicate.verification !== 'document_supported') patch(duplicate, { verification: 'document_supported', supportingDocumentIds: support, confidence: Math.max(duplicate.confidence, 0.9) });
       else if (duplicate.verification === 'needs_confirmation' && !c.needsConfirmation) patch(duplicate, { verification: 'user_confirmed', confidence: Math.max(duplicate.confidence, c.confidence) });
       continue;
     }
-    if (room <= 0) continue;
+
+    const sameSlot = c.slot ? current.filter((i) => i.slot === c.slot && i.assertion !== 'question') : [];
+    const corrected = c.correction || sameSlot.some((i) => sameValue(i.value, c.replaces));
+    const replacing = sameSlot.length > 0 && (corrected || !consequential);
+    // A replacement does not add a note, so it is still accepted when memory is full.
+    if (room <= 0 && !replacing) continue;
 
     const record = recordFrom(c, ctx);
-    const sameSlot = c.slot ? current.filter((i) => i.slot === c.slot && i.assertion !== 'question') : [];
     const answeredQuestions = current.filter((i) => i.assertion === 'question' && i.category === c.category && sameValue(i.value, c.value));
-    const corrected = c.correction || sameSlot.some((i) => sameValue(i.value, c.replaces));
 
-    if (sameSlot.length && consequential && !corrected) {
+    if (!replacing && sameSlot.length) {
       const withConflict = { ...record, verification: record.verification === 'document_supported' ? record.verification : 'needs_confirmation' as const, conflictsWith: sameSlot.map((i) => i.id) };
-      ops.push({ op: 'insert', record: withConflict });
-      saved.push(withConflict);
+      insert(withConflict);
       for (const old of sameSlot) patch(old, { conflictsWith: [...new Set([...old.conflictsWith, withConflict.id])] });
       clarify.push(`The parent just said "${withConflict.content}", but an earlier note says ${sameSlot.map((i) => `"${i.content}"`).join(' and ')}. Ask which is correct before relying on either.`);
     } else {
       const replaced = sameSlot[0] ?? null;
-      const next = replaced ? { ...record, supersedes: replaced.id } : record;
-      ops.push({ op: 'insert', record: next });
-      saved.push(next);
+      const supersedes = replaced ? (pending.has(replaced.id) ? replaced.supersedes : replaced.id) : null;
+      const next = { ...record, supersedes };
+      insert(next);
       for (const old of sameSlot) retire(old, 'supersede', next.id);
       if (consequential && next.verification === 'needs_confirmation') clarify.push(`The parent's detail "${next.content}" is uncertain${c.quote ? ` (their words: "${c.quote}")` : ''}. Before relying on it, briefly confirm it with them.`);
     }
     for (const q of answeredQuestions) retire(q, 'supersede', record.id);
-    room--;
+    if (!replacing) room--;
   }
   return { ops, saved, clarify, forgotten };
 }
@@ -212,12 +258,23 @@ export function editOps(all: readonly MemoryItem[], id: string, change: { conten
     verification: 'user_confirmed', source: 'user_edited', sourceQuote: item.sourceQuote, sourceSessionId: item.sourceSessionId,
     sourceMessageId: item.sourceMessageId, supportingDocumentIds: [], supersedes: item.id, conflictsWith: [],
   };
+  const stillConflicting: string[] = [];
   const ops: MemoryOp[] = [{ op: 'insert', record }, { op: 'supersede', id: item.id, version: item.version, by: record.id }];
   for (const other of all) {
-    if (other.status === 'active' && other.id !== id && (item.conflictsWith.includes(other.id) || other.conflictsWith.includes(id))) {
-      ops.push({ op: 'patch', id: other.id, version: other.version, set: { conflictsWith: other.conflictsWith.filter((x) => x !== id) } });
+    if (other.status !== 'active' || other.id === id || !(item.conflictsWith.includes(other.id) || other.conflictsWith.includes(id))) continue;
+    const rest = other.conflictsWith.filter((x) => x !== id);
+    if (other.slot && other.slot === item.slot && sameValue(other.value, value)) {
+      // The edit agrees with the other note: the dispute is settled.
+      ops.push({ op: 'supersede', id: other.id, version: other.version, by: record.id });
+    } else if (other.slot && other.slot === item.slot && CONSEQUENTIAL_CATEGORIES.has(record.category)) {
+      // Still a different value for the same detail: the dispute moves to the edited version.
+      stillConflicting.push(other.id);
+      ops.push({ op: 'patch', id: other.id, version: other.version, set: { conflictsWith: [...rest, record.id] } });
+    } else {
+      ops.push({ op: 'patch', id: other.id, version: other.version, set: { conflictsWith: rest } });
     }
   }
+  if (stillConflicting.length) Object.assign(record, { conflictsWith: stillConflicting });
   return { ops, record };
 }
 

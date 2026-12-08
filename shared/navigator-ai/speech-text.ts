@@ -33,7 +33,7 @@ export function toSpeechText(markdown: string): string {
     .replace(/^[ \t]*\d{1,3}\.[ \t]+/gm, '')
     .replace(/\[reference removed: not in the verified sources\]/g, '');
   for (const [re, rep] of SPOKEN) s = s.replace(re, rep);
-  return s.replace(/[ \t]+/g, ' ').replace(/([.!?:;,…]?)[ \t]*(?:\n[ \t]*)+/g, (_m, p: string) => (p ? `${p} ` : '. ')).trim();
+  return s.replace(/[ \t]+/g, ' ').replace(/ ?\n ?/g, '\n').replace(/([.!?:;,…]?)\n+/g, (_m, p: string) => (p ? `${p} ` : '. ')).trim();
 }
 
 /** Splits text into sentence-sized chunks so speech can start before the whole answer has arrived. */
