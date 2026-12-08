@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { lazy, Suspense, useState, useEffect, useRef } from "react";
+import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Link, Route, Switch, useLocation, Redirect } from "wouter";
 import { PUBLISHED_LEARN_ARTICLES } from "./data/learnArticles";
 import AnalyticsConsentBanner from "./components/AnalyticsConsentBanner";
@@ -105,7 +105,8 @@ export default function App() {
   const [desktopGroup, setDesktopGroup] = useState<string | null>(null);
   const [mobileGroup, setMobileGroup] = useState<string | null>(null);
   const desktopNavRef = useRef<HTMLElement>(null);
-  const mobilePanelRef = useRef<HTMLDivElement>(null);
+  const desktopPanelRef = useRef<HTMLDivElement>(null);
+  const mobilePanelRef = useRef<HTMLElement>(null);
   const mobileToggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -114,11 +115,24 @@ export default function App() {
     setMobileGroup(null);
   }, [location]);
 
+  useLayoutEffect(() => {
+    const panel = desktopPanelRef.current;
+    if (!panel) return;
+
+    const bounds = panel.getBoundingClientRect();
+    const overflow = Math.max(0, bounds.right + 8 - document.documentElement.clientWidth);
+    panel.style.marginLeft = `-${overflow}px`;
+    panel.style.maxHeight = `${Math.max(0, window.innerHeight - bounds.top - 8)}px`;
+  }, [desktopGroup]);
+
   useEffect(() => {
+    if (desktopGroup === null && !mobileMenuOpen) return;
+
     const dismissOutside = (event: PointerEvent) => {
       const target = event.target;
       if (!(target instanceof Node)) return;
-      if (!desktopNavRef.current?.contains(target)) setDesktopGroup(null);
+      const group = desktopPanelRef.current?.parentElement;
+      if (!group?.contains(target)) setDesktopGroup(null);
       if (!mobilePanelRef.current?.contains(target) && !mobileToggleRef.current?.contains(target)) {
         setMobileMenuOpen(false);
         setMobileGroup(null);
@@ -140,19 +154,20 @@ export default function App() {
         trigger?.focus();
       }
     };
-    const breakpoint = window.matchMedia("(min-width: 768px)");
-    const dismissResize = () => {
+    const dismissMenus = () => {
       setDesktopGroup(null);
       setMobileMenuOpen(false);
       setMobileGroup(null);
     };
     document.addEventListener("pointerdown", dismissOutside);
     document.addEventListener("keydown", dismissEscape);
-    breakpoint.addEventListener("change", dismissResize);
+    window.addEventListener("resize", dismissMenus);
+    window.addEventListener("popstate", dismissMenus);
     return () => {
       document.removeEventListener("pointerdown", dismissOutside);
       document.removeEventListener("keydown", dismissEscape);
-      breakpoint.removeEventListener("change", dismissResize);
+      window.removeEventListener("resize", dismissMenus);
+      window.removeEventListener("popstate", dismissMenus);
     };
   }, [desktopGroup, mobileMenuOpen]);
   const [signingOut, setSigningOut] = useState(false);
@@ -343,11 +358,11 @@ export default function App() {
 
         {/* Mobile Navigation Drawer Dropdown */}
         {mobileMenuOpen && (
-          <div ref={mobilePanelRef} className="md:hidden bg-white border-t border-slate-200 py-3 px-4 space-y-1.5 shadow-md max-h-[calc(100dvh-5rem)] overflow-y-auto" id="mobile-nav-panel">
+          <nav ref={mobilePanelRef} aria-label="Mobile navigation" className="md:hidden bg-white border-t border-slate-200 py-3 px-4 space-y-1.5 shadow-md max-h-[calc(100dvh-5rem)] overflow-y-auto" id="mobile-nav-panel">
             {navGroups.map(group => {
               const active = location === group.path || group.children.some(child => child.path === location);
               return group.children.length === 0 ? (
-                <Link key={group.name} href={group.path} onClick={() => setMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold ${active ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50 border border-slate-100"}`}>
+                <Link key={group.name} href={group.path} aria-current={location === group.path ? "page" : undefined} onClick={() => { setMobileMenuOpen(false); setMobileGroup(null); }} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold ${active ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50 border border-slate-100"}`}>
                   {group.icon}<span>{group.name}</span>
                 </Link>
               ) : (
@@ -355,7 +370,7 @@ export default function App() {
                   <button type="button" aria-expanded={mobileGroup === group.name} onClick={() => setMobileGroup(mobileGroup === group.name ? null : group.name)} className="w-full text-left cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-brand-600">{group.name}</button>
                   {mobileGroup === group.name && <div className="px-2 pb-2 space-y-1">
                     {group.children.map(child => (
-                      <Link key={child.path} href={child.path} onClick={() => setMobileMenuOpen(false)} className={`block rounded-lg px-3 py-2 text-xs ${location === child.path ? "bg-brand-100 text-brand-900 font-bold" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</Link>
+                      <Link key={child.path} href={child.path} aria-current={location === child.path ? "page" : undefined} onClick={() => { setMobileMenuOpen(false); setMobileGroup(null); }} className={`block rounded-lg px-3 py-2 text-xs ${location === child.path ? "bg-brand-100 text-brand-900 font-bold" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</Link>
                     ))}
                   </div>}
                 </div>
@@ -386,7 +401,7 @@ export default function App() {
                 <span>{signingOut ? "Signing out..." : `Sign Out${firebaseUser.email ? ` (${firebaseUser.email})` : ""}`}</span>
               </button>
             )}
-          </div>
+          </nav>
         )}
       </header>
 
@@ -404,13 +419,13 @@ export default function App() {
             {navGroups.map(group => {
               const active = location === group.path || group.children.some(child => child.path === location);
               return group.children.length === 0 ? (
-                <Link key={group.name} href={group.path} onClick={() => setDesktopGroup(null)}>
+                <Link key={group.name} href={group.path} aria-current={location === group.path ? "page" : undefined} onClick={() => setDesktopGroup(null)}>
                   <div className={`px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name}</div>
                 </Link>
               ) : (
                 <div key={group.name} className="relative group rounded-lg">
                   <button type="button" data-nav-group={group.name} aria-expanded={desktopGroup === group.name} onClick={() => setDesktopGroup(desktopGroup === group.name ? null : group.name)} className={`list-none cursor-pointer select-none px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name} <span aria-hidden="true">⌄</span></button>
-                  {desktopGroup === group.name && <div className="absolute top-full left-0 z-[60] mt-1 min-w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+                  {desktopGroup === group.name && <div ref={desktopPanelRef} className="absolute top-full left-0 z-[60] mt-1 w-56 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
                     {group.children.map(child => (
                       <Link key={child.path} href={child.path} onClick={() => setDesktopGroup(null)} aria-current={location === child.path ? "page" : undefined}>
                         <div className={`rounded-lg px-3 py-2 text-xs font-semibold ${location === child.path ? "bg-brand-100 text-brand-900" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</div>
