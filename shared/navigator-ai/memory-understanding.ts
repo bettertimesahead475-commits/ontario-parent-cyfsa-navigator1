@@ -321,6 +321,9 @@ function cleanClause(text: string): string {
 const RULED_OUT_BEFORE = /\b(?:not|instead of|from|rather than|no longer|isn['’]t|wasn['’]t|won['’]t be)\s(?:on\s|the\s)?$/;
 const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b/;
 
+// "My March 21 hearing was moved up from March 14": the first date is the new one.
+const MOVED_FROM_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:moved|adjourned|rescheduled|postponed)(?: up| back| forward| ahead)? from\b/;
+
 function pickDate(text: string): { date: ParsedDate; replaces: string | null } | null {
   const all = [...text.matchAll(DATE_RE())];
   if (!all.length) return null;
@@ -331,7 +334,7 @@ function pickDate(text: string): { date: ParsedDate; replaces: string | null } |
     const before = text.slice(Math.max(0, at - 24), at).toLowerCase();
     const after = text.slice(at + m[0].length, at + m[0].length + 40).toLowerCase();
     // "not on March 14", "no longer March 14", "my March 14 hearing was cancelled": a date the parent ruled out.
-    const ruledOut = RULED_OUT_BEFORE.test(before) || RULED_OUT_AFTER.test(after);
+    const ruledOut = RULED_OUT_BEFORE.test(before) || (RULED_OUT_AFTER.test(after) && !MOVED_FROM_AFTER.test(after));
     if (ruledOut) replaces = parseDate(m[0]).value ?? replaces;
     else chosen ??= m;
   }
