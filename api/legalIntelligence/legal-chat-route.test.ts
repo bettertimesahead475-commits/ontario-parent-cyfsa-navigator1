@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import golden from '../../shared/legal-intelligence/fixtures/retrieval.golden.json';
 import type { SectionRow } from '../../shared/legal-intelligence/retrieval';
 import type { D1PreparedLike, D1Like } from '../../shared/legal-intelligence/d1-kb';
-import { legalModelForAnalyzer, loadLegalKnowledgeBase, onRequest, onRequestPost, REVIEWED_CORPUS_VERSION } from '../../functions/api/v2/legal-chat';
+import { legalModelForAnalyzer, loadLegalKnowledgeBase, onRequest, onRequestPost, REVIEWED_CORPUS_VERSION, EXPANDED_REVIEWED_CORPUS_VERSION } from '../../functions/api/v2/legal-chat';
+import { handleLegalChat } from '../../shared/legal-intelligence/chat-service';
 import { ANALYZER_MODELS } from '../../api/services/analyzerModels';
 
 const post = (env: Record<string, string | undefined>, headers: Record<string, string> = {}) =>
@@ -86,6 +87,96 @@ describe('loadLegalKnowledgeBase (LEGAL_KB_DB)', () => {
     expect(await loadLegalKnowledgeBase({ ...env, LEGAL_CHAT_VERIFIED_CORPUS_VERSION: 'unreviewed' })).toBeNull();
     db.exec("UPDATE sections SET text = 'changed' WHERE section_number = '88'");
     expect(await loadLegalKnowledgeBase(env)).toBeNull();
+  });
+
+  function seed(file: string) {
+    db.exec(fs.readFileSync(new URL(`../../d1/legal-kb/${file}`, import.meta.url), 'utf8'));
+  }
+
+  const expanded = () => ({ LEGAL_KB_DB: asD1(db), LEGAL_CHAT_VERIFIED_CORPUS_VERSION: EXPANDED_REVIEWED_CORPUS_VERSION });
+
+  it('requires exact opt-in and all sixteen vetted rows; excludes document-only authorities', async () => {
+    seed('seed-on-cyfsa-part-v-starter-2026-12-06.sql');
+    seed('seed-on-case-review-supplement-2026-12-07.sql');
+    seed('seed-ca-charter-scc-child-protection-2026-12-07.sql');
+    expect(await loadLegalKnowledgeBase(expanded())).toBeNull();
+    seed('seed-on-parent-launch-support-2026-12-08.sql');
+    seed('seed-on-parent-launch-support-2026-12-08.sql');
+    db.exec("UPDATE sections SET keywords_json = 'malformed' WHERE corpus_version = 'on-case-review-supplement-2026-12-07'");
+    const kb = await loadLegalKnowledgeBase(expanded());
+    expect(kb?.rows.map((row) => row.section_number)).toEqual([
+      '79', '88', '89', '90', '94', '101', '102', '78', '87(8)', '93', '96', '97', '98', '100', '105', 'Rule 33(6)',
+    ]);
+    const old = await loadLegalKnowledgeBase({ ...expanded(), LEGAL_CHAT_VERIFIED_CORPUS_VERSION: REVIEWED_CORPUS_VERSION });
+    expect(old?.rows).toHaveLength(7);
+    expect(await loadLegalKnowledgeBase({ ...expanded(), LEGAL_CHAT_VERIFIED_CORPUS_VERSION: 'on-parent-launch-support' })).toBeNull();
+  });
+
+  it.each([
+    "DELETE FROM sections WHERE authority_id = 'on_cyfsa_part_v_parent_launch' AND section_number = '93'",
+    "UPDATE sections SET text = 'lookalike text' WHERE section_number = 'Rule 33(6)'",
+    "UPDATE sections SET content_hash = 'wrong' WHERE section_number = 'Rule 33(6)'",
+    "UPDATE sections SET source_url = 'https://example.test' WHERE section_number = 'Rule 33(6)'",
+    "UPDATE sections SET section_id = 'wrong' WHERE section_number = 'Rule 33(6)'",
+    "UPDATE sections SET corpus_version = 'wrong' WHERE section_number = 'Rule 33(6)'",
+    "UPDATE sections SET effective_date = '2026-07-01' WHERE section_number = 'Rule 33(6)'",
+    "UPDATE sections SET consolidation_date = '2026-07-01' WHERE section_number = 'Rule 33(6)'",
+    "UPDATE authorities SET verification_status = 'unverified' WHERE id = 'on_flr_114_99_parent_launch'",
+    "UPDATE sections SET superseded_date = '2026-12-08' WHERE section_number = 'Rule 33(6)'",
+    "UPDATE sections SET keywords_json = '[\"different\"]' WHERE section_number = 'Rule 33(6)'",
+    "UPDATE authorities SET citation = 'looks official' WHERE id = 'on_flr_114_99_parent_launch'",
+  ])('fails closed after corpus corruption: %s', async (sql) => {
+    seed('seed-on-cyfsa-part-v-starter-2026-12-06.sql');
+    seed('seed-on-parent-launch-support-2026-12-08.sql');
+    db.exec(sql);
+    expect(await loadLegalKnowledgeBase(expanded())).toBeNull();
+    expect((await loadLegalKnowledgeBase({ ...expanded(), LEGAL_CHAT_VERIFIED_CORPUS_VERSION: REVIEWED_CORPUS_VERSION }))?.rows).toHaveLength(7);
+  });
+
+  it('answers synthetic parent questions with the correct source labels and no case or paid model', async () => {
+    seed('seed-on-cyfsa-part-v-starter-2026-12-06.sql');
+    seed('seed-on-parent-launch-support-2026-12-08.sql');
+    const kb = (await loadLegalKnowledgeBase(expanded()))!;
+    const answer = (query: string, event_date?: string) => handleLegalChat({ uid: 'synthetic' }, { query, event_date }, {
+      ...kb, today: '2026-12-08', reviewedSourcesOnly: true,
+      model: async () => { throw new Error('must never call model'); },
+      cases: { getCase: async () => { throw new Error('must not load a case'); } },
+      store: {
+        getSession: async () => null,
+        createSession: async () => ({ id: 'local-test', caseId: null, userId: 'synthetic' }),
+        appendMessage: async () => {},
+        recordUsage: async () => {},
+      },
+    });
+    expect((await answer('Does hearsay count as admissible evidence?')).body.analysis).toMatchObject({
+      citations: [{ section_number: '93', source_url: 'https://www.ontario.ca/laws/statute/17c14', effective_date: null }],
+      parent_friendly_view: { key_points: [expect.stringContaining('Admission does not establish accuracy')] },
+    });
+    expect((await answer('Can I post on social media? Is there a publication ban?')).body.analysis).toMatchObject({
+      citations: [{ section_number: '87(8)' }],
+    });
+    expect((await answer('What does subsection 98(2) say?')).body.analysis).toMatchObject({
+      citations: [{ section_number: '98' }],
+    });
+    const rule = await answer('What kind of evidence does Rule 33(6) require?');
+    expect(rule.body).toMatchObject({
+      analysis: {
+        citations: [{
+          section_number: 'Rule 33(6)', authority_name: 'Family Law Rules', source_url: 'https://www.ontario.ca/laws/regulation/990114',
+          effective_date: null, historical_note: expect.stringContaining('not the provision'),
+        }],
+        parent_friendly_view: { key_points: [expect.stringMatching(/^Family Law Rules r\. 33\(6\):/)] },
+      },
+      narrative: { status: 'not_requested' },
+    });
+    for (const result of [
+      await answer('Rule 33(6.1): is it affidavit evidence?'),
+      await answer('How did Rule 33(6) apply on 2026-09-17?'),
+      await answer('How did Rule 33(6) apply on September 1, 2026?'),
+      await answer('How did Rule 33(6) apply?', '2026-09-17'),
+      await answer('Does Charter section 7 apply?'),
+      await answer('What is the weather?'),
+    ]) expect(result.body.analysis).toMatchObject({ citations: [], parent_friendly_view: { key_points: [] } });
   });
 
   it('loads every section and authority citation from a seeded database', async () => {
