@@ -456,6 +456,49 @@ describe('review regressions', () => {
     expect((await active(s)).map((i) => [i.value, i.conflictsWith.length])).toEqual([['2027-03-21', 0]]);
   });
 
+  it('a date corrected twice in one message saves only the last one, with inserts before the supersedes that name them', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    const r = await say(s, 'Actually my next court date is March 21, 2027. Sorry, my next court date is March 28, 2027.');
+    const inserted = new Set<string>();
+    for (const op of r.ops) {
+      if (op.op === 'insert') inserted.add(op.record.id);
+      if (op.op === 'supersede' && r.ops.some((o) => o.op === 'insert' && o.record.id === op.by)) expect(inserted.has(op.by)).toBe(true);
+    }
+    expect((await active(s)).map((i) => i.value)).toEqual(['2027-03-28']);
+  });
+
+  it('undoing the message that settled a conflict brings the conflict back', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.', { messageId: 'm1' });
+    await say(s, 'My next court date is March 21, 2027.', { messageId: 'm2' });
+    await say(s, 'Sorry, it is March 21, 2027, not March 14.', { messageId: 'm3' });
+    expect((await active(s)).map((i) => i.value)).toEqual(['2027-03-21']);
+    await s.apply(UID, null, retractForMessages(await s.list(UID, null, { includeHistory: true }), ['m3']));
+    const now = await active(s);
+    expect(now.map((i) => i.value).sort()).toEqual(['2027-03-14', '2027-03-21']);
+    expect(now.every((i) => i.conflictsWith.length === 1)).toBe(true);
+  });
+
+  it('an edit that drops the year does not replace a full date', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    await say(s, 'My next court date is March 21, 2027.');
+    const [a, b] = await active(s);
+    await s.apply(UID, null, editOps(await s.list(UID, null, { includeHistory: true }), a.id, { content: 'Next court date: March 21' })!.ops);
+    const now = await active(s);
+    expect(now.find((i) => i.id === b.id)?.value).toBe('2027-03-21');
+    expect(now).toHaveLength(2);
+  });
+
+  it('a hearing moved from an earlier date keeps the new date', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    await say(s, 'My March 21 hearing was moved up from March 14.');
+    const dates = (await active(s)).filter((i) => i.category === 'court_date');
+    expect(dates.map((i) => i.value)).toEqual(['--03-21']);
+  });
+
   it('a correction is accepted when memory is full', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');

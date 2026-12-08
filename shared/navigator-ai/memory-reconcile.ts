@@ -171,22 +171,35 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     const duplicate = current.find((i) => i.assertion !== 'question' && ((c.slot && i.slot === c.slot && sameValue(i.value, c.value)) || norm(i.content) === norm(c.content)));
     if (duplicate) {
       // "Actually it's March 21, not March 14" when March 21 is already noted: the other value is retired.
+      let kept = duplicate;
       if (c.correction || c.replaces) {
         const stale = current.filter((i) => i.id !== duplicate.id && i.slot && i.slot === duplicate.slot && i.assertion !== 'question' && !sameValue(i.value, duplicate.value)
           && (sameValue(i.value, c.replaces) || duplicate.conflictsWith.includes(i.id) || i.conflictsWith.includes(duplicate.id)));
-        for (const old of stale) retire(old, 'supersede', duplicate.id);
         if (stale.length) {
-          patch(duplicate, {
-            conflictsWith: duplicate.conflictsWith.filter((x) => !stale.some((o) => o.id === x)),
-            ...(c.needsConfirmation || duplicate.verification === 'document_supported' ? {} : { verification: 'user_confirmed' as const }),
-            confidence: Math.max(duplicate.confidence, c.confidence),
-          });
+          const verification = duplicate.verification === 'document_supported' ? duplicate.verification : c.needsConfirmation ? duplicate.verification : 'user_confirmed' as const;
+          const conflictsWith = duplicate.conflictsWith.filter((x) => !stale.some((o) => o.id === x));
+          const confidence = Math.max(duplicate.confidence, c.confidence);
+          if (pending.has(duplicate.id)) {
+            patch(duplicate, { conflictsWith, verification, confidence });
+            for (const old of stale) retire(old, 'supersede', duplicate.id);
+          } else {
+            // A new version from this message settles the dispute, so editing or regenerating the message undoes it.
+            const next: NewMemory = {
+              ...recordFrom(c, ctx), category: duplicate.category, content: duplicate.content, slot: duplicate.slot, value: duplicate.value,
+              assertion: duplicate.assertion, attributedTo: duplicate.attributedTo, supportingDocumentIds: duplicate.supportingDocumentIds,
+              supersedes: duplicate.id, conflictsWith, verification, confidence,
+            };
+            insert(next);
+            retire(duplicate, 'supersede', next.id);
+            for (const old of stale) retire(old, 'supersede', next.id);
+            kept = asItem(next);
+          }
         }
       }
       // Saying it again settles a detail that was waiting for confirmation (but not one heard only by voice again).
       const support = documentSupport(c, ctx.caseSnapshot);
-      if (support.length && duplicate.verification !== 'document_supported') patch(duplicate, { verification: 'document_supported', supportingDocumentIds: support, confidence: Math.max(duplicate.confidence, 0.9) });
-      else if (duplicate.verification === 'needs_confirmation' && !c.needsConfirmation) patch(duplicate, { verification: 'user_confirmed', confidence: Math.max(duplicate.confidence, c.confidence) });
+      if (support.length && kept.verification !== 'document_supported') patch(kept, { verification: 'document_supported', supportingDocumentIds: support, confidence: Math.max(kept.confidence, 0.9) });
+      else if (kept.verification === 'needs_confirmation' && !c.needsConfirmation) patch(kept, { verification: 'user_confirmed', confidence: Math.max(kept.confidence, c.confidence) });
       continue;
     }
 
@@ -215,7 +228,8 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     for (const q of answeredQuestions) retire(q, 'supersede', record.id);
     if (!replacing) room--;
   }
-  return { ops, saved, clarify, forgotten };
+  // Inserts first: a supersede may point at a note created later in this message (the limit is checked after the batch).
+  return { ops: [...ops.filter((o) => o.op === 'insert'), ...ops.filter((o) => o.op !== 'insert')], saved, clarify, forgotten };
 }
 
 /** Retracts what the replaced message created and restores what those records had superseded. */
@@ -225,8 +239,10 @@ export function retractForMessages(all: readonly MemoryItem[], messageIds: reado
   for (const item of all) {
     if (item.status !== 'active' || !item.sourceMessageId || !ids.has(item.sourceMessageId) || item.source !== 'user_stated') continue;
     ops.push({ op: 'retract', id: item.id, version: item.version });
-    const previous = item.supersedes ? all.find((i) => i.id === item.supersedes) : undefined;
-    if (previous && previous.status === 'superseded' && previous.supersededBy === item.id) ops.push({ op: 'restore', id: previous.id, version: previous.version });
+    // Everything this note replaced comes back: its earlier version, and any note it settled or answered.
+    for (const previous of all) {
+      if (previous.status === 'superseded' && previous.supersededBy === item.id) ops.push({ op: 'restore', id: previous.id, version: previous.version });
+    }
   }
   return ops;
 }
@@ -263,7 +279,7 @@ export function editOps(all: readonly MemoryItem[], id: string, change: { conten
   for (const other of all) {
     if (other.status !== 'active' || other.id === id || !(item.conflictsWith.includes(other.id) || other.conflictsWith.includes(id))) continue;
     const rest = other.conflictsWith.filter((x) => x !== id);
-    if (other.slot && other.slot === item.slot && sameValue(other.value, value)) {
+    if (other.slot && other.slot === item.slot && other.value !== null && other.value === value) {
       // The edit agrees with the other note: the dispute is settled.
       ops.push({ op: 'supersede', id: other.id, version: other.version, by: record.id });
     } else if (other.slot && other.slot === item.slot && CONSEQUENTIAL_CATEGORIES.has(record.category)) {
