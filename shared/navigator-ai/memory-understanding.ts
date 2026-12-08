@@ -324,18 +324,9 @@ const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (
 // "My March 21 hearing was moved up from March 14": the first date is the new one.
 const MOVED_FROM_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:moved|adjourned|rescheduled|postponed)(?: up| back| forward| ahead)? from\b/;
 
-const MOVED_TO_BEFORE = /\b(?:moved|adjourned|rescheduled|postponed|pushed|changed|bumped|switched)\b[^.?!]{0,40}\bto\s(?:the\s)?$/;
-
 function pickDate(text: string): { date: ParsedDate; replaces: string | null } | null {
   const all = [...text.matchAll(DATE_RE())];
   if (!all.length) return null;
-  // "moved (from March 14) to March 21": the date after "to" is the new one, whatever else the sentence repeats.
-  const target = all.find((m) => MOVED_TO_BEFORE.test(text.slice(Math.max(0, (m.index ?? 0) - 60), m.index).toLowerCase()));
-  if (target) {
-    const date = parseDate(target[0]);
-    const other = all.map((m) => parseDate(m[0]).value).find((v) => v && v !== date.value) ?? null;
-    return { date, replaces: other };
-  }
   let chosen: RegExpMatchArray | null = null;
   let replaces: string | null = null;
   for (const m of all) {
