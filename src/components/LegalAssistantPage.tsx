@@ -38,7 +38,7 @@ function CaseChooser({ owner, general }: { owner: string; general: ReactNode }) 
     return () => controller.abort();
   }, [owner]);
 
-  return <main className="mx-auto max-w-5xl space-y-3 px-4 py-4">
+  return <main className="mx-auto w-full max-w-5xl space-y-3 px-3 py-4 sm:px-6">
     <div className="rounded-xl border border-slate-200 bg-white p-4">
       <label className="block font-semibold">
         Case to discuss
@@ -60,6 +60,6 @@ function CaseChooser({ owner, general }: { owner: string; general: ReactNode }) 
 
 export default function LegalAssistantPage() {
   const owner = useSyncExternalStore(subscribe, activeOwner, () => null);
-  if (import.meta.env.VITE_LEGAL_CHAT_CASE_REVIEW_ENABLED !== "true" || !owner) return <LegalChatPanel />;
+  if (import.meta.env.VITE_LEGAL_CHAT_CASE_REVIEW_ENABLED !== "true" || !owner) return <main><LegalChatPanel /></main>;
   return <Fragment key={owner}><CaseChooser owner={owner} general={<LegalChatPanel />} /></Fragment>;
 }
