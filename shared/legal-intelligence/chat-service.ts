@@ -27,6 +27,10 @@ import {
 } from './engine';
 import { sanitizeUntrustedText, validateCaseAccess } from './evidence';
 import { searchSections, verifySections } from './retrieval';
+import {
+  isReviewedParentTopic, mightUseReviewedParentContext, reviewedParentContextualTopic,
+  reviewedParentFollowUp, reviewedParentGuide, reviewedParentIntent, type ReviewedParentTopic,
+} from './parent-chat-playbook';
 import { resolveResponseAudience, ResponseAudience } from './response-audience';
 import {
   buildAssistantUserMessage,
@@ -111,6 +115,8 @@ export interface ChatSessionRecord {
 /** Chatbot persistence. Separate tables from analyzer storage. */
 export interface ChatbotStore {
   getSession(sessionId: string): Promise<ChatSessionRecord | null>;
+  /** Only the latest message in this verified owner’s general session. Never reads any documents. */
+  getLatestGeneralAssistantContent?(sessionId: string, userId: string): Promise<string | null>;
   createSession(input: { userId: string; caseId: string | null; title: string }): Promise<ChatSessionRecord>;
   appendMessage(input: {
     sessionId: string;
@@ -243,15 +249,31 @@ export function withoutProfessionalView(response: ChatResponse): Omit<ChatRespon
   return parentView;
 }
 
-function reviewedSourceView(response: ChatResponse, query: string, deps: LegalChatDeps): ChatResponse {
-  const clean = sanitizeUntrustedText(query).cleaned.toLowerCase();
-  const normalize = (value: string) => ` ${value.replace(/[^a-z0-9]+/g, ' ').trim()} `;
+// Only this service writes the topic marker, after successfully checking its source.
+function readPreviousReviewedTopic(content: string | null): ReviewedParentTopic | null {
+  if (!content) return null;
+  try {
+    const saved = JSON.parse(content);
+    return saved?.reviewed_general?.version === 1 && isReviewedParentTopic(saved.reviewed_general.topic)
+      ? saved.reviewed_general.topic : null;
+  } catch {
+    return null;
+  }
+}
+
+function normalizedParentWords(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+}
+
+function reviewedSourceView(response: ChatResponse, query: string, deps: LegalChatDeps, previous: ReviewedParentTopic | null):
+  { response: ChatResponse; topic: ReviewedParentTopic | null } {
+  const sanitized = sanitizeUntrustedText(query);
+  const clean = sanitized.cleaned.toLowerCase();
+  const normalize = (value: string) => ' ' + normalizedParentWords(value) + ' ';
   const words = normalize(clean);
-  const asksForRightsOverview = /^(?:what (?:are|r) (?:my|our) rights|what rights do (?:i|we) have)(?: as (?:a parent|parents))?(?: (?:with|when dealing with|against) (?:cas|children s aid(?: society)?))?$/.test(words.trim());
-  const isRightsSource = (row: LegalChatDeps['rows'][number]) =>
-    row.section_id === 'cyfsa_2017_part_v_starter-79-2026-07-01' &&
-    row.authority_id === 'cyfsa_2017_part_v_starter' &&
-    row.section_number === '79' && row.source_url === 'https://www.ontario.ca/laws/statute/17c14';
+  const outsideScope = /\b(?:alberta|quebec|québec|manitoba|saskatchewan|nova scotia|new brunswick|british columbia|newfoundland|prince edward island|yukon|nunavut|northwest territories|united states|california|family law act|divorce act|children s law reform act|charter)\b/u.test(clean) ||
+    /\b(?:my|the|their|other) (?:ex|spouse|husband|wife|boyfriend|girlfriend|other parent|child s (?:dad|mom))\b/.test(words) &&
+    !/\b(?:cas|children s aid|child protection|social services)\b/.test(words);
   const dates = [...clean.matchAll(/\b20\d{2}-[01]\d-[0-3]\d\b/g)].map(([date]) => date);
   const historical = response.applicable_law_date < '2026-07-01' ||
     response.applicable_law_date > deps.today ||
@@ -259,26 +281,35 @@ function reviewedSourceView(response: ChatResponse, query: string, deps: LegalCh
     /\b(?:january|february|march|april|may|june)\s+(?:\d{1,2},?\s+)?2026\b/.test(clean) ||
     [...clean.matchAll(/\b(?:19|20)\d{2}\b/g)].some(([year]) => Number(year) < 2026 || Number(year) > Number(deps.today.slice(0, 4)));
 
-  // A named rule is not a statute section. Preserve punctuation that distinguishes 33(6) from 33(6.1).
-  const references = [...clean.matchAll(/\b(rule|subrule|sections?|subsections?|s\.?)\s*(\d+(?:\.\d+)?(?:\s*\([a-z0-9.]+\))*)/g)]
+  // Keep decimal parts and subsection markers. Only use aliases actually covered by the pinned summary.
+  const references = [...clean.matchAll(/\b(rule|subrule|sections?|subsections?|s\.?|cyfsa)\s*(\d+(?:\.\d+)?(?:\s*\([a-z0-9.]+\))*)/g)]
     .map(([, prefix, number]) => [prefix === 'rule' || prefix === 'subrule', number.replace(/\s+/g, '')] as const);
   const isRule = (row: LegalChatDeps['rows'][number]) => row.tier === 'regulation_and_court_rules' && /^rule /i.test(row.section_number);
-  const candidates = deps.rows.filter((row) =>
+  const aliases: Readonly<Record<string, string>> = { '79(1)': '79', '90(1)': '90', '94(1)': '94', '94(2)': '94', '98(2)': '98' };
+  const intent = references.length ? null : reviewedParentIntent(words.trim()) ?? reviewedParentContextualTopic(words.trim(), previous);
+  const follow = !intent && !references.length ? reviewedParentFollowUp(words.trim(), previous) : null;
+  const expectedTopic = intent ?? (follow ? previous : null);
+  const safe = !sanitized.detected && !outsideScope;
+  const candidates = !safe ? [] : deps.rows.filter((row) =>
     references.length
       ? references.some(([rule, ref]) => {
         const provision = row.section_number.toLowerCase().replace(/^rule\s+/, '').replace(/\s+/g, '');
-        return rule === isRule(row) && (ref === provision || (!rule && ref.startsWith(provision + '(')));
+        return rule === isRule(row) && (ref === provision || (!rule && aliases[ref] === provision && !!reviewedParentGuide(row)));
       })
-      : asksForRightsOverview ? isRightsSource(row)
+      : expectedTopic ? row.section_number === expectedTopic && !!reviewedParentGuide(row)
         : row.keywords.some((keyword) => keyword.length >= 3 && words.includes(normalize(keyword))),
   );
+  // Don't silently answer only part of a request naming more than one rule.
+  const missingReference = references.some(([rule, ref]) => !candidates.some(row => {
+    const provision = row.section_number.toLowerCase().replace(/^rule\s+/, '').replace(/\s+/g, '');
+    return rule === isRule(row) && (ref === provision || (!rule && aliases[ref] === provision && !!reviewedParentGuide(row)));
+  }));
   const cutoffDate = [response.applicable_law_date, ...dates].sort()[0];
-  // An unstructured mention of a calendar date is not reliable evidence of which consolidation applied.
   const ambiguousRuleDate = /\b(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/.test(clean);
-  const eligible = historical ? [] : candidates.filter((row) =>
+  const eligible = historical || missingReference ? [] : candidates.filter((row) =>
     row.effective_date <= cutoffDate && !(isRule(row) && ambiguousRuleDate),
   );
-  const retrieved = searchSections(eligible, asksForRightsOverview ? "party status participation section 79" : clean, response.applicable_law_date, 3);
+  const retrieved = searchSections(eligible, expectedTopic || clean, response.applicable_law_date, 3);
   const citations = verifySections(eligible, retrieved, response.applicable_law_date).map((citation) => {
     const row = eligible.find(({ section_id }) => section_id === citation.section_id)!;
     return {
@@ -287,28 +318,36 @@ function reviewedSourceView(response: ChatResponse, query: string, deps: LegalCh
       historical_note: `Reviewed summary of the consolidation starting ${row.effective_date}; that is not the provision's commencement date.`,
     };
   });
-  const supportsRightsOverview = asksForRightsOverview && citations.some(citation =>
-    eligible.some(row => row.section_id === citation.section_id && isRightsSource(row)));
-  const summaries = retrieved.map((row) => `${isRule(row) ? 'Family Law Rules r. ' + row.section_number.slice(5) : 'CYFSA s. ' + row.section_number}: ${row.text}`);
-  const lead = historical || (candidates.length > 0 && !eligible.length)
-    ? 'This assistant has a current-law starter library and cannot verify which rules applied on that date.'
-    : supportsRightsOverview
-      ? 'If Children’s Aid starts a child protection court case in Ontario, the child’s parent can take part in the case. The law calls that being a “party.” What you can do next depends on what has happened so far.'
-      : citations.length
-        ? 'Here is what the relevant Ontario legislation or court rules say in plain language. These are source summaries, not a finding about your case.'
-        : 'I couldn’t find a checked source that answers this. You don’t need to know the name of a law. Tell me what happened, without sharing names or personal details.';
+  const supported = retrieved.filter(row => citations.some(citation => citation.section_id === row.section_id));
+  const primary = supported.length === 1 ? supported[0] : undefined;
+  const reply = primary && reviewedParentGuide(primary) ? follow ?? reviewedParentGuide(primary) : null;
+  const summaries = supported.map((row) => {
+    const label = isRule(row) ? 'Family Law Rules r. ' + row.section_number.slice(5) : 'CYFSA s. ' + row.section_number;
+    return `${label}: ${reviewedParentGuide(row)?.lead ?? row.text}`;
+  });
+  const lead = sanitized.detected
+    ? 'Ask your question in your own words and leave out private details.'
+    : outsideScope
+      ? 'I can explain Ontario child protection law. I don’t have a checked source here for the law or case type you named.'
+      : historical || (candidates.length > 0 && !eligible.length && !missingReference)
+        ? 'I can’t check which version of the law applied on that date. Show the date and your court papers to your lawyer or duty counsel.'
+        : reply?.lead ?? (citations.length
+          ? 'These Ontario sources may help. They do not tell us what a judge decided in your case.'
+          : 'I couldn’t find a checked source that answers this. You don’t need to know the name of a law. Tell me what happened, without sharing names or personal details.');
   return {
-    ...response,
-    citations,
-    parent_friendly_view: {
-      what_this_means_for_you: lead,
-      key_points: supportsRightsOverview ? [] : summaries,
-      ...(supportsRightsOverview && { practical_next_steps: ['Write down when Children’s Aid contacted you and what they asked for.'] }),
+    topic: reply && primary && isReviewedParentTopic(primary.section_number) ? primary.section_number : null,
+    response: {
+      ...response,
+      citations,
+      parent_friendly_view: {
+        what_this_means_for_you: lead,
+        key_points: reply ? [] : summaries,
+        ...(reply && { practical_next_steps: [reply.next] }),
+      },
+      professional_legal_view: {},
+      reasoning_framework_steps: [],
+      missing_information: reply?.question ? [reply.question] : [],
     },
-    // Avoid returning legacy hard-coded rules as verified findings through secondary response fields.
-    professional_legal_view: {},
-    reasoning_framework_steps: [],
-    missing_information: supportsRightsOverview ? ['What has Children’s Aid done so far? Leave out names and personal details.'] : [],
   };
 }
 
@@ -328,7 +367,9 @@ export async function handleLegalChat(
   const parsed = validateBody(rawBody);
   if (parsed.ok === false) return { status: 400, body: { error: 'INVALID_REQUEST', message: parsed.message } };
   const v = parsed.value;
-  if (deps.reviewedSourcesOnly && (v.caseId || v.clientDocument || v.audience === ResponseAudience.PROFESSIONAL)) {
+  if (deps.reviewedSourcesOnly && (
+    Object.keys(rawBody as Record<string, unknown>).some(key => !['query', 'session_id', 'event_date'].includes(key))
+  )) {
     return { status: 400, body: { error: 'GENERAL_QUESTIONS_ONLY' } };
   }
 
@@ -367,11 +408,17 @@ export async function handleLegalChat(
 
   // Session ownership is checked before anything is written.
   let session: ChatSessionRecord | null = null;
+  let previousTopic: ReviewedParentTopic | null = null;
   try {
     if (v.sessionId) {
       session = await deps.store.getSession(v.sessionId);
       if (!session || session.userId !== auth.uid) return NOT_FOUND;
       if (session.caseId !== caseId) return { status: 400, body: { error: 'INVALID_REQUEST', message: 'session_id does not belong to this case.' } };
+      if (deps.reviewedSourcesOnly && deps.store.getLatestGeneralAssistantContent && mightUseReviewedParentContext(normalizedParentWords(v.query))) {
+        // A history read failure must not invent context or stop an otherwise safe standalone answer.
+        const prior = await deps.store.getLatestGeneralAssistantContent(session.id, auth.uid).catch(() => null);
+        previousTopic = readPreviousReviewedTopic(prior);
+      }
     }
   } catch {
     return { status: 503, body: { error: 'CHATBOT_STORE_UNAVAILABLE' } };
@@ -394,7 +441,8 @@ export async function handleLegalChat(
     return { status: 500, body: { error: 'ENGINE_ERROR' } };
   }
 
-  if (deps.reviewedSourcesOnly) response = reviewedSourceView(response, v.query, deps);
+  const reviewed = deps.reviewedSourcesOnly ? reviewedSourceView(response, v.query, deps, previousTopic) : null;
+  if (reviewed) response = reviewed.response;
   const parentAnalysis = withoutProfessionalView(response);
 
   // Optional model narrative. Its failure is reported in the response and never fails the turn.
@@ -445,7 +493,10 @@ export async function handleLegalChat(
       userId: auth.uid,
       role: 'assistant',
       mode: response.active_mode,
-      content: JSON.stringify({ analysis: parentAnalysis, narrative, disclaimer: LEGAL_DISCLAIMER }),
+      content: JSON.stringify({
+        analysis: parentAnalysis, narrative, disclaimer: LEGAL_DISCLAIMER,
+        ...(reviewed?.topic && { reviewed_general: { version: 1, topic: reviewed.topic } }),
+      }),
       promptInjectionDetected: false,
     });
     await deps.store.recordUsage({

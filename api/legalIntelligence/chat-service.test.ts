@@ -211,7 +211,7 @@ describe('handleLegalChat: sessions, persistence and usage', () => {
     const d = deps({ reviewedSourcesOnly: true, rows: [row], model: async () => {
       providerCalls++; return { text: 'No', model: 'test-stub', inputTokens: 1, outputTokens: 1 };
     } });
-    const current = await handleLegalChat(ALICE, { query: 'When is the first hearing?' }, d);
+    const current = await handleLegalChat(ALICE, { query: 'Explain section 88' }, d);
     expect(current.status).toBe(200);
     expect(current.body.analysis).toMatchObject({
       citations: [{ section_number: '88' }],

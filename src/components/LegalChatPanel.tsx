@@ -29,6 +29,7 @@ interface Citation {
   authority_name: string;
   title: string;
   source_url: string;
+  verified?: boolean;
 }
 
 interface ChatAnalysis {
@@ -397,17 +398,47 @@ function SavedAssistantMessage({ content }: { content: string }) {
     if (view) {
       const points = Array.isArray(view.key_points) ? view.key_points.filter((text) => typeof text === "string") : [];
       const narrative = saved.narrative?.status === "ok" ? saved.narrative.text : null;
+      const steps = Array.isArray(view.practical_next_steps) ? view.practical_next_steps.filter((text) => typeof text === "string") : [];
+      const questions = Array.isArray(saved.analysis?.missing_information)
+        ? saved.analysis.missing_information.filter((text) => typeof text === "string") : [];
+      const citations = Array.isArray(saved.analysis?.citations) ? saved.analysis.citations.filter(c =>
+        c?.verified === true && typeof c.authority_name === "string" && typeof c.title === "string" &&
+        typeof c.section_number === "string" &&
+        (c.source_url === "https://www.ontario.ca/laws/statute/17c14" || c.source_url === "https://www.ontario.ca/laws/regulation/990114")
+      ) : [];
       return (
         <div className="mt-1 space-y-2">
           {typeof view.what_this_means_for_you === "string" && <p>{view.what_this_means_for_you}</p>}
           {typeof narrative === "string" && <p>{narrative}</p>}
           {points.length > 0 && <ul className="list-disc space-y-1 pl-5">{points.map((point, i) => <li key={i}>{point}</li>)}</ul>}
+          <VerifiedLegalSources citations={citations} />
+          {steps.length > 0 && <ul aria-label="Practical next steps" className="list-disc space-y-1 pl-5">{steps.map((step, i) => <li key={i}>{step}</li>)}</ul>}
+          {questions.length > 0 && <ul aria-label="Information that would help" className="list-disc space-y-1 pl-5">{questions.map((question, i) => <li key={i}>{question}</li>)}</ul>}
           {typeof saved.disclaimer === "string" && <p className="text-xs text-slate-600">{saved.disclaimer}</p>}
         </div>
       );
     }
   } catch { /* History from older versions can be plain text. */ }
   return <p className="mt-1">{content}</p>;
+}
+
+function VerifiedLegalSources({ citations }: { citations: Citation[] }) {
+  if (!citations.length) return null;
+  return (
+    <section aria-label="Verified legal sources">
+      <h3 className="font-semibold text-slate-900">Verified legal sources</h3>
+      <ul className="mt-2 space-y-2">
+        {citations.map((c, i) => (
+          <li key={i} className="text-sm text-slate-800">
+            <span className="font-medium">{c.authority_name}, {c.section_number}</span> ({c.title})
+            {c.source_url.startsWith("https://") && (
+              <> — <a className="text-brand-700 underline" href={c.source_url} target="_blank" rel="noopener noreferrer">official text</a></>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 function Answer({ response }: { response: ChatResponse }) {
@@ -450,21 +481,7 @@ function Answer({ response }: { response: ChatResponse }) {
         </section>
       )}
 
-      {citations.length > 0 && (
-        <section aria-labelledby="legal-chat-citations">
-          <h3 id="legal-chat-citations" className="font-semibold text-slate-900">Verified legal sources</h3>
-          <ul className="mt-2 space-y-2">
-            {citations.map((c, i) => (
-              <li key={i} className="text-sm text-slate-800">
-                <span className="font-medium">{c.authority_name}, {c.section_number}</span> ({c.title})
-                {c.source_url.startsWith("https://") && (
-                  <> — <a className="text-brand-700 underline" href={c.source_url} target="_blank" rel="noopener noreferrer">official text</a></>
-                )}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <VerifiedLegalSources citations={citations} />
 
       {unverified.length > 0 && (
         <section aria-labelledby="legal-chat-unverified" className="rounded-md bg-amber-50 p-3">

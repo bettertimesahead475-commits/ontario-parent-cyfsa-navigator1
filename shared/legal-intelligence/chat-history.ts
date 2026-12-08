@@ -25,6 +25,7 @@ function historyContent(role: string, value: unknown): string {
     const saved = JSON.parse(content);
     if (saved?.analysis && typeof saved.analysis === 'object' && !Array.isArray(saved.analysis)) {
       delete saved.analysis.professional_legal_view;
+      delete saved.reviewed_general;
       return JSON.stringify(saved);
     }
   } catch { /* Legacy plain-text messages are displayed as text. */ }

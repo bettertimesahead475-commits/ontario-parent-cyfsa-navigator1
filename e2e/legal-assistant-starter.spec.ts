@@ -28,6 +28,10 @@ test("verified citation, readable restored history, and no cross-account history
   const messages: Array<Parameters<ChatbotStore["appendMessage"]>[0] & { id: string; createdAt: string }> = [];
   const store: ChatbotStore = {
     async getSession(id) { return sessions.get(id) ?? null; },
+    async getLatestGeneralAssistantContent(id, uid) {
+      const message = [...messages].reverse().find(m => m.sessionId === id && m.userId === uid);
+      return message?.role === "assistant" ? message.content : null;
+    },
     async createSession({ userId, caseId, title }) {
       const id = randomUUID();
       const session = { id, userId, caseId, title, updatedAt: "2026-12-06T00:00:00Z" };
@@ -76,13 +80,21 @@ test("verified citation, readable restored history, and no cross-account history
   await expect(page.getByLabel("Case", { exact: true })).toHaveCount(0);
   await page.getByLabel("Your question").fill("When is the first hearing?");
   await page.getByRole("button", { name: "Ask", exact: true }).click();
-  await expect(page.getByText(/^CYFSA s\. 88: For a child brought to a place of safety/)).toBeVisible();
+  await expect(page.getByText(/^If Children’s Aid brought your child to a place of safety/)).toBeVisible();
   await expect(page.getByRole("link", { name: "official text" })).toHaveAttribute("href", "https://www.ontario.ca/laws/statute/17c14");
 
   await page.reload();
   await page.getByRole("button", { name: "When is the first hearing?", exact: true }).click();
-  await expect(page.getByText(/^CYFSA s\. 88: For a child brought to a place of safety/)).toBeVisible();
+  await expect(page.getByText(/^If Children’s Aid brought your child to a place of safety/)).toBeVisible();
   await expect(page.getByText(/parent_friendly_view/)).toHaveCount(0);
+  await expect(page.getByText(/contact an Ontario child protection lawyer or duty counsel today/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "official text" })).toHaveAttribute("href", "https://www.ontario.ca/laws/statute/17c14");
+  await page.getByLabel("Your question").fill("What if they missed it?");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await expect(page.getByText(/It does not always mean a hearing must happen/)).toBeVisible();
+  await expect(page.getByText(/Show those dates and any court papers/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "official text" })).toHaveCount(2);
+
 
 
   const newConversation = page.getByRole("button", { name: "New conversation", exact: true });
