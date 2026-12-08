@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('../../src/utils/firebase', () => ({
-  auth: { app: { options: { get projectId() { return mocks.projectId; } } } },
+  auth: { currentUser: null, app: { options: { get projectId() { return mocks.projectId; } } } },
   signInMinimal: mocks.signInMinimal,
 }));
 vi.mock('firebase/auth', () => ({
@@ -82,10 +82,10 @@ describe('RequireAuth account gate', () => {
   });
 
   it.each([
-    ['auth/popup-closed-by-user', 'Google sign-in popup was closed before completion.'],
-    ['auth/popup-blocked', 'Google popup was blocked by your browser. Please allow popups and try again.'],
-    ['auth/unauthorized-domain', 'This domain is not yet authorized in Firebase Console (auth/unauthorized-domain).'],
-    ['auth/network-request-failed', 'Sign-in did not complete. Please try again.'],
+    ['auth/popup-closed-by-user', 'The Google window closed before sign-in finished. Try again and leave the window open until it returns you here.'],
+    ['auth/popup-blocked', 'Your browser blocked the Google window. Allow pop-ups for this site, then try again.'],
+    ['auth/unauthorized-domain', "Google sign-in isn't available on this address (auth/unauthorized-domain)."],
+    ['auth/network-request-failed', "Google sign-in couldn't connect. Check your connection and try again."],
   ])('explains %s and lets the user retry', async (code, message) => {
     failSignIn(code);
     renderGate();
@@ -103,7 +103,7 @@ describe('RequireAuth account gate', () => {
     emit(null);
     await act(async () => { fireEvent.click(googleButton()); });
     await act(async () => { fireEvent.click(googleButton()); });
-    expect(screen.queryByText('Google sign-in popup was closed before completion.')).toBeNull();
+    expect(screen.queryByText('The Google window closed before sign-in finished. Try again and leave the window open until it returns you here.')).toBeNull();
     expect(mocks.signInMinimal).toHaveBeenCalledTimes(2);
   });
 
