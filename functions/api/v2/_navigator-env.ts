@@ -27,6 +27,7 @@ export interface NavigatorEnv extends CaseEnv, NavigatorBudgetEnv {
   LEGAL_CHAT_STORE_CONFIRMED?: string;
   /** "true" only after create_navigator_memory.sql is applied. Off: no memory reads or writes. */
   NAVIGATOR_MEMORY_STORE_CONFIRMED?: string;
+  NAVIGATOR_SEMANTIC_MEMORY_ENABLED?: string;
   /** "true" lets the assistant read the caller's own Case Workspace documents and findings. */
   NAVIGATOR_CASE_ACCESS_ENABLED?: string;
   LEGAL_KB_DB?: D1Like;

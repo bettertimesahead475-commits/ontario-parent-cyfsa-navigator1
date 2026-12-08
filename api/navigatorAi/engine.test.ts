@@ -1,12 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { candidatesFor, classifyTurn, DEFAULT_ROUTES, parseRouteList, routeCatalogFromEnv } from '../../shared/navigator-ai/router';
 import { checkAnswerCitations, needsRepair, REMOVED_REFERENCE, stripUnverified } from '../../shared/navigator-ai/verify';
-import { createInMemoryMemoryStore, extractExplicitMemories, normalizeMemoryContent, selectMemories } from '../../shared/navigator-ai/memory';
+import { createInMemoryMemoryStore, normalizeMemoryContent, selectMemories } from '../../shared/navigator-ai/memory';
+import { understandMessage } from '../../shared/navigator-ai/memory-understanding';
 import { buildContext, compressHistory } from '../../shared/navigator-ai/context';
 import { costUsd, HIGHEST_RATE, parseMaxTurnCost, parseRateCard, rateFor, worstCaseCostUsd } from '../../shared/navigator-ai/cost';
 import { speakableChunks, toSpeechText } from '../../shared/navigator-ai/speech-text';
 import { systemPromptFor } from '../../shared/navigator-ai/prompts';
-import { fixture } from './helpers';
+import { fixture, note, seed } from './helpers';
 
 describe('classifyTurn', () => {
   const c = (text: string, extra: Partial<Parameters<typeof classifyTurn>[0]> = {}) => classifyTurn({ text, caseSelected: false, ...extra });
@@ -89,41 +90,34 @@ describe('citation verification', () => {
 });
 
 describe('memory', () => {
-  it('extracts only explicit statements', () => {
-    expect(extractExplicitMemories('Please remember that my son goes to Maple School.')).toEqual([{ kind: 'fact', content: 'my son goes to Maple School' }]);
-    expect(extractExplicitMemories('My next court date is March 14, 2027.')[0]).toMatchObject({ kind: 'date' });
-    expect(extractExplicitMemories('My lawyer is Dana Smith')[0]).toEqual({ kind: 'person', content: 'My lawyer is Dana Smith' });
-    expect(extractExplicitMemories('I feel like the worker hates me')).toEqual([]);
-    expect(extractExplicitMemories('Don’t remember that my son goes to Maple School.')).toEqual([]);
-    expect(extractExplicitMemories('Do not remember that my son goes to Maple School.')).toEqual([]);
-    expect(extractExplicitMemories('Is my hearing on March 14?')).toEqual([]);
-    expect(extractExplicitMemories('My next court date is Mar. 14, 2027.')).toEqual([{ kind: 'date', content: 'My next court date is Mar. 14, 2027' }]);
-    expect(extractExplicitMemories('Could you remember that my daughter is six?')).toEqual([{ kind: 'fact', content: 'my daughter is six' }]);
-    expect(extractExplicitMemories('What if I asked could you remember that my hearing is on March 3?')).toEqual([]);
-    expect(extractExplicitMemories('Also, could you remember that my daughter is six?')).toEqual([{ kind: 'fact', content: 'my daughter is six' }]);
-    expect(extractExplicitMemories('Is my hearing on 14 Mar. or 21 Mar.?')).toEqual([]);
-    expect(extractExplicitMemories('Remember that my next meeting is in Mar. What should I bring?')).toEqual([{ kind: 'fact', content: 'my next meeting is in Mar' }]);
-    expect(extractExplicitMemories('Is my hearing on March 14? Also, remember that my daughter is 6.')).toEqual([{ kind: 'fact', content: 'my daughter is 6' }]);
+  const read = (t: string) => understandMessage(t).candidates.map((c) => ({ category: c.category, assertion: c.assertion, content: c.content }));
+  it('keeps the earlier explicit-memory behaviour', () => {
+    expect(read('Please remember that my son goes to Maple School.')).toEqual([{ category: 'fact', assertion: 'stated', content: 'My son goes to Maple School' }]);
+    expect(read('My next court date is March 14, 2027.')[0]).toMatchObject({ category: 'court_date', content: 'Next court date: March 14, 2027' });
+    expect(read('My lawyer is Dana Smith')[0]).toMatchObject({ category: 'person', content: 'Lawyer: Dana Smith' });
+    expect(read('I feel like the worker hates me')).toEqual([]);
+    expect(read('Don’t remember that my son goes to Maple School.')).toEqual([]);
+    expect(read('Do not remember that my son goes to Maple School.')).toEqual([]);
+    expect(read('What if I asked could you remember that my hearing is on March 3?')).toEqual([]);
+    expect(read('Is my hearing on March 14? Also, remember that my daughter is 6.').map((c) => c.assertion)).toEqual(['question', 'stated']);
+    expect(read('Remember that my next meeting is in Mar. What should I bring?')).toEqual([{ category: 'fact', assertion: 'stated', content: 'My next meeting is in Mar' }]);
     expect(normalizeMemoryContent('x'.repeat(401))).toBeNull();
   });
 
-  it('in-memory store isolates users and supports edit and delete', async () => {
+  it('in-memory store isolates users and supports delete', async () => {
     const s = createInMemoryMemoryStore(() => 't');
-    const a = await s.add({ userId: 'a', caseId: null, kind: 'fact', content: 'note one', sourceSessionId: null });
-    await s.add({ userId: 'a', caseId: null, kind: 'fact', content: 'NOTE ONE', sourceSessionId: null });
-    await s.add({ userId: 'b', caseId: null, kind: 'fact', content: 'other', sourceSessionId: null });
+    const [a] = await seed(s, 'a', null, { content: 'note one' });
+    await seed(s, 'b', null, { content: 'other' });
     expect(await s.list('a', null)).toHaveLength(1);
-    expect(await s.update('b', a.id, { content: 'hijack' })).toBeNull();
-    expect((await s.update('a', a.id, { content: 'note 1' }))?.source).toBe('user_edited');
     expect(await s.remove('b', a.id)).toBe(false);
     expect(await s.removeAll('a', null)).toBe(1);
     expect(await s.list('b', null)).toHaveLength(1);
   });
 
-  it('selects relevant memories and keeps dates', () => {
-    const mk = (id: string, kind: 'fact' | 'date', content: string) => ({ id, userId: 'a', caseId: null, kind, content, source: 'user_stated' as const, createdAt: '', updatedAt: '' });
-    const items = [mk('1', 'fact', 'likes hiking'), mk('2', 'date', 'court date is March 3'), mk('3', 'fact', 'school is Maple Elementary')];
-    expect(selectMemories(items, 'which school', 2).map((m) => m.id)).toEqual(['3', '2']);
+  it('selects relevant memories and keeps consequential ones', async () => {
+    const s = createInMemoryMemoryStore();
+    await seed(s, 'a', null, { content: 'likes hiking', category: 'preference' }, note({ content: 'Next court date: March 3', category: 'court_date' }), { content: 'school is Maple Elementary' });
+    expect(selectMemories(await s.list('a', null), 'which school', 2).map((m) => m.content)).toEqual(['school is Maple Elementary', 'Next court date: March 3']);
   });
 });
 

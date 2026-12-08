@@ -8,7 +8,7 @@ import { authorizeNavigatorCall } from '../../shared/navigator-ai/budget';
 import { createInMemoryMemoryStore } from '../../shared/navigator-ai/memory';
 import { createNavigatorStore, createSupabaseMemoryStore } from '../../shared/navigator-ai/supabase-adapters';
 import { sseEvents } from '../../shared/navigator-ai/providers';
-import { baseDeps, scriptedModel, UID } from './helpers';
+import { baseDeps, note, scriptedModel, seed, UID } from './helpers';
 
 const verified = async () => ({ status: 'verified' as const, uid: UID, email: null, emailVerified: true });
 const denied = async () => ({ status: 'denied' as const });
@@ -107,23 +107,44 @@ describe('/api/v2/navigator-memory', () => {
     expect((await memoryRoute({ request: new Request('https://x.test/api/v2/navigator-memory'), env: ON, deps: { authenticate: denied } })).status).toBe(401);
   });
 
-  it('lists, edits and deletes only the caller’s notes', async () => {
+  it('lists, corrects, confirms and deletes only the caller’s notes', async () => {
     const store = createInMemoryMemoryStore();
-    const mine = await store.add({ userId: UID, caseId: null, kind: 'fact', content: 'my note', sourceSessionId: null });
-    const theirs = await store.add({ userId: 'other', caseId: null, kind: 'fact', content: 'their note', sourceSessionId: null });
+    const [mine] = await seed(store, UID, null, { content: 'my note' });
+    const [theirs] = await seed(store, 'other', null, { content: 'their note' });
     const call = (req: Request) => memoryRoute({ request: req, env: ON, deps: { authenticate: verified, store } });
     const list = await (await call(new Request('https://x.test/api/v2/navigator-memory'))).json();
     expect(list.items.map((i: { content: string }) => i.content)).toEqual(['my note']);
     expect(list.items[0].userId).toBeUndefined();
-    const patch = (id: string, content: unknown) => new Request('https://x.test/api/v2/navigator-memory', { method: 'PATCH', body: JSON.stringify({ id, content }) });
-    expect((await call(patch(theirs.id, 'hijack'))).status).toBe(404);
-    expect((await call(patch(mine.id, 'x'))).status).toBe(400);
-    expect((await call(patch(ID, 'valid text'))).status).toBe(404);
-    expect((await (await call(patch(mine.id, 'corrected note'))).json()).item).toMatchObject({ content: 'corrected note', source: 'user_edited' });
+    const patch = (body: Record<string, unknown>) => new Request('https://x.test/api/v2/navigator-memory', { method: 'PATCH', body: JSON.stringify(body) });
+    expect((await call(patch({ id: theirs.id, content: 'hijack' }))).status).toBe(404);
+    expect((await call(patch({ id: theirs.id, action: 'confirm' }))).status).toBe(404);
+    expect((await call(patch({ id: mine.id, content: 'x' }))).status).toBe(400);
+    expect((await call(patch({ id: mine.id, category: 'not-a-category' }))).status).toBe(400);
+    expect((await call(patch({ id: ID, content: 'valid text' }))).status).toBe(404);
+    const corrected = (await (await call(patch({ id: mine.id, content: 'corrected note' }))).json()).item;
+    expect(corrected).toMatchObject({ content: 'corrected note', source: 'user_edited', verification: 'user_confirmed', supersedes: mine.id });
+    // The earlier version is kept as history and can be listed.
+    const history = await (await call(new Request('https://x.test/api/v2/navigator-memory?history=true'))).json();
+    expect(history.items.map((i: { status: string }) => i.status).sort()).toEqual(['active', 'superseded']);
+    // Editing the superseded version is refused: it is no longer the current note.
+    expect((await call(patch({ id: mine.id, content: 'stale edit' }))).status).toBe(404);
+    expect((await (await call(patch({ id: corrected.id, action: 'confirm' }))).json()).item).toMatchObject({ confidence: 1 });
     expect((await call(new Request(`https://x.test/api/v2/navigator-memory?id=${theirs.id}`, { method: 'DELETE' }))).status).toBe(404);
+    expect((await call(new Request(`https://x.test/api/v2/navigator-memory?id=${corrected.id}`, { method: 'DELETE' }))).status).toBe(200);
+    // Deleting a note deletes its earlier versions too.
+    expect(await store.list(UID, null, { includeHistory: true })).toHaveLength(0);
     expect((await call(new Request('https://x.test/api/v2/navigator-memory?all=true', { method: 'DELETE' }))).status).toBe(200);
     expect(await store.list('other', null)).toHaveLength(1);
     expect((await call(new Request('https://x.test/api/v2/navigator-memory?case_id=bad'))).status).toBe(400);
+  });
+
+  it('answers 409 when the note changed in another window', async () => {
+    const store = createInMemoryMemoryStore();
+    const [mine] = await seed(store, UID, null, { content: 'my note' });
+    const racing: typeof store = { ...store, async apply(u, c, ops) { await store.apply(u, c, [{ op: 'patch', id: mine.id, version: 1, set: { confidence: 0.5 } }]); return store.apply(u, c, ops); } };
+    const res = await memoryRoute({ request: new Request('https://x.test/api/v2/navigator-memory', { method: 'PATCH', body: JSON.stringify({ id: mine.id, content: 'my corrected note' }) }), env: ON, deps: { authenticate: verified, store: racing } });
+    expect(res.status).toBe(409);
+    expect((await store.list(UID, null)).map((i) => i.content)).toEqual(['my note']);
   });
 });
 
@@ -132,19 +153,24 @@ describe('supabase adapters', () => {
   const MID = '77777777-7777-4777-8777-777777777777';
   it('scopes every conversation and memory query to the user', async () => {
     const calls: Array<[string, string, unknown]> = [];
-    const rest = vi.fn(async (method: string, path: string, body?: unknown) => { calls.push([method, path, body]); return method === 'POST' ? [{ id: MID, user_id: UID, case_id: null, kind: 'fact', content: 'note', source: 'user_stated', created_at: 't', updated_at: 't' }] : []; });
+    const row = { id: MID, user_id: UID, case_id: null, category: 'fact', content: 'note', assertion: 'stated', confidence: 0.9, verification: 'user_reported', status: 'active', source: 'user_stated', version: 1, created_at: 't', updated_at: 't' };
+    const rest = vi.fn(async (method: string, path: string, body?: unknown) => { calls.push([method, path, body]); return method === 'POST' || path.includes('id=eq.') ? [row] : []; });
     const store = createNavigatorStore(rest as never);
     await store.listTurns(SID, UID);
     await store.markSuperseded(SID, UID, [MID, 'not-a-uuid']);
+    expect(await store.appendTurn!({ sessionId: SID, userId: UID, role: 'user', mode: 'navigator:user', content: 'hi', promptInjectionDetected: false })).toBe(MID);
     const memory = createSupabaseMemoryStore(rest as never);
     await memory.list(UID, null);
-    await memory.add({ userId: UID, caseId: null, kind: 'fact', content: 'note', sourceSessionId: 'x' });
-    await memory.update(UID, MID, { content: 'n2' });
+    await memory.apply(UID, null, [{ op: 'insert', record: note({ id: MID, content: 'note', sourceSessionId: 'x' }) }, { op: 'patch', id: MID, version: 1, set: { confidence: 1 } }]);
     await memory.remove(UID, MID);
     await memory.removeAll(UID, null);
     for (const [method, path] of calls) if (method !== 'POST') expect(path).toMatch(/user_id=eq\.user-a/);
     expect(calls.find(([m]) => m === 'PATCH' && String(calls[1][1]).includes('chatbot_messages'))?.[1]).toContain(`id=in.(${MID})`);
-    expect(calls.find(([m]) => m === 'POST')?.[2]).toEqual([expect.objectContaining({ source_session_id: null, user_id: UID })]);
+    const rpc = calls.find(([, path]) => path === 'rpc/navigator_memory_apply')![2] as { p_user_id: string; p_ops: Array<{ record?: Record<string, unknown> }> };
+    expect(rpc.p_user_id).toBe(UID);
+    expect(rpc.p_ops[0].record).toMatchObject({ id: MID, source_session_id: null });
+    expect(rpc.p_ops[0].record).not.toHaveProperty('user_id');
+    await expect(memory.apply(UID, null, [{ op: 'retract', id: 'not-a-uuid', version: 1 }])).rejects.toThrow('INVALID_MEMORY_ID');
     expect(await store.listTurns('bad', UID)).toEqual([]);
     expect(await memory.remove(UID, 'bad')).toBe(false);
   });

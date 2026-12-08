@@ -25,7 +25,7 @@ export function sanitizeUntrustedText(text: string): { cleaned: string; detected
   return { cleaned, detected };
 }
 import type { CaseFinding, CaseSnapshot } from '../legal-intelligence/chat-service';
-import type { MemoryItem } from './memory';
+import { describeMemory, type MemoryItem } from './memory';
 import type { ChatTurn, ModelTier, TurnDomain } from './types';
 
 export const CONTEXT_BUDGET_CHARS: Record<ModelTier, number> = { fast: 24_000, standard: 48_000, deep: 120_000 };
@@ -93,6 +93,8 @@ export function buildContext(input: {
   query: string;
   history: readonly ChatTurn[];
   memories: readonly MemoryItem[];
+  /** Conflicts or uncertain consequential details from this message that the assistant should check with the parent. */
+  memoryChecks?: readonly string[];
   rows: readonly SectionRow[];
   today: string;
   caseSnapshot: CaseSnapshot | null;
@@ -169,7 +171,10 @@ export function buildContext(input: {
   }
 
   if (input.memories.length) {
-    blocks.push(`REMEMBERED CONTEXT:\n${input.memories.map((m) => `- (${m.kind}, ${m.source}) ${escapeTag(m.content)}`).join('\n')}`);
+    blocks.push(`REMEMBERED CONTEXT:\n${input.memories.map((m) => `- ${escapeTag(describeMemory(m, input.memories))}`).join('\n')}`);
+  }
+  if (input.memoryChecks?.length) {
+    blocks.push(`MEMORY CHECK (address briefly, only if it matters to this reply):\n${input.memoryChecks.map((n) => `- ${escapeTag(n)}`).join('\n')}`);
   }
 
   // Fit the reference blocks into ~45% of the budget, the conversation into the rest.

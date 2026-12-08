@@ -4,6 +4,7 @@ import type { CaseSnapshot, ReadOnlyCaseProvider } from '../../shared/legal-inte
 import type { NavigatorDeps, NavigatorEvent, NavigatorStore, StoredTurn } from '../../shared/navigator-ai/orchestrator';
 import { DEFAULT_ROUTES } from '../../shared/navigator-ai/router';
 import type { ModelSpec, StreamRequest, StreamResult, StreamingModel } from '../../shared/navigator-ai/types';
+import { newMemoryId, type MemoryItem, type MemoryStore, type NewMemory } from '../../shared/navigator-ai/memory';
 
 export const fixture = golden as unknown as { rows: SectionRow[]; authority_citations: string[] };
 export const UID = 'user-a';
@@ -41,6 +42,7 @@ export function memoryStore(initial: Array<StoredTurn & { sessionId?: string; us
       return s;
     },
     async appendMessage(m) { messages.push({ id: `msg-${++seq}`, role: m.role, mode: m.mode, content: m.content, sessionId: m.sessionId, userId: m.userId, promptInjectionDetected: m.promptInjectionDetected }); },
+    async appendTurn(m) { await store.appendMessage(m); return messages.at(-1)!.id; },
     async recordUsage(u) { usage.push(u); },
     async listTurns(sessionId, userId) { return messages.filter((m) => m.sessionId === sessionId && m.userId === userId); },
     async markSuperseded(sessionId, userId, ids) {
@@ -87,4 +89,17 @@ export function sseResponse(records: string[], status = 200): Response {
     },
   });
   return new Response(body, { status, headers: { 'content-type': 'text/event-stream' } });
+}
+
+/** A stored memory record with sensible defaults, for seeding tests. */
+export function note(over: Partial<NewMemory> & { content: string }): NewMemory {
+  return {
+    id: newMemoryId(), category: 'fact', slot: null, value: null, assertion: 'stated', attributedTo: null, confidence: 0.9,
+    verification: 'user_reported', source: 'user_stated', sourceQuote: null, sourceSessionId: null, sourceMessageId: null,
+    supportingDocumentIds: [], supersedes: null, conflictsWith: [], ...over,
+  };
+}
+
+export async function seed(store: MemoryStore, userId: string, caseId: string | null, ...records: Array<Partial<NewMemory> & { content: string }>): Promise<MemoryItem[]> {
+  return store.apply(userId, caseId, records.map((r) => ({ op: 'insert' as const, record: note(r) })));
 }

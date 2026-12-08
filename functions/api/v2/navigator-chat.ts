@@ -9,7 +9,8 @@
  *   and each turn has a worst-case cost ceiling (NAVIGATOR_MAX_TURN_COST_USD).
  * - Conversations are stored only when LEGAL_CHAT_STORE_CONFIRMED is "true"; otherwise the client sends recent
  *   history and nothing is written. Memory needs NAVIGATOR_MEMORY_STORE_CONFIRMED; case access needs
- *   NAVIGATOR_CASE_ACCESS_ENABLED. Without LEGAL_KB_DB no citation can verify, so all citations are removed.
+ *   NAVIGATOR_CASE_ACCESS_ENABLED. NAVIGATOR_SEMANTIC_MEMORY_ENABLED adds one fast-tier model call per turn to read memory
+ *   (validated against the parent's words, inside the same turn budget). Without LEGAL_KB_DB no citation can verify, so all citations are removed.
  */
 import { loadLegalKnowledgeBase } from './legal-chat';
 import { supabaseObjectStore } from '../_case-documents';
@@ -44,6 +45,7 @@ export async function navigatorDeps(env: NavigatorEnv, uid: string, fetcher: typ
     cases,
     store: rest && env.LEGAL_CHAT_STORE_CONFIRMED === 'true' ? createNavigatorStore(rest) : undefined,
     memory: rest && env.LEGAL_CHAT_STORE_CONFIRMED === 'true' && env.NAVIGATOR_MEMORY_STORE_CONFIRMED === 'true' ? createSupabaseMemoryStore(rest) : undefined,
+    semanticMemory: env.NAVIGATOR_SEMANTIC_MEMORY_ENABLED === 'true',
     catalog: routeCatalogFromEnv(env),
     availableProviders: availableProviders(env),
     modelFor: (spec) => modelFor(spec, keys, fetcher),

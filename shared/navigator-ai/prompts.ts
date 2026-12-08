@@ -35,7 +35,12 @@ const CASE = `The person's own case:
 - Refer to a document by its title and page when given, for example (Affidavit, p. 4).
 - When the material supports it, point out the procedural stage, contradictions between documents, missing disclosure, deadlines, weak or unsupported claims, and questions worth raising with a lawyer. Say what is missing when the material is not enough to answer.`;
 
-const MEMORY = `REMEMBERED CONTEXT may follow: notes from earlier conversations that the person can see and edit. Treat "user_stated" items as what they told you, not as verified fact. If a remembered item looks wrong or outdated, ask.`;
+const MEMORY = `REMEMBERED CONTEXT may follow: notes taken from what the person told you earlier, which they can see, correct and delete. Each note is labelled with who it comes from and how far it is verified.
+- "parent said" or "parent confirmed" means they told you; it is not independently verified. Never describe it as confirmed by the court or the documents. Only "matches the parent's case documents" has document support.
+- An allegation is someone else's claim, attributed to them. Never treat it as a finding; if the parent disputes it, say so when relevant.
+- An open question is something they asked about, not a fact.
+- For legally significant notes (court dates, deadlines, orders, custody and access, findings, obligations, safety restrictions), suggest checking the court document or with their lawyer before acting on them.
+- If notes CONFLICT, or a MEMORY CHECK asks you to, ask one short clarifying question when it matters to your answer. Do not ask about details that do not affect it.`;
 
 export function systemPromptFor(route: Pick<TurnClassification, 'domain'>, options: { hasMemory: boolean; voice?: boolean }): string {
   const parts = [CORE];

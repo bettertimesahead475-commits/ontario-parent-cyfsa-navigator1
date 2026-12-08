@@ -4,7 +4,7 @@
  * prepareNavigatorTurn validates everything that can fail before a byte is streamed or a cent is spent:
  * identity, body, case ownership, session ownership, routing, model availability and the per-turn cost ceiling.
  * streamNavigatorTurn then persists the parent's message, streams the answer (with provider fallback before any
- * text is sent), verifies legal citations, saves explicit memories and records usage.
+ * text is sent), verifies legal citations, updates structured memory and records usage.
  */
 import { sanitizeUntrustedText, validateCaseAccess } from '../legal-intelligence/evidence';
 import type { AuthContext, CaseSnapshot, ChatbotStore, ReadOnlyCaseProvider } from '../legal-intelligence/chat-service';
@@ -12,7 +12,9 @@ import { eligibleSections, type SectionRow } from '../legal-intelligence/retriev
 import type { BudgetDecision } from '../legal-intelligence/chat-budget';
 import { buildContext, type BuiltContext, type SourceRef } from './context';
 import { costUsd, estimateTokens, worstCaseCostUsd, type Rate } from './cost';
-import { extractExplicitMemories, selectMemories, type MemoryItem, type MemoryStore } from './memory';
+import { MemoryConflictError, selectMemories, type MemoryItem, type MemoryStore } from './memory';
+import { EXTRACTION_SYSTEM, extractionPrompt, understandMessage, validateModelCandidates } from './memory-understanding';
+import { previewOps, reconcile, retractForMessages } from './memory-reconcile';
 import { REPAIR_INSTRUCTION, systemPromptFor } from './prompts';
 import { candidatesFor, classifyTurn, type RouteCatalog, type TurnClassification } from './router';
 import { ProviderError, type ChatTurn, type ModelSpec, type ProviderId, type StreamingModel, type TurnDomain } from './types';
@@ -23,6 +25,7 @@ export const MAX_CLIENT_HISTORY_TURNS = 40;
 export const MAX_OUTPUT_TOKENS = { fast: 1_200, standard: 2_000, deep: 3_000 } as const;
 export const VOICE_OUTPUT_TOKENS = 400;
 export const DEFAULT_TOTAL_TIMEOUT_MS = 90_000;
+export const MEMORY_EXTRACTION_TOKENS = 600;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const SUPERSEDED_MODE = 'navigator:superseded';
 
@@ -32,6 +35,8 @@ export interface StoredTurn { readonly id: string; readonly role: string; readon
 export interface NavigatorStore extends ChatbotStore {
   listTurns(sessionId: string, userId: string): Promise<StoredTurn[]>;
   markSuperseded(sessionId: string, userId: string, messageIds: readonly string[]): Promise<void>;
+  /** appendMessage that returns the new row's id, so memories can link to the exact message they came from. */
+  appendTurn?(input: Parameters<ChatbotStore['appendMessage']>[0]): Promise<string | null>;
 }
 
 export interface NavigatorDeps {
@@ -42,6 +47,9 @@ export interface NavigatorDeps {
   /** Absent: ephemeral mode. History comes from the client and nothing is written. */
   store?: NavigatorStore;
   memory?: MemoryStore;
+  /** Use the fast-tier model to read memory from the parent's message (validated against their words). Off: offline extractor only. */
+  semanticMemory?: boolean;
+  newMemoryId?: () => string;
   catalog: RouteCatalog;
   availableProviders: ReadonlySet<ProviderId>;
   modelFor: (spec: ModelSpec) => StreamingModel | null;
@@ -69,7 +77,7 @@ export type NavigatorEvent =
   | { type: 'reset' }
   | { type: 'sources'; sources: Array<SourceRef & { used: boolean }> }
   | { type: 'verification'; status: 'verified' | 'revised' | 'references_removed' | 'no_citations'; unverified: string[]; text?: string }
-  | { type: 'memory'; saved: Array<Pick<MemoryItem, 'id' | 'kind' | 'content'>> }
+  | { type: 'memory'; saved: Array<Pick<MemoryItem, 'id' | 'category' | 'content' | 'assertion' | 'verification'>>; forgotten: string[] }
   | { type: 'done'; usage: { input_tokens: number; output_tokens: number }; cost_usd: number; latency_ms: number; first_token_ms: number | null; incomplete: boolean; stopped: boolean; saved: boolean }
   | { type: 'error'; code: string; message: string; retryable: boolean };
 
@@ -84,6 +92,7 @@ export interface PreparedTurn {
   readonly sessionCaseId: string | null;
   readonly supersede: string[];
   readonly replacedUserText: string | null;
+  readonly caseSnapshot: CaseSnapshot | null;
   readonly startedAt: number;
 }
 
@@ -217,16 +226,26 @@ export async function prepareNavigatorTurn(auth: AuthContext | null, raw: unknow
   const route = classifyTurn({ text: message, previousDomain, caseSelected: Boolean(caseSnapshot) });
 
   let memories: MemoryItem[] = [];
+  let memoryChecks: string[] = [];
   if (deps.memory) {
     try {
-      memories = selectMemories(await deps.memory.list(auth.uid, request.caseId), `${message} ${history.slice(-2).map((t) => t.content).join(' ')}`);
+      const active = await deps.memory.list(auth.uid, request.caseId);
+      memories = selectMemories(active, `${message} ${history.slice(-2).map((t) => t.content).join(' ')}`);
+      // Free dry run of this message against what is remembered: conflicts and uncertain legal details to raise.
+      if (!request.regenerate) {
+        const draft = reconcile(active, understandMessage(message, { voice: request.voice }), { sessionId: request.sessionId, messageId: null, caseSnapshot });
+        memoryChecks = draft.clarify.slice(0, 3);
+        const conflicted = new Set(draft.ops.flatMap((o) => (o.op === 'patch' && o.set.conflictsWith ? [o.id] : [])));
+        for (const item of active) if (conflicted.has(item.id) && !memories.includes(item)) memories.push(item);
+      }
     } catch {
       memories = [];
+      memoryChecks = [];
     }
   }
 
-  const context = buildContext({ domain: route.domain, tier: route.tier, query: message, history, memories, rows: deps.rows, today: deps.today, caseSnapshot });
-  const system = systemPromptFor(route, { hasMemory: memories.length > 0, voice: request.voice });
+  const context = buildContext({ domain: route.domain, tier: route.tier, query: message, history, memories, memoryChecks, rows: deps.rows, today: deps.today, caseSnapshot });
+  const system = systemPromptFor(route, { hasMemory: memories.length > 0 || memoryChecks.length > 0, voice: request.voice });
   const maxTokens = request.voice ? VOICE_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS[route.tier];
   const promptChars = context.promptChars + system.length;
   // Each candidate must fit the ceiling on its own, with room for one citation-repair pass on verified routes.
@@ -236,7 +255,7 @@ export async function prepareNavigatorTurn(auth: AuthContext | null, raw: unknow
   if (!candidatesFor(route.tier, deps.catalog, deps.availableProviders).length) return fail(503, 'NO_MODEL_CONFIGURED', 'The assistant is not available right now.');
   if (!candidates.length) return fail(413, 'TURN_TOO_LARGE', 'This conversation is too long for one reply. Start a new conversation or ask a narrower question.');
 
-  return { ok: true, turn: { auth, request: { ...request, message }, route, context, system, candidates, maxTokens, sessionCaseId, supersede, replacedUserText, startedAt } };
+  return { ok: true, turn: { auth, request: { ...request, message }, route, context, system, candidates, maxTokens, sessionCaseId, supersede, replacedUserText, caseSnapshot, startedAt } };
 }
 
 const BUDGET_MESSAGES: Record<string, string> = {
@@ -264,12 +283,17 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
   const { auth, request, route, context } = turn;
   const store = deps.store;
   let sessionId: string | null = request.sessionId;
+  let userMessageId: string | null = null;
   const injection = sanitizeUntrustedText(request.message).detected || context.promptInjectionDetected;
 
   if (store) {
     try {
       if (!sessionId) sessionId = (await store.createSession({ userId: auth.uid, caseId: turn.sessionCaseId, title: request.message.replace(/\s+/g, ' ').slice(0, 60) })).id;
-      if (!request.regenerate) await store.appendMessage({ sessionId, userId: auth.uid, role: 'user', mode: 'navigator:user', content: request.message, promptInjectionDetected: injection });
+      if (!request.regenerate) {
+        const userTurn = { sessionId, userId: auth.uid, role: 'user' as const, mode: 'navigator:user', content: request.message, promptInjectionDetected: injection };
+        if (store.appendTurn) userMessageId = await store.appendTurn(userTurn);
+        else await store.appendMessage(userTurn);
+      }
     } catch {
       emit({ type: 'error', code: 'CHAT_STORE_UNAVAILABLE', message: 'Your message could not be saved, so it was not sent. Nothing was charged.', retryable: true });
       return;
@@ -295,11 +319,11 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
   const verifyRows = eligibleSections(deps.rows, deps.today);
   const check = (t: string) => checkAnswerCitations(t, verifyRows, deps.authorityCitations, context.sources.length);
 
-  const authorize = async (): Promise<boolean> => {
+  const authorize = async (silent = false): Promise<boolean> => {
     let decision: BudgetDecision;
     try { decision = await deps.authorizeModelCall(); } catch { decision = { allowed: false, reason: 'counter_unavailable' }; }
     if (decision.allowed === true) return true;
-    if (decision.allowed !== false) return false;
+    if (decision.allowed !== false || silent) return false;
     emit({ type: 'error', code: `BUDGET_${decision.reason.toUpperCase()}`, message: BUDGET_MESSAGES[decision.reason], retryable: decision.reason === 'counter_unavailable' });
     return false;
   };
@@ -407,29 +431,46 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
     const usedLabels = new Set(report?.usedLabels ?? []);
     if (context.sources.length) emit({ type: 'sources', sources: context.sources.map((s) => ({ ...s, used: usedLabels.has(s.label) })) });
 
-    // Memory: only what the parent stated explicitly, and only when the memory store is configured.
+    // Memory: structured notes from what the parent said, validated against their words; optional, never blocks the answer.
     if (deps.memory && !request.regenerate) {
-      const fresh = extractExplicitMemories(request.message);
-      if (turn.replacedUserText) {
-        // An edited message replaces what it said: forget notes that came only from the old wording.
-        const keep = new Set(fresh.map((m) => m.content.toLowerCase()));
-        const stale = new Set(extractExplicitMemories(turn.replacedUserText).map((m) => m.content.toLowerCase()).filter((c) => !keep.has(c)));
-        if (stale.size) {
+      let understanding = understandMessage(request.message, { voice: request.voice });
+      const worthReading = !understanding.blocked && understanding.clauses.some((c) => c.act === 'statement' || c.act === 'question');
+      if (deps.semanticMemory && worthReading && !stopped) {
+        const spec = candidatesFor('fast', deps.catalog, deps.availableProviders)[0];
+        const model = spec ? deps.modelFor(spec) : null;
+        const prompt = extractionPrompt(understanding.clauses, request.voice);
+        const chars = prompt.length + EXTRACTION_SYSTEM.length;
+        if (spec && model && cost + worstCaseCostUsd(spec, chars, MEMORY_EXTRACTION_TOKENS, deps.rateCard) <= deps.maxTurnCostUsd && (await authorize(true))) {
           try {
-            for (const item of await deps.memory.list(auth.uid, request.caseId)) {
-              if (stale.has(item.content.toLowerCase()) && item.source === 'user_stated' && item.sourceSessionId === sessionId) await deps.memory.remove(auth.uid, item.id);
-            }
-          } catch { /* memory is optional */ }
+            const result = await model({ system: EXTRACTION_SYSTEM, messages: [{ role: 'user', content: prompt }], maxTokens: MEMORY_EXTRACTION_TOKENS, signal: timeout.signal });
+            inputTokens += result.inputTokens;
+            outputTokens += result.outputTokens;
+            cost += costUsd(spec, result.inputTokens, result.outputTokens, deps.rateCard);
+            const validated = result.complete ? validateModelCandidates(result.text, request.message, understanding.clauses, { voice: request.voice }) : null;
+            if (validated) understanding = { ...understanding, candidates: validated };
+          } catch { /* the offline reading stands */ }
         }
       }
-      const saved: Array<Pick<MemoryItem, 'id' | 'kind' | 'content'>> = [];
-      for (const candidate of fresh) {
+      for (let attempt = 0; attempt < 2; attempt++) {
         try {
-          const item = await deps.memory.add({ userId: auth.uid, caseId: request.caseId, kind: candidate.kind, content: candidate.content, sourceSessionId: sessionId });
-          saved.push({ id: item.id, kind: item.kind, content: item.content });
-        } catch { /* memory is optional */ }
+          const all = await deps.memory.list(auth.uid, request.caseId, { includeHistory: true });
+          // An edited message replaces what it said: retract exactly what the old wording created.
+          const retract = turn.replacedUserText !== null ? retractForMessages(all, turn.supersede) : [];
+          const result = reconcile(previewOps(all, retract), understanding, { sessionId, messageId: userMessageId, caseSnapshot: turn.caseSnapshot, newId: deps.newMemoryId });
+          const ops = [...retract, ...result.ops];
+          if (ops.length) await deps.memory.apply(auth.uid, request.caseId, ops);
+          if (result.saved.length || result.forgotten.length) {
+            emit({
+              type: 'memory',
+              saved: result.saved.map((m) => ({ id: m.id, category: m.category, content: m.content, assertion: m.assertion, verification: m.verification })),
+              forgotten: result.forgotten.map((m) => m.content),
+            });
+          }
+          break;
+        } catch (e) {
+          if (!(e instanceof MemoryConflictError)) break;
+        }
       }
-      if (saved.length) emit({ type: 'memory', saved });
     }
 
     let saved = false;

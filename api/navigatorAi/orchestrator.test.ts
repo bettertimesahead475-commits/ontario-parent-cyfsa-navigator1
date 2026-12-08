@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { prepareNavigatorTurn, savedAssistantContent, streamNavigatorTurn, turnText, type NavigatorDeps } from '../../shared/navigator-ai/orchestrator';
 import { createInMemoryMemoryStore } from '../../shared/navigator-ai/memory';
 import { ProviderError, type StreamRequest } from '../../shared/navigator-ai/types';
-import { baseDeps, caseProvider, CASE_ID, collector, fixture, memoryStore, OTHER, scriptedModel, SESSION_ID, UID } from './helpers';
+import { baseDeps, caseProvider, CASE_ID, collector, fixture, memoryStore, OTHER, scriptedModel, seed, SESSION_ID, UID } from './helpers';
 
 async function run(body: unknown, deps: NavigatorDeps, signal?: AbortSignal) {
   const prepared = await prepareNavigatorTurn({ uid: UID }, body, deps);
@@ -210,7 +210,7 @@ describe('persistence, ownership and case access', () => {
     const calls: StreamRequest[] = [];
     const deps = baseDeps({ '*': scriptedModel(['Noted.', 'Your hearing is on March 14, 2027.'], calls) }, { memory });
     const first = await run({ message: 'Please remember that my next court date is March 14, 2027.' }, deps);
-    expect(first.of('memory')[0].saved.map((s) => s.content)).toContain('my next court date is March 14, 2027');
+    expect(first.of('memory')[0].saved.map((s) => s.content)).toContain('Next court date: March 14, 2027');
     await run({ message: 'When is my court date?' }, deps);
     expect(calls[1].messages.at(-1)!.content).toContain('REMEMBERED CONTEXT');
     expect(calls[1].messages.at(-1)!.content).toContain('March 14, 2027');
@@ -259,16 +259,22 @@ describe('review fixes', () => {
     expect(r.of('verification')[0]).toMatchObject({ status: 'references_removed' });
   });
 
-  it('an edited message replaces the memory its old wording created', async () => {
+  it('an edited message replaces the memory its old wording created and nothing else', async () => {
     const memory = createInMemoryMemoryStore();
-    await memory.add({ userId: UID, caseId: null, kind: 'fact', content: 'my next court date is March 14, 2027', sourceSessionId: SESSION_ID });
-    await memory.add({ userId: UID, caseId: null, kind: 'fact', content: 'my son is 7', sourceSessionId: SESSION_ID });
-    await memory.add({ userId: UID, caseId: null, kind: 'fact', content: 'my daughter is 6', sourceSessionId: 'another-session' });
+    await seed(memory, UID, null,
+      { content: 'Next court date: March 14, 2027', category: 'court_date', slot: 'court_date:next', value: '2027-03-14', sourceSessionId: SESSION_ID, sourceMessageId: 'u1' },
+      { content: 'Son is 7 years old', category: 'child', slot: 'child:son:age', value: '7 years', sourceSessionId: SESSION_ID, sourceMessageId: 'u0' },
+      { content: 'Daughter is 6 years old', category: 'child', slot: 'child:daughter:age', value: '6 years', sourceSessionId: SESSION_ID, sourceMessageId: 'u1' },
+      { content: 'Lawyer: Dana Smith', category: 'person', slot: 'person:lawyer', value: 'dana smith', sourceSessionId: 'another-session', sourceMessageId: 'x9' });
     const m = memoryStore([
-      { id: 'u1', role: 'user', mode: 'navigator:user', content: 'Please remember that my next court date is March 14, 2027. My lawyer is Dana Smith. Remember that my daughter is 6.' },
+      { id: 'u0', role: 'user', mode: 'navigator:user', content: 'My son is 7.' },
+      { id: 'a0', role: 'assistant', mode: 'navigator:general', content: 'Noted.' },
+      { id: 'u1', role: 'user', mode: 'navigator:user', content: 'Please remember that my next court date is March 14, 2027. Remember that my daughter is 6.' },
       { id: 'a1', role: 'assistant', mode: 'navigator:general', content: 'Noted.' },
     ], [{ id: SESSION_ID, userId: UID, caseId: null }]);
     await run({ edit: true, session_id: SESSION_ID, message: 'Please remember that my next court date is March 20, 2027.' }, baseDeps({ '*': scriptedModel(['Noted.']) }, { store: m.store, memory }));
-    expect(memory.all().map((i) => i.content).sort()).toEqual(['my daughter is 6', 'my next court date is March 20, 2027', 'my son is 7']);
+    expect((await memory.list(UID, null)).map((i) => i.content).sort()).toEqual(['Lawyer: Dana Smith', 'Next court date: March 20, 2027', 'Son is 7 years old']);
+    const fresh = (await memory.list(UID, null)).find((i) => i.slot === 'court_date:next')!;
+    expect(fresh.sourceMessageId).toMatch(/^msg-/);
   });
 });
