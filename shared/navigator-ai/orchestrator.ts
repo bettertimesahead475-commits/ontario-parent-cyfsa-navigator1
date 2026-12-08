@@ -129,12 +129,30 @@ export function parseNavigatorRequest(raw: unknown): NavigatorRequest | string {
 }
 
 /** Assistant messages are saved as JSON ({navigator: 1, text, ...}); older plain-text or legal-chat rows are read as text. */
+const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : []);
+
+/** The parent-facing text of an answer saved by /api/v2/legal-chat: {analysis.parent_friendly_view, narrative, disclaimer}. */
+function legalChatAnswerText(saved: any): string | null {
+  if (!saved || typeof saved !== 'object') return null;
+  const view = saved.analysis?.parent_friendly_view;
+  const parts: string[] = [];
+  if (typeof view?.what_this_means_for_you === 'string' && view.what_this_means_for_you.trim()) parts.push(view.what_this_means_for_you.trim());
+  if (saved.narrative?.status === 'ok' && typeof saved.narrative.text === 'string' && saved.narrative.text.trim()) parts.push(saved.narrative.text.trim());
+  const points = strings(view?.key_points);
+  if (points.length) parts.push(points.map((p) => `- ${p}`).join('\n'));
+  const steps = strings(view?.practical_next_steps);
+  if (steps.length) parts.push(`Next steps:\n${steps.map((p) => `- ${p}`).join('\n')}`);
+  return parts.length ? parts.join('\n\n') : null;
+}
+
 export function turnText(stored: StoredTurn): string {
   if (stored.role !== 'assistant') return stored.content;
   try {
     const parsed = JSON.parse(stored.content);
     if (parsed && typeof parsed.text === 'string') return parsed.text;
     if (parsed && typeof parsed.narrative === 'string') return parsed.narrative;
+    const legacy = legalChatAnswerText(parsed);
+    if (legacy) return legacy;
     if (parsed && typeof parsed.analysis?.summary === 'string') return parsed.analysis.summary;
   } catch { /* plain text */ }
   return stored.content;

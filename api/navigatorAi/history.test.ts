@@ -25,7 +25,7 @@ function fakeDb() {
     { id: 'b', session_id: S1, user_id: UID, role: 'assistant', mode: SUPERSEDED_MODE, content: savedAssistantContent({ text: 'Old draft', route: {}, sources: [], incomplete: false }), created_at: '2' },
     { id: 'c', session_id: S1, user_id: UID, role: 'assistant', mode: 'navigator:legal', content: savedAssistantContent({ text: 'Check your notice [S1].', route: {}, sources: [{ label: 'S1', citation: 'CYFSA s. 90', title: 'Hearings', sourceUrl: 'https://www.ontario.ca/laws/statute/17c14', effectiveDate: null } as any], incomplete: false }), created_at: '3' },
     { id: 'd', session_id: S2, user_id: UID, role: 'user', mode: null, content: 'What is a plan of care?', created_at: '1' },
-    { id: 'e', session_id: S2, user_id: UID, role: 'assistant', mode: 'legal', content: JSON.stringify({ narrative: 'A plan of care is a written agreement.', analysis: { professional_legal_view: 'hidden' } }), created_at: '2' },
+    { id: 'e', session_id: S2, user_id: UID, role: 'assistant', mode: 'legal', content: JSON.stringify({ analysis: { parent_friendly_view: { what_this_means_for_you: 'A plan of care is a written agreement.', key_points: ['It sets out services.'], practical_next_steps: ['Ask your lawyer to review it.'] }, professional_legal_view: { summary: 'hidden professional view' } }, narrative: { status: 'ok', text: 'It is usually signed by everyone.' }, disclaimer: 'Legal information, not legal advice.' }), created_at: '2' },
     { id: 'f', session_id: S3, user_id: OTHER, role: 'user', mode: null, content: 'hearing secret', created_at: '1' },
   ];
   const calls: string[] = [];
@@ -105,7 +105,8 @@ describe('restoring saved conversations', () => {
     expect(nav.map((m) => m.text)).toEqual(['When is my hearing about access?', 'Check your notice [S1].']);
     expect(nav[1].sources[0]).toMatchObject({ label: 'S1', citation: 'CYFSA s. 90' });
     const legacy = toHistoryMessages(db.messages.filter((m) => m.session_id === S2).map((m) => ({ id: m.id, role: m.role, mode: m.mode, content: m.content, createdAt: m.created_at, promptInjectionDetected: false })));
-    expect(legacy.map((m) => [m.role, m.text, m.legacy])).toEqual([['user', 'What is a plan of care?', false], ['assistant', 'A plan of care is a written agreement.', true]]);
+    expect(legacy.map((m) => [m.role, m.text, m.legacy])).toEqual([['user', 'What is a plan of care?', false],
+      ['assistant', 'A plan of care is a written agreement.\n\nIt is usually signed by everyone.\n\n- It sets out services.\n\nNext steps:\n- Ask your lawyer to review it.', true]]);
   });
 });
 
@@ -146,6 +147,24 @@ describe('/api/v2/navigator-history', () => {
     expect(JSON.stringify(ok)).not.toContain('Old draft');
     expect((await historyRoute({ request: req(`?session=${S3}`), env: ON, deps: { rest, authenticate: verified() } })).status).toBe(404);
     expect((await historyRoute({ request: req('?session=not-a-uuid'), env: ON, deps: { rest, authenticate: verified() } })).status).toBe(404);
+  });
+
+  it('reopens an earlier legal-chat answer as text, without the professional view', async () => {
+    const { rest } = fakeDb();
+    const body = await (await historyRoute({ request: req(`?session=${S2}`), env: ON, deps: { rest, authenticate: verified() } })).json();
+    expect(body.messages[1].text).toMatch(/^A plan of care is a written agreement\./);
+    expect(JSON.stringify(body)).not.toContain('hidden professional view');
+    expect(JSON.stringify(body)).not.toContain('parent_friendly_view');
+  });
+
+  it('a very long conversation restores its latest messages', async () => {
+    const db = fakeDb();
+    for (let i = 0; i < 620; i++) db.messages.push({ id: `x${i}`, session_id: S1, user_id: UID, role: i % 2 ? 'assistant' : 'user', mode: 'navigator', content: i % 2 ? savedAssistantContent({ text: `answer ${i}`, route: {}, sources: [], incomplete: false }) : `question ${i}`, created_at: `z${String(i).padStart(4, '0')}` });
+    const body = await (await historyRoute({ request: req(`?session=${S1}`), env: ON, deps: { rest: db.rest, authenticate: verified() } })).json();
+    expect(body.truncated).toBe(true);
+    expect(body.messages.at(-1).text).toBe('answer 619');
+    expect(body.messages.at(-2).text).toBe('question 618');
+    expect(body.messages[0].text).toBe('question 120');
   });
 
   it('renames and deletes only the caller’s conversations', async () => {

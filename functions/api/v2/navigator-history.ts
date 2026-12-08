@@ -12,9 +12,9 @@
  * Identity comes only from the verified Firebase token; every query is filtered by that uid.
  */
 import { verifyFirebaseRequest } from '../_auth-check';
-import { deleteSession, getSessionWithMessages, listSessions, renameSession } from '../../../shared/legal-intelligence/chat-history';
+import { deleteSession, listSessions, renameSession } from '../../../shared/legal-intelligence/chat-history';
 import type { RestCall } from '../../../shared/legal-intelligence/supabase-chat-adapters';
-import { searchSessions, searchTerm, toHistoryMessages } from '../../../shared/navigator-ai/history';
+import { getConversation, searchSessions, searchTerm } from '../../../shared/navigator-ai/history';
 import { isNavigatorEnabled, json, notFound, tryRest, verifiedUid, type NavigatorEnv } from './_navigator-env';
 
 const MAX_BODY_BYTES = 2048;
@@ -39,9 +39,8 @@ export const onRequest = async ({ request, env, deps = {} }: Ctx): Promise<Respo
   try {
     if (request.method === 'GET') {
       if (sessionParam !== null) {
-        const found = await getSessionWithMessages(rest, uid, sessionParam);
-        if (!found) return json({ error: 'NOT_FOUND', message: 'That conversation was not found.' }, 404);
-        return json({ session: found.session, messages: toHistoryMessages(found.messages) });
+        const found = await getConversation(rest, uid, sessionParam);
+        return found ? json(found) : json({ error: 'NOT_FOUND', message: 'That conversation was not found.' }, 404);
       }
       const raw = url.searchParams.get('q');
       const q = searchTerm(raw);

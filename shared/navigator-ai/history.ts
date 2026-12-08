@@ -2,10 +2,11 @@
  * Conversation history for the Navigator assistant: titles, search, and turning stored rows (Navigator or the earlier
  * legal chat) into messages the chat can show and continue. Every query is owner-scoped (user_id = verified uid).
  */
-import { MAX_TITLE_CHARS, type SessionSummary, type StoredMessage } from '../legal-intelligence/chat-history';
+import { historyContent, MAX_TITLE_CHARS, type SessionSummary, type StoredMessage } from '../legal-intelligence/chat-history';
 import type { RestCall } from '../legal-intelligence/supabase-chat-adapters';
 import type { SourceRef } from './context';
 import { SUPERSEDED_MODE, turnText } from './orchestrator';
+import { trimEndChars } from './memory-understanding';
 
 export interface HistoryMessage {
   id: string;
@@ -24,10 +25,10 @@ const LEAD_IN = /^(?:(?:hi|hello|hey|ok(?:ay)?|so|um|uh|please|thanks|thank you)
 export function titleFromMessage(text: string): string {
   const clean = text.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().replace(LEAD_IN, '');
   const sentence = /^(.{12,}?[.?!])(?:\s|$)/.exec(clean)?.[1] ?? clean;
-  let title = sentence.replace(/[.!]+$/, '');
+  let title = trimEndChars(sentence, '.!');
   if (Array.from(title).length > MAX_TITLE_CHARS) {
     const cut = Array.from(title).slice(0, MAX_TITLE_CHARS - 1).join('');
-    title = `${cut.slice(0, cut.lastIndexOf(' ') > 20 ? cut.lastIndexOf(' ') : cut.length).replace(/[,;:\s]+$/, '')}…`;
+    title = `${trimEndChars(cut.slice(0, cut.lastIndexOf(' ') > 20 ? cut.lastIndexOf(' ') : cut.length), ',;: \t')}…`;
   }
   return title ? title.charAt(0).toUpperCase() + title.slice(1) : 'New conversation';
 }
@@ -110,4 +111,21 @@ export function groupSessions(sessions: readonly SessionSummary[], now: Date = n
     groups.set(label, [...(groups.get(label) ?? []), s]);
   }
   return [...groups.entries()].map(([label, items]) => ({ label, items }));
+}
+
+export const MAX_RESTORED_MESSAGES = 500;
+
+/** One conversation with its most recent messages (oldest first), or null when this owner has no such conversation. */
+export async function getConversation(rest: RestCall, uid: string, sessionId: string): Promise<{ session: SessionSummary; messages: HistoryMessage[]; truncated: boolean } | null> {
+  if (!UUID.test(sessionId)) return null;
+  const found = rows(await rest('GET', `chatbot_sessions?select=id,title,case_id,updated_at&id=eq.${enc(sessionId)}&user_id=eq.${enc(uid)}&limit=2`));
+  if (found.length !== 1) return null;
+  // Newest first, so a long conversation shows (and edits) its real latest turns.
+  const recent = rows(await rest('GET', `chatbot_messages?select=id,role,mode,content,created_at,prompt_injection_detected&session_id=eq.${enc(sessionId)}&user_id=eq.${enc(uid)}&order=created_at.desc,id.desc&limit=${MAX_RESTORED_MESSAGES + 1}`));
+  const truncated = recent.length > MAX_RESTORED_MESSAGES;
+  const stored: StoredMessage[] = recent.slice(0, MAX_RESTORED_MESSAGES).reverse().map((m) => ({
+    id: String(m.id), role: String(m.role), mode: m.mode ?? null, content: historyContent(String(m.role), m.content),
+    createdAt: String(m.created_at), promptInjectionDetected: m.prompt_injection_detected === true,
+  }));
+  return { session: summary(found[0]), messages: toHistoryMessages(stored), truncated };
 }
