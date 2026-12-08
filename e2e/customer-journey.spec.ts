@@ -72,9 +72,11 @@ test.describe.serial("customer journey", () => {
     await page.locator('input[type="file"][accept*=".txt"]').setInputFiles(AFFIDAVIT);
     await expect(page.getByText("synthetic-affidavit.txt").first()).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => backend.analyzeCalls, { timeout: 60_000 }).toBeGreaterThan(0);
-    await expect.poll(() => backend.tables.navigator_case_documents.length, { timeout: 60_000 }).toBeGreaterThan(0);
+    await expect.poll(
+      () => backend.tables.navigator_case_documents.find(d => d.filename === "synthetic-affidavit.txt")?.matter_id,
+      { timeout: 60_000 },
+    ).toBe(matterId(CASE_TITLE));
     await expect.poll(() => backend.tables.navigator_case_items.length, { timeout: 60_000 }).toBeGreaterThan(0);
-    expect(backend.tables.navigator_case_documents.find(d => d.filename === "synthetic-affidavit.txt")?.matter_id).toBe(matterId(CASE_TITLE));
   });
 
   test("the workspace populates from the attached analysis", async ({ page }) => {

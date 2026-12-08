@@ -91,8 +91,8 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
 
   if (user === undefined) {
     return (
-      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
-        <Loader2 className="w-6 h-6 animate-spin text-brand-500" />
+      <div role="status" className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
+        <Loader2 aria-hidden="true" className="w-6 h-6 animate-spin text-brand-500" />
         <span className="text-xs text-slate-400 font-sans">Connecting secure session...</span>
       </div>
     );
