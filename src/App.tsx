@@ -36,6 +36,8 @@ const ParentChatBot = lazy(() => import("./components/ParentChatBot"));
 const LegacySharedDataPrompt = lazy(() => import("./components/LegacySharedDataPrompt"));
 const LegalTerminologyDrawer = lazy(() => import("./components/LegalTerminologyDrawer"));
 const PricingTab = lazy(() => import("./components/PricingTab"));
+// Draft sponsorship page. Not linked from navigation or pricing; noindex while mounted.
+const FoundingFamilySponsors = lazy(() => import("./components/FoundingFamilySponsors"));
 // Admin-only Marketing Agent console; intentionally omitted from public navigation.
 const AdminConsole = lazy(() => import("./components/admin/AdminConsole"));
 const EvidenceReviewWorkspace = lazy(() => import("./components/EvidenceReviewWorkspace"));
@@ -395,6 +397,10 @@ export default function App() {
 
           <Route path="/defense-strategies">
             <DefenseStrategiesTab />
+          </Route>
+
+          <Route path="/founding-family-access">
+            <FoundingFamilySponsors />
           </Route>
 
           <Route path="/pricing">

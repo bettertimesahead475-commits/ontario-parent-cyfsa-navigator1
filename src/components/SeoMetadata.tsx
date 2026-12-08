@@ -47,6 +47,7 @@ export const NOINDEX_ROUTE_META = parseRouteTable(`
 /document-analyzer :: Document Analyzer | CYFSA Navigator :: Analyze and organize Ontario CAS case documents in your account.
 /templates :: Forms and Case Brief Workspace | CYFSA Navigator :: Prepare case notes, timelines and a lawyer case brief in your account.
 /signup :: Your Account | CYFSA Navigator :: Create or manage your CYFSA Navigator account.
+/founding-family-access :: Founding Family Access Initiative (draft) | CYFSA Navigator :: Draft sponsorship proposal. Not published and not linked from the site.
 /review :: Evidence Review | CYFSA Navigator :: Review saved case evidence in your account.
 /professional-workspace :: Professional Workspace | CYFSA Navigator :: Workspace for invited professionals.
 /case-workspace :: Case Workspace | CYFSA Navigator :: Organize case actions in your account.
