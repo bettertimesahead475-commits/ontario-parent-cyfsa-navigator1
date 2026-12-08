@@ -24,9 +24,9 @@ jobs:
       - name: Verify isolated deployment credentials
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: '6dea4d69ac820b3b1736b302971190df'
         run: |
-          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo 'Cloudflare staging deployment credentials are unavailable.'; exit 1; }
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo 'CLOUDFLARE_API_TOKEN is unavailable in the cloudflare-staging environment.'; exit 1; }
           node --input-type=module -e "const c = JSON.parse(process.env.VITE_STAGING_FIREBASE_CONFIG || '{}'); if (c.projectId !== 'cyfsa-navigator-e2e-20261108' || c.authDomain !== 'cyfsa-navigator-e2e-20261108.firebaseapp.com' || !c.apiKey || !c.appId) { console.error('Isolated Firebase build configuration is unavailable or invalid.'); process.exit(1); }"
       - run: npm ci --ignore-scripts
       - run: npm run lint
@@ -41,7 +41,7 @@ jobs:
       - name: Upload to isolated QA with existing dashboard bindings
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: '6dea4d69ac820b3b1736b302971190df'
         run: |
           release_directory="$(mktemp -d)"
           cp -a dist/. "$release_directory"
