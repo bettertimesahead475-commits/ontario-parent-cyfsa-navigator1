@@ -1,0 +1,445 @@
+/**
+ * Navigator conversational engine: one turn, end to end.
+ *
+ * prepareNavigatorTurn validates everything that can fail before a byte is streamed or a cent is spent:
+ * identity, body, case ownership, session ownership, routing, model availability and the per-turn cost ceiling.
+ * streamNavigatorTurn then persists the parent's message, streams the answer (with provider fallback before any
+ * text is sent), verifies legal citations, saves explicit memories and records usage.
+ */
+import { sanitizeUntrustedText, validateCaseAccess } from '../legal-intelligence/evidence';
+import type { AuthContext, CaseSnapshot, ChatbotStore, ReadOnlyCaseProvider } from '../legal-intelligence/chat-service';
+import type { SectionRow } from '../legal-intelligence/retrieval';
+import type { BudgetDecision } from '../legal-intelligence/chat-budget';
+import { buildContext, type BuiltContext, type SourceRef } from './context';
+import { costUsd, estimateTokens, worstCaseCostUsd, type Rate } from './cost';
+import { extractExplicitMemories, selectMemories, type MemoryItem, type MemoryStore } from './memory';
+import { REPAIR_INSTRUCTION, systemPromptFor } from './prompts';
+import { candidatesFor, classifyTurn, type RouteCatalog, type TurnClassification } from './router';
+import { ProviderError, type ChatTurn, type ModelSpec, type ProviderId, type StreamingModel, type TurnDomain } from './types';
+import { checkAnswerCitations, needsRepair, stripUnverified, type CitationReport } from './verify';
+
+export const MAX_MESSAGE_CHARS = 8_000;
+export const MAX_CLIENT_HISTORY_TURNS = 40;
+export const MAX_OUTPUT_TOKENS = { fast: 1_200, standard: 2_000, deep: 3_000 } as const;
+export const VOICE_OUTPUT_TOKENS = 400;
+export const DEFAULT_TOTAL_TIMEOUT_MS = 90_000;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const SUPERSEDED_MODE = 'navigator:superseded';
+
+export interface StoredTurn { readonly id: string; readonly role: string; readonly mode: string | null; readonly content: string }
+
+/** The legal-chat store plus the two history operations the conversational engine needs. */
+export interface NavigatorStore extends ChatbotStore {
+  listTurns(sessionId: string, userId: string): Promise<StoredTurn[]>;
+  markSuperseded(sessionId: string, userId: string, messageIds: readonly string[]): Promise<void>;
+}
+
+export interface NavigatorDeps {
+  rows: readonly SectionRow[];
+  authorityCitations: readonly string[];
+  today: string;
+  cases?: ReadOnlyCaseProvider;
+  /** Absent: ephemeral mode. History comes from the client and nothing is written. */
+  store?: NavigatorStore;
+  memory?: MemoryStore;
+  catalog: RouteCatalog;
+  availableProviders: ReadonlySet<ProviderId>;
+  modelFor: (spec: ModelSpec) => StreamingModel | null;
+  /** Called before every paid provider call. A refusal stops the turn; nothing is sent to a provider. */
+  authorizeModelCall: () => Promise<BudgetDecision>;
+  rateCard?: Record<string, Rate>;
+  maxTurnCostUsd: number;
+  totalTimeoutMs?: number;
+  now?: () => number;
+}
+
+export interface NavigatorRequest {
+  message: string;
+  sessionId: string | null;
+  caseId: string | null;
+  regenerate: boolean;
+  edit: boolean;
+  voice: boolean;
+  clientHistory: ChatTurn[];
+}
+
+export type NavigatorEvent =
+  | { type: 'meta'; session_id: string | null; persistence: 'server' | 'ephemeral'; route: { domain: TurnDomain; tier: string; provider: ProviderId; model: string; high_consequence: boolean } }
+  | { type: 'delta'; text: string }
+  | { type: 'reset' }
+  | { type: 'sources'; sources: Array<SourceRef & { used: boolean }> }
+  | { type: 'verification'; status: 'verified' | 'revised' | 'references_removed' | 'no_citations'; unverified: string[]; text?: string }
+  | { type: 'memory'; saved: Array<Pick<MemoryItem, 'id' | 'kind' | 'content'>> }
+  | { type: 'done'; usage: { input_tokens: number; output_tokens: number }; cost_usd: number; latency_ms: number; first_token_ms: number | null; incomplete: boolean; stopped: boolean; saved: boolean }
+  | { type: 'error'; code: string; message: string; retryable: boolean };
+
+export interface PreparedTurn {
+  readonly auth: AuthContext;
+  readonly request: NavigatorRequest;
+  readonly route: TurnClassification;
+  readonly context: BuiltContext;
+  readonly system: string;
+  readonly candidates: ModelSpec[];
+  readonly maxTokens: number;
+  readonly sessionCaseId: string | null;
+  readonly supersede: string[];
+  readonly startedAt: number;
+}
+
+type Prepared = { ok: true; turn: PreparedTurn } | { ok: false; status: number; body: { error: string; message: string } };
+
+const fail = (status: number, error: string, message: string): Prepared => ({ ok: false, status, body: { error, message } });
+
+export function parseNavigatorRequest(raw: unknown): NavigatorRequest | string {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'A JSON object is required.';
+  const b = raw as Record<string, unknown>;
+  const regenerate = b.regenerate === true;
+  const edit = b.edit === true;
+  if (regenerate && edit) return 'Choose either regenerate or edit, not both.';
+  const message = typeof b.message === 'string' ? b.message.trim() : '';
+  if (!regenerate && !message) return 'Type a message first.';
+  if (message.length > MAX_MESSAGE_CHARS) return `Messages are limited to ${MAX_MESSAGE_CHARS} characters.`;
+  const sessionId = b.session_id == null ? null : typeof b.session_id === 'string' && UUID.test(b.session_id) ? b.session_id : undefined;
+  if (sessionId === undefined) return 'session_id must be a UUID.';
+  const caseId = b.case_id == null || b.case_id === '' ? null : typeof b.case_id === 'string' && UUID.test(b.case_id) ? b.case_id : undefined;
+  if (caseId === undefined) return 'case_id is not valid.';
+  const clientHistory: ChatTurn[] = [];
+  if (b.history !== undefined) {
+    if (!Array.isArray(b.history) || b.history.length > MAX_CLIENT_HISTORY_TURNS) return `history must be a list of at most ${MAX_CLIENT_HISTORY_TURNS} turns.`;
+    for (const t of b.history) {
+      const turn = t as Record<string, unknown>;
+      if ((turn?.role !== 'user' && turn?.role !== 'assistant') || typeof turn.content !== 'string' || turn.content.length > MAX_MESSAGE_CHARS * 2) return 'history entries need a role and text.';
+      clientHistory.push({ role: turn.role, content: turn.content });
+    }
+  }
+  return { message, sessionId, caseId, regenerate, edit, voice: b.voice === true, clientHistory };
+}
+
+/** Assistant messages are saved as JSON ({navigator: 1, text, ...}); older plain-text or legal-chat rows are read as text. */
+export function turnText(stored: StoredTurn): string {
+  if (stored.role !== 'assistant') return stored.content;
+  try {
+    const parsed = JSON.parse(stored.content);
+    if (parsed && typeof parsed.text === 'string') return parsed.text;
+    if (parsed && typeof parsed.narrative === 'string') return parsed.narrative;
+    if (parsed && typeof parsed.analysis?.summary === 'string') return parsed.analysis.summary;
+  } catch { /* plain text */ }
+  return stored.content;
+}
+
+/** chatbot_messages.content is limited to 20,000 characters. Sources are dropped first, then the text is shortened. */
+export const MAX_SAVED_CONTENT_CHARS = 19_500;
+export function savedAssistantContent(value: { text: string; route: object; sources: readonly SourceRef[]; incomplete: boolean }): string {
+  let out = JSON.stringify({ navigator: 1, ...value });
+  if (out.length <= MAX_SAVED_CONTENT_CHARS) return out;
+  out = JSON.stringify({ navigator: 1, ...value, sources: [] });
+  if (out.length <= MAX_SAVED_CONTENT_CHARS) return out;
+  const over = out.length - MAX_SAVED_CONTENT_CHARS + 20;
+  return JSON.stringify({ navigator: 1, ...value, sources: [], text: value.text.slice(0, Math.max(0, value.text.length - over * 2)) + ' …', incomplete: true });
+}
+
+function domainOf(mode: string | null): TurnDomain | null {
+  const m = /^navigator:(general|legal|case)$/.exec(mode ?? '');
+  return m ? (m[1] as TurnDomain) : null;
+}
+
+export async function prepareNavigatorTurn(auth: AuthContext | null, raw: unknown, deps: NavigatorDeps): Promise<Prepared> {
+  const startedAt = (deps.now ?? Date.now)();
+  if (!auth?.uid) return fail(401, 'SIGN_IN_REQUIRED', 'Please sign in.');
+  const parsed = parseNavigatorRequest(raw);
+  if (typeof parsed === 'string') return fail(400, 'INVALID_REQUEST', parsed);
+  const request = parsed;
+
+  let caseSnapshot: CaseSnapshot | null = null;
+  if (request.caseId) {
+    if (!deps.cases) return fail(503, 'CASE_ACCESS_UNAVAILABLE', 'Case access is not configured.');
+    try {
+      caseSnapshot = await deps.cases.getCase(request.caseId, auth);
+    } catch {
+      return fail(503, 'CASE_ACCESS_UNAVAILABLE', 'Your case could not be loaded. Try again shortly.');
+    }
+    // The parent assistant reads only the caller's own case. Reviewer access stays on the professional legal-chat route.
+    if (!caseSnapshot || caseSnapshot.accessedAs === 'INVITED_REVIEWER' || !validateCaseAccess(auth.uid, caseSnapshot.ownerId, caseSnapshot.id)) {
+      return fail(404, 'CASE_NOT_FOUND', 'That case was not found in your account.');
+    }
+  }
+
+  let history: ChatTurn[] = request.clientHistory;
+  let previousDomain: TurnDomain | null = null;
+  let message = request.message;
+  const supersede: string[] = [];
+  let sessionCaseId = request.caseId;
+  if (deps.store) {
+    history = [];
+    if (request.sessionId) {
+      let session;
+      try {
+        session = await deps.store.getSession(request.sessionId);
+      } catch {
+        return fail(503, 'CHAT_STORE_UNAVAILABLE', 'Your conversation could not be loaded. Try again shortly.');
+      }
+      if (!session || session.userId !== auth.uid) return fail(404, 'SESSION_NOT_FOUND', 'That conversation was not found.');
+      if ((session.caseId ?? null) !== request.caseId) return fail(409, 'SESSION_CASE_MISMATCH', 'This conversation belongs to a different case.');
+      sessionCaseId = session.caseId;
+      let stored: StoredTurn[];
+      try {
+        stored = (await deps.store.listTurns(request.sessionId, auth.uid)).filter((t) => t.mode !== SUPERSEDED_MODE && (t.role === 'user' || t.role === 'assistant'));
+      } catch {
+        return fail(503, 'CHAT_STORE_UNAVAILABLE', 'Your conversation could not be loaded. Try again shortly.');
+      }
+      if (request.regenerate || request.edit) {
+        let lastUser = -1;
+        for (let i = stored.length - 1; i >= 0; i--) if (stored[i].role === 'user') { lastUser = i; break; }
+        if (lastUser < 0) return fail(409, 'NOTHING_TO_REPLACE', 'There is no earlier message to redo.');
+        if (request.regenerate) message = stored[lastUser].content;
+        supersede.push(...stored.slice(request.regenerate ? lastUser + 1 : lastUser).map((t) => t.id));
+        stored = stored.slice(0, lastUser);
+      }
+      for (const t of stored) {
+        history.push({ role: t.role as 'user' | 'assistant', content: turnText(t) });
+        if (t.role === 'assistant') previousDomain = domainOf(t.mode) ?? previousDomain;
+      }
+    } else if (request.regenerate || request.edit) {
+      return fail(409, 'NOTHING_TO_REPLACE', 'There is no earlier message to redo.');
+    }
+  } else if (request.regenerate && !message) {
+    return fail(400, 'INVALID_REQUEST', 'Send the message to regenerate.');
+  }
+
+  const route = classifyTurn({ text: message, previousDomain, caseSelected: Boolean(caseSnapshot) });
+
+  let memories: MemoryItem[] = [];
+  if (deps.memory) {
+    try {
+      memories = selectMemories(await deps.memory.list(auth.uid, request.caseId), `${message} ${history.slice(-2).map((t) => t.content).join(' ')}`);
+    } catch {
+      memories = [];
+    }
+  }
+
+  const context = buildContext({ domain: route.domain, tier: route.tier, query: message, history, memories, rows: deps.rows, today: deps.today, caseSnapshot });
+  const system = systemPromptFor(route, { hasMemory: memories.length > 0, voice: request.voice });
+  const maxTokens = request.voice ? VOICE_OUTPUT_TOKENS : MAX_OUTPUT_TOKENS[route.tier];
+  const promptChars = context.promptChars + system.length;
+  // Each candidate must fit the ceiling on its own, with room for one citation-repair pass on verified routes.
+  const passes = route.verify ? 2 : 1;
+  const candidates = candidatesFor(route.tier, deps.catalog, deps.availableProviders)
+    .filter((spec) => worstCaseCostUsd(spec, promptChars, maxTokens, deps.rateCard) * passes <= deps.maxTurnCostUsd);
+  if (!candidatesFor(route.tier, deps.catalog, deps.availableProviders).length) return fail(503, 'NO_MODEL_CONFIGURED', 'The assistant is not available right now.');
+  if (!candidates.length) return fail(413, 'TURN_TOO_LARGE', 'This conversation is too long for one reply. Start a new conversation or ask a narrower question.');
+
+  return { ok: true, turn: { auth, request: { ...request, message }, route, context, system, candidates, maxTokens, sessionCaseId, supersede, startedAt } };
+}
+
+const BUDGET_MESSAGES: Record<string, string> = {
+  emergency_stop: 'The assistant is paused right now. Nothing was charged.',
+  user_limit: 'You have reached today\'s assistant limit. It resets at midnight UTC. Nothing was charged.',
+  global_limit: 'The assistant is at capacity for today. Please try again tomorrow. Nothing was charged.',
+  counter_unavailable: 'The assistant could not check its usage limit, so it did not answer. Please try again shortly.',
+};
+
+function anySignal(signals: Array<AbortSignal | undefined>): { signal: AbortSignal; cleanup: () => void } {
+  const controller = new AbortController();
+  const listeners: Array<() => void> = [];
+  for (const s of signals) {
+    if (!s) continue;
+    if (s.aborted) controller.abort();
+    const l = () => controller.abort();
+    s.addEventListener('abort', l, { once: true });
+    listeners.push(() => s.removeEventListener('abort', l));
+  }
+  return { signal: controller.signal, cleanup: () => listeners.forEach((f) => f()) };
+}
+
+export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDeps, emit: (e: NavigatorEvent) => void, clientSignal?: AbortSignal): Promise<void> {
+  const now = deps.now ?? Date.now;
+  const { auth, request, route, context } = turn;
+  const store = deps.store;
+  let sessionId: string | null = request.sessionId;
+  const injection = sanitizeUntrustedText(request.message).detected || context.promptInjectionDetected;
+
+  if (store) {
+    try {
+      if (!sessionId) sessionId = (await store.createSession({ userId: auth.uid, caseId: turn.sessionCaseId, title: request.message.replace(/\s+/g, ' ').slice(0, 60) })).id;
+      if (!request.regenerate) await store.appendMessage({ sessionId, userId: auth.uid, role: 'user', mode: 'navigator:user', content: request.message, promptInjectionDetected: injection });
+    } catch {
+      emit({ type: 'error', code: 'CHAT_STORE_UNAVAILABLE', message: 'Your message could not be saved, so it was not sent. Nothing was charged.', retryable: true });
+      return;
+    }
+  }
+
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), deps.totalTimeoutMs ?? DEFAULT_TOTAL_TIMEOUT_MS);
+  const { signal, cleanup } = anySignal([clientSignal, timeout.signal]);
+  let inputTokens = 0;
+  let outputTokens = 0;
+  let cost = 0;
+  let text = '';
+  let firstTokenAt: number | null = null;
+  let used: ModelSpec | null = null;
+  let incomplete = false;
+  let stopped = false;
+
+  const authorize = async (): Promise<boolean> => {
+    let decision: BudgetDecision;
+    try { decision = await deps.authorizeModelCall(); } catch { decision = { allowed: false, reason: 'counter_unavailable' }; }
+    if (decision.allowed === true) return true;
+    if (decision.allowed !== false) return false;
+    emit({ type: 'error', code: `BUDGET_${decision.reason.toUpperCase()}`, message: BUDGET_MESSAGES[decision.reason], retryable: decision.reason === 'counter_unavailable' });
+    return false;
+  };
+
+  try {
+    for (const spec of turn.candidates) {
+      const model = deps.modelFor(spec);
+      if (!model) continue;
+      if (!(await authorize())) return;
+      emit({ type: 'meta', session_id: sessionId, persistence: store ? 'server' : 'ephemeral', route: { domain: route.domain, tier: route.tier, provider: spec.provider, model: spec.model, high_consequence: route.highConsequence } });
+      let emitted = '';
+      try {
+        const result = await model({
+          system: turn.system,
+          messages: context.messages,
+          maxTokens: turn.maxTokens,
+          signal,
+          onDelta: (t) => {
+            if (firstTokenAt === null) firstTokenAt = now();
+            emitted += t;
+            emit({ type: 'delta', text: t });
+          },
+        });
+        inputTokens += result.inputTokens;
+        outputTokens += result.outputTokens;
+        cost += costUsd(spec, result.inputTokens, result.outputTokens, deps.rateCard);
+        text = result.text;
+        incomplete = !result.complete;
+        used = spec;
+        break;
+      } catch (e) {
+        // The provider may have billed for a partial answer; count it at the conservative estimate.
+        if (emitted) {
+          const estimatedOut = estimateTokens(emitted.length);
+          outputTokens += estimatedOut;
+          cost += costUsd(spec, estimateTokens(turn.context.promptChars + turn.system.length), estimatedOut, deps.rateCard);
+        }
+        if (signal.aborted) {
+          text = emitted;
+          used = spec;
+          stopped = Boolean(clientSignal?.aborted);
+          incomplete = true;
+          break;
+        }
+        // Mid-stream failure: tell the client to discard the partial text, then try the next provider.
+        if (emitted) emit({ type: 'reset' });
+        if (!(e instanceof ProviderError)) console.error('NAVIGATOR_MODEL_ERROR', e instanceof Error ? e.name : 'unknown');
+        continue;
+      }
+    }
+    if (!used) {
+      emit({ type: 'error', code: 'MODEL_UNAVAILABLE', message: 'The assistant could not reach a model just now. Please try again in a moment. Nothing was charged.', retryable: true });
+      return;
+    }
+    if (!text.trim() && !stopped) {
+      emit({ type: 'error', code: 'EMPTY_ANSWER', message: 'The assistant returned no answer. Please try again.', retryable: true });
+      return;
+    }
+
+    // Verification: legal and case answers may cite only references in the verified corpus.
+    let report: CitationReport | null = null;
+    if (route.verify && text.trim()) {
+      report = checkAnswerCitations(text, deps.rows, deps.authorityCitations, context.sources.length);
+      if (needsRepair(report) && !stopped) {
+        const original = report.unverified.concat(report.unknownLabels);
+        let repaired: string | null = null;
+        if (await authorize()) {
+          try {
+            const model = deps.modelFor(used);
+            const result = model ? await model({
+              system: turn.system,
+              messages: [...context.messages, { role: 'assistant', content: text }, { role: 'user', content: REPAIR_INSTRUCTION(original) }],
+              maxTokens: turn.maxTokens,
+              signal,
+            }) : null;
+            if (result) {
+              inputTokens += result.inputTokens;
+              outputTokens += result.outputTokens;
+              cost += costUsd(used, result.inputTokens, result.outputTokens, deps.rateCard);
+              if (result.complete && result.text.trim()) repaired = result.text;
+            }
+          } catch { repaired = null; }
+        } else {
+          // The budget refusal was already reported; the parent still gets the answer with unverified references removed.
+        }
+        let status: 'revised' | 'references_removed' = 'revised';
+        if (repaired) {
+          const second = checkAnswerCitations(repaired, deps.rows, deps.authorityCitations, context.sources.length);
+          text = needsRepair(second) ? stripUnverified(repaired, second) : repaired;
+          if (needsRepair(second)) status = 'references_removed';
+          report = checkAnswerCitations(text, deps.rows, deps.authorityCitations, context.sources.length);
+        } else {
+          text = stripUnverified(text, report);
+          status = 'references_removed';
+          report = checkAnswerCitations(text, deps.rows, deps.authorityCitations, context.sources.length);
+        }
+        emit({ type: 'verification', status, unverified: original, text });
+      } else if (needsRepair(report)) {
+        text = stripUnverified(text, report);
+        emit({ type: 'verification', status: 'references_removed', unverified: report.unverified.concat(report.unknownLabels), text });
+        report = checkAnswerCitations(text, deps.rows, deps.authorityCitations, context.sources.length);
+      } else {
+        emit({ type: 'verification', status: report.verified.length || report.usedLabels.length ? 'verified' : 'no_citations', unverified: [] });
+      }
+    }
+    const usedLabels = new Set(report?.usedLabels ?? []);
+    if (context.sources.length) emit({ type: 'sources', sources: context.sources.map((s) => ({ ...s, used: usedLabels.has(s.label) })) });
+
+    // Memory: only what the parent stated explicitly, and only when the memory store is configured.
+    if (deps.memory && !request.regenerate) {
+      const saved: Array<Pick<MemoryItem, 'id' | 'kind' | 'content'>> = [];
+      for (const candidate of extractExplicitMemories(request.message)) {
+        try {
+          const item = await deps.memory.add({ userId: auth.uid, caseId: request.caseId, kind: candidate.kind, content: candidate.content, sourceSessionId: sessionId });
+          saved.push({ id: item.id, kind: item.kind, content: item.content });
+        } catch { /* memory is optional */ }
+      }
+      if (saved.length) emit({ type: 'memory', saved });
+    }
+
+    let saved = false;
+    if (store && sessionId) {
+      try {
+        await store.appendMessage({
+          sessionId,
+          userId: auth.uid,
+          role: 'assistant',
+          mode: `navigator:${route.domain}`,
+          content: savedAssistantContent({
+            text,
+            route: { domain: route.domain, tier: route.tier, provider: used.provider, model: used.model },
+            sources: context.sources.filter((s) => usedLabels.has(s.label)),
+            incomplete,
+          }),
+          promptInjectionDetected: injection,
+        });
+        if (turn.supersede.length) await store.markSuperseded(sessionId, auth.uid, turn.supersede);
+        await store.recordUsage({ userId: auth.uid, sessionId, feature: `navigator:${route.domain}:${route.tier}:${used.provider}`, inputTokens, outputTokens });
+        saved = true;
+      } catch {
+        saved = false;
+      }
+    }
+    emit({
+      type: 'done',
+      usage: { input_tokens: inputTokens, output_tokens: outputTokens },
+      cost_usd: Math.round(cost * 1e6) / 1e6,
+      latency_ms: now() - turn.startedAt,
+      first_token_ms: firstTokenAt === null ? null : firstTokenAt - turn.startedAt,
+      incomplete,
+      stopped,
+      saved,
+    });
+  } finally {
+    clearTimeout(timer);
+    cleanup();
+  }
+}

@@ -46,6 +46,7 @@ const DataDeletionPage = lazy(() => import("./components/DataDeletionPage"));
 const CaseActionWorkspace = lazy(() => import("./components/CaseActionWorkspace"));
 const RequireAuth = lazy(() => import("./components/RequireAuth"));
 const LegalAssistantPage = lazy(() => import("./components/LegalAssistantPage"));
+const NavigatorChat = lazy(() => import("./components/navigator/NavigatorChat"));
 const MigrationNotice = lazy(() => import("./components/MigrationNotice"));
 import { onAuthStateChanged, User as FirebaseUser } from "firebase/auth";
 import { setQueueOwnerProvider } from "./utils/caseWorkspace/durableQueue";
@@ -53,7 +54,7 @@ import { auth, signOutOfAccount } from "./utils/firebase";
 
 // Core icons represent core section identity
 import { Scale, BookOpen, Clock, Heart, Sparkles, FileSpreadsheet, Headphones, Users, ChevronRight, Menu, X, AlertCircle, Settings, Smartphone, Check, Printer, Shield, User, FolderHeart, Coins, LogOut, MessageSquare } from "lucide-react";
-import { isLegalAssistantEnabled, legalAssistantNavGroup } from "./utils/legalAssistantAvailability";
+import { isLegalAssistantEnabled, isNavigatorAssistantEnabled, legalAssistantNavGroup } from "./utils/legalAssistantAvailability";
 import LegalAssistantUnavailable from "./components/LegalAssistantUnavailable";
 
 export default function App() {
@@ -147,7 +148,8 @@ export default function App() {
   }, []);
 
   // Six primary destinations; keep existing URLs intact for bookmarks and deep links.
-  const legalEnabled = isLegalAssistantEnabled();
+  const navigatorEnabled = isNavigatorAssistantEnabled();
+  const legalEnabled = isLegalAssistantEnabled() || navigatorEnabled;
   const navGroups = [
     { name: "Start Here", path: "/", icon: <Heart className="w-4 h-4" />, children: [] },
     { name: "Your Rights & CAS Powers", path: "/cas-powers-rights", icon: <Scale className="w-4 h-4" />, children: [
@@ -510,7 +512,7 @@ export default function App() {
 
           <Route path="/legal-chat">
             <RequireAuth>
-              {legalEnabled ? <LegalAssistantPage /> : <LegalAssistantUnavailable />}
+              {navigatorEnabled ? <NavigatorChat /> : legalEnabled ? <LegalAssistantPage /> : <LegalAssistantUnavailable />}
             </RequireAuth>
           </Route>
 
