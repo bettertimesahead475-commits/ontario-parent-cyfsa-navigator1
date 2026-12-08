@@ -247,24 +247,46 @@ function reviewedSourceView(response: ChatResponse, query: string, deps: LegalCh
   const clean = sanitizeUntrustedText(query).cleaned.toLowerCase();
   const normalize = (value: string) => ` ${value.replace(/[^a-z0-9]+/g, ' ').trim()} `;
   const words = normalize(clean);
+  const dates = [...clean.matchAll(/\b20\d{2}-[01]\d-[0-3]\d\b/g)].map(([date]) => date);
   const historical = response.applicable_law_date < '2026-07-01' ||
     response.applicable_law_date > deps.today ||
-    [...clean.matchAll(/\b20\d{2}-[01]\d-[0-3]\d\b/g)].some(([date]) => date < '2026-07-01' || date > deps.today) ||
+    dates.some((date) => date < '2026-07-01' || date > deps.today) ||
     /\b(?:january|february|march|april|may|june)\s+(?:\d{1,2},?\s+)?2026\b/.test(clean) ||
     [...clean.matchAll(/\b(?:19|20)\d{2}\b/g)].some(([year]) => Number(year) < 2026 || Number(year) > Number(deps.today.slice(0, 4)));
-  const eligible = historical ? [] : deps.rows.filter((row) =>
-    row.keywords.some((keyword) => keyword.length >= 3 && words.includes(normalize(keyword))) ||
-    words.includes(` section ${row.section_number} `) ||
-    words.includes(` s ${row.section_number} `),
+
+  // A named rule is not a statute section. Preserve punctuation that distinguishes 33(6) from 33(6.1).
+  const references = [...clean.matchAll(/\b(rule|subrule|sections?|subsections?|s\.?)\s*(\d+(?:\.\d+)?(?:\s*\([a-z0-9.]+\))*)/g)]
+    .map(([, prefix, number]) => [prefix === 'rule' || prefix === 'subrule', number.replace(/\s+/g, '')] as const);
+  const isRule = (row: LegalChatDeps['rows'][number]) => row.tier === 'regulation_and_court_rules' && /^rule /i.test(row.section_number);
+  const candidates = deps.rows.filter((row) =>
+    references.length
+      ? references.some(([rule, ref]) => {
+        const provision = row.section_number.toLowerCase().replace(/^rule\s+/, '').replace(/\s+/g, '');
+        return rule === isRule(row) && (ref === provision || (!rule && ref.startsWith(provision + '(')));
+      })
+      : row.keywords.some((keyword) => keyword.length >= 3 && words.includes(normalize(keyword))),
+  );
+  const cutoffDate = [response.applicable_law_date, ...dates].sort()[0];
+  // An unstructured mention of a calendar date is not reliable evidence of which consolidation applied.
+  const ambiguousRuleDate = /\b(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/.test(clean);
+  const eligible = historical ? [] : candidates.filter((row) =>
+    row.effective_date <= cutoffDate && !(isRule(row) && ambiguousRuleDate),
   );
   const retrieved = searchSections(eligible, clean, response.applicable_law_date, 3);
-  const citations = verifySections(eligible, retrieved, response.applicable_law_date);
-  const summaries = retrieved.map((row) => `CYFSA s. ${row.section_number}: ${row.text}`);
-  const lead = historical
+  const citations = verifySections(eligible, retrieved, response.applicable_law_date).map((citation) => {
+    const row = eligible.find(({ section_id }) => section_id === citation.section_id)!;
+    return {
+      ...citation,
+      effective_date: null,
+      historical_note: `Reviewed summary of the consolidation starting ${row.effective_date}; that is not the provision's commencement date.`,
+    };
+  });
+  const summaries = retrieved.map((row) => `${isRule(row) ? 'Family Law Rules r. ' + row.section_number.slice(5) : 'CYFSA s. ' + row.section_number}: ${row.text}`);
+  const lead = historical || (candidates.length > 0 && !eligible.length)
     ? 'This assistant has a current-law starter library and cannot verify which rules applied on that date.'
     : citations.length
-      ? 'Here is what the relevant Ontario legislation says in plain language. These are source summaries, not a finding about your case.'
-      : 'I could not match your question to a source in the verified starter library. Try naming the issue or the CYFSA section, or ask a lawyer or duty counsel.';
+      ? 'Here is what the relevant Ontario legislation or court rules say in plain language. These are source summaries, not a finding about your case.'
+      : 'I could not match your question to a source in the verified starter library. Try naming the issue, CYFSA section or Family Law Rule, or ask a lawyer or duty counsel.';
   return {
     ...response,
     citations,
