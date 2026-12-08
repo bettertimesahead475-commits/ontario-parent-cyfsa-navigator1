@@ -532,6 +532,13 @@ describe('review regressions', () => {
     expect(now.filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
   });
 
+  it('a hearing moved up from a later date in the same month keeps the new date', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is September 21, 2027.');
+    await say(s, 'My September 2 hearing was moved up from the initial September 21 date.');
+    expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['--09-02']);
+  });
+
   it('a correction is accepted when memory is full', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');

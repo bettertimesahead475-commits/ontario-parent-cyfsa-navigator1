@@ -318,7 +318,7 @@ function cleanClause(text: string): string {
   return cap(trimEndChars(t, `.!?,;:${SPACE}`).trim());
 }
 
-const RULED_OUT_BEFORE = /\b(?:not|instead of|from|rather than|no longer|isn['’]t|wasn['’]t|won['’]t be)\s(?:on\s|the\s)?$/;
+const RULED_OUT_BEFORE = /\b(?:not|instead of|from|rather than|no longer|isn['’]t|wasn['’]t|won['’]t be)\s(?:on\s|the\s)?(?:(?:initial|original|old|earlier|previous|first)\s)?$/;
 const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b/;
 
 // "My March 21 hearing was moved up from March 14": the first date is the new one.
@@ -328,7 +328,8 @@ const MOVED_FROM_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) 
 function movedFromAnotherDate(after: string, value: string | null): boolean {
   const moved = MOVED_FROM_AFTER.exec(after);
   if (!moved) return false;
-  const from = datesIn(after.slice(moved[0].length, moved[0].length + 24))[0];
+  // Read the whole following text so a date is never clipped ("September 21" read as "September 2").
+  const from = dateMentions(after.slice(moved[0].length)).find((d) => d.index < 24);
   return !from || !sameDate(from.value, value);
 }
 
@@ -342,7 +343,7 @@ function pickDate(text: string): { date: ParsedDate; replaces: string | null } |
     const before = text.slice(Math.max(0, at - 24), at).toLowerCase();
     const after = text.slice(at + m[0].length, at + m[0].length + 60).toLowerCase();
     // "not on March 14", "no longer March 14", "my March 14 hearing was cancelled": a date the parent ruled out.
-    const ruledOut = RULED_OUT_BEFORE.test(before) || (RULED_OUT_AFTER.test(after) && !movedFromAnotherDate(after, parseDate(m[0]).value));
+    const ruledOut = RULED_OUT_BEFORE.test(before) || (RULED_OUT_AFTER.test(after) && !movedFromAnotherDate(text.slice(at + m[0].length).toLowerCase(), parseDate(m[0]).value));
     if (ruledOut) replaces = parseDate(m[0]).value ?? replaces;
     else chosen ??= m;
   }
