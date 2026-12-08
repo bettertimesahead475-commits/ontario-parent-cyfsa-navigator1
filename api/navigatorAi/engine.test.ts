@@ -100,6 +100,8 @@ describe('memory', () => {
     expect(extractExplicitMemories('My next court date is Mar. 14, 2027.')).toEqual([{ kind: 'date', content: 'My next court date is Mar. 14, 2027' }]);
     expect(extractExplicitMemories('Could you remember that my daughter is six?')).toEqual([{ kind: 'fact', content: 'my daughter is six' }]);
     expect(extractExplicitMemories('What if I asked could you remember that my hearing is on March 3?')).toEqual([]);
+    expect(extractExplicitMemories('Also, could you remember that my daughter is six?')).toEqual([{ kind: 'fact', content: 'my daughter is six' }]);
+    expect(extractExplicitMemories('Is my hearing on 14 Mar. or 21 Mar.?')).toEqual([]);
     expect(extractExplicitMemories('Remember that my next meeting is in Mar. What should I bring?')).toEqual([{ kind: 'fact', content: 'my next meeting is in Mar' }]);
     expect(extractExplicitMemories('Is my hearing on March 14? Also, remember that my daughter is 6.')).toEqual([{ kind: 'fact', content: 'my daughter is 6' }]);
     expect(normalizeMemoryContent('x'.repeat(401))).toBeNull();

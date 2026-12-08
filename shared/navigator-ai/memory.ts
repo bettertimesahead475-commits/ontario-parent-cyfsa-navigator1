@@ -55,16 +55,16 @@ const PATTERNS: ReadonlyArray<{ kind: MemoryKind; re: RegExp; take: (m: RegExpMa
 
 const NEGATED = /\b(?:don[’']?t|do not|never|no need to|not|stop)\s+(?:please\s+)?(?:remember|save|store|note)\b|\bforget\b/i;
 
-const POLITE_REQUEST = /^(?:please,?\s+)?(?:can|could|would|will) you (?:please )?remember that\b/i;
+const POLITE_REQUEST = /^(?:(?:also|and|so|ok(?:ay)?|please|one more thing)[,:]?\s+){0,3}(?:can|could|would|will) you (?:please )?remember that\b/i;
 const MONTH_ABBREVIATION = /\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.$/i;
 
-/** Splits on sentence ends, keeping "Mar. 14" together. */
+/** Splits on sentence ends, keeping "Mar. 14" and "14 Mar. or 21 Mar.?" together: after an abbreviation, only a capital starts a new sentence. */
 function splitSentences(text: string): string[] {
   const out: string[] = [];
   for (const part of text.match(/[^.!?\n]+[.!?]*/g) ?? []) {
     const piece = part.trim();
     if (!piece) continue;
-    if (out.length && MONTH_ABBREVIATION.test(out[out.length - 1]) && /^\d/.test(piece)) out[out.length - 1] += ` ${piece}`;
+    if (out.length && MONTH_ABBREVIATION.test(out[out.length - 1]) && !/^[A-Z]/.test(piece)) out[out.length - 1] += ` ${piece}`;
     else out.push(piece);
   }
   return out;
