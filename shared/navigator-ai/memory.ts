@@ -51,11 +51,17 @@ const PATTERNS: ReadonlyArray<{ kind: MemoryKind; re: RegExp; take: (m: RegExpMa
   { kind: 'goal', re: /\b(my goal is [^.?!]{3,200})/i, take: (m) => m[1] },
 ];
 
+const NEGATED = /\b(?:don[’']?t|do not|never|no need to|not|stop)\s+(?:please\s+)?(?:remember|save|store|note)\b|\bforget\b/i;
+
 /** Explicit statements worth remembering. Returns at most three candidates per message, never inferred traits. */
 export function extractExplicitMemories(userText: string): Array<{ kind: MemoryKind; content: string }> {
   const out: Array<{ kind: MemoryKind; content: string }> = [];
+  // Questions and refusals are not statements: "Is my hearing on March 14?" and "Don't remember that…" save nothing.
+  const statements = (userText.match(/[^.!?\n]+[.!?]*/g) ?? [])
+    .filter((s) => !s.trim().endsWith('?') && !NEGATED.test(s));
   for (const p of PATTERNS) {
-    const m = userText.match(p.re);
+    let m: RegExpMatchArray | null = null;
+    for (const s of statements) if ((m = s.match(p.re))) break;
     if (!m) continue;
     const content = normalizeMemoryContent(p.take(m));
     if (content && !out.some((o) => o.content.toLowerCase() === content.toLowerCase())) out.push({ kind: p.kind, content });
