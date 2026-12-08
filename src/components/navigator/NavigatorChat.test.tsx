@@ -101,4 +101,26 @@ describe("NavigatorChat", () => {
     await waitFor(() => expect(aborted).toBe(true));
     expect(await screen.findByText("Stopped.")).toBeTruthy();
   });
+
+  it("stopping a legal answer before it is checked removes its references", async () => {
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url.startsWith("/api/workspace/cases")) return json({ items: [] });
+      const enc = new TextEncoder();
+      const body = new ReadableStream<Uint8Array>({
+        start(c) {
+          c.enqueue(enc.encode(`data: ${JSON.stringify(META)}\n\n`));
+          c.enqueue(enc.encode(`data: ${JSON.stringify({ type: "delta", text: "Under CYFSA s. 74(2) the court decides." })}\n\n`));
+          init?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+        },
+      });
+      return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    });
+    render(<NavigatorChat />);
+    ask("What does the law say?");
+    await screen.findByText(/the court decides/);
+    expect(screen.getByText("Checking references…")).toBeTruthy();
+    fireEvent.click(screen.getByLabelText("Stop generating"));
+    expect(await screen.findByText(/ended before its references were checked/)).toBeTruthy();
+    expect(screen.queryByText(/74\(2\)/)).toBeNull();
+  });
 });

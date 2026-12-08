@@ -10,6 +10,7 @@ import { streamNavigatorChat, type NavigatorEvent } from "../../utils/navigatorS
 import { MessageBody, SourceList, type MessageSource } from "./NavigatorMessage";
 import NavigatorMemoryPanel from "./NavigatorMemoryPanel";
 import { useVoice } from "./useVoice";
+import { checkAnswerCitations, stripUnverified } from "../../../shared/navigator-ai/verify";
 
 export const MAX_INPUT_CHARS = 8000;
 
@@ -23,6 +24,7 @@ export interface ChatMessage {
   verification?: Extract<NavigatorEvent, { type: "verification" }>["status"];
   route?: Extract<NavigatorEvent, { type: "meta" }>["route"];
   remembered?: string[];
+  unchecked?: boolean;
   error?: string;
 }
 
@@ -34,6 +36,11 @@ const VERIFICATION_NOTE: Partial<Record<NonNullable<ChatMessage["verification"]>
   revised: "Checked: a reference that could not be verified was corrected.",
   references_removed: "Checked: a reference that could not be verified was removed.",
 };
+
+/** A legal answer that ended before the server checked it keeps no section, rule or case numbers. */
+export function withoutUncheckedReferences(text: string): string {
+  return stripUnverified(text, checkAnswerCitations(text, [], [], 0));
+}
 
 export default function NavigatorChat() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -123,6 +130,9 @@ export default function NavigatorChat() {
     voice.resetStream();
     if (liveRef.current) voice.markThinking();
     const useServerHistory = persistence === "server" && sessionId;
+    let domain: string | null = null;
+    let checked = false;
+    let finalText = "";
     try {
       const outcome = await streamNavigatorChat({
         message: userText,
@@ -139,17 +149,23 @@ export default function NavigatorChat() {
             case "meta":
               if (e.session_id) setSessionId(e.session_id);
               setPersistence(e.persistence);
+              domain = e.route.domain;
               patch(reply.id, (m) => ({ ...m, route: e.route }));
               break;
             case "delta":
+              finalText += e.text;
               patch(reply.id, (m) => ({ ...m, text: m.text + e.text }));
-              if (liveRef.current) voice.speakStream(e.text);
+              // Legal answers are read aloud only after their references are checked.
+              if (liveRef.current && domain === "general") voice.speakStream(e.text);
               break;
             case "reset":
+              finalText = "";
               patch(reply.id, (m) => ({ ...m, text: "" }));
               voice.stopSpeaking();
               break;
             case "verification":
+              checked = true;
+              finalText = e.text ?? finalText;
               patch(reply.id, (m) => ({ ...m, verification: e.status, text: e.text ?? m.text }));
               break;
             case "sources":
@@ -161,7 +177,10 @@ export default function NavigatorChat() {
               break;
             case "done":
               patch(reply.id, (m) => ({ ...m, status: e.stopped ? "stopped" : "done" }));
-              if (liveRef.current) voice.speakStream("", true);
+              if (liveRef.current) {
+                if (domain === "general") voice.speakStream("", true);
+                else if (checked && finalText) voice.speak(finalText);
+              }
               break;
             case "error":
               patch(reply.id, (m) => ({ ...m, status: "error", error: e.message }));
@@ -176,6 +195,12 @@ export default function NavigatorChat() {
         ? { ...m, status: "stopped" }
         : { ...m, status: "error", error: navigator.onLine ? "The connection was interrupted. Please try again." : "You appear to be offline. Reconnect and try again." });
     } finally {
+      if (domain !== null && domain !== "general" && !checked) {
+        patch(reply.id, (m) => {
+          const text = withoutUncheckedReferences(m.text);
+          return text === m.text ? m : { ...m, text, unchecked: true };
+        });
+      }
       abortRef.current = null;
       setBusy(false);
     }
@@ -249,7 +274,9 @@ export default function NavigatorChat() {
           {m.role === "user" ? <p className="whitespace-pre-wrap">{m.text}</p> : <>
             {m.text ? <MessageBody text={m.text} sources={m.sources} onCite={(label) => cite(m.id, label)} /> :
               m.status === "streaming" ? <p className="text-slate-500" aria-label="Navigator is thinking"><span className="animate-pulse">Thinking…</span></p> : null}
+            {m.status === "streaming" && m.text && m.route && m.route.domain !== "general" && <p className="mt-1 text-xs text-slate-500">Checking references…</p>}
             {m.status === "stopped" && <p className="mt-1 text-xs text-slate-500">Stopped.</p>}
+            {m.unchecked && <p className="mt-1 text-xs text-slate-500">This answer ended before its references were checked, so they were removed.</p>}
             {m.error && <p role="alert" className="mt-1 text-sm text-red-700">{m.error}</p>}
             {m.verification && VERIFICATION_NOTE[m.verification] && <p className="mt-2 text-xs text-slate-500">{VERIFICATION_NOTE[m.verification]}</p>}
             {m.sources && <SourceList messageId={m.id} sources={m.sources} open={openSource?.message === m.id ? openSource.label : null} onToggle={(label) => setOpenSource(label ? { message: m.id, label } : null)} />}
