@@ -279,7 +279,9 @@ export function editOps(all: readonly MemoryItem[], id: string, change: { conten
   for (const other of all) {
     if (other.status !== 'active' || other.id === id || !(item.conflictsWith.includes(other.id) || other.conflictsWith.includes(id))) continue;
     const rest = other.conflictsWith.filter((x) => x !== id);
-    if (other.slot && other.slot === item.slot && other.value !== null && other.value === value) {
+    // Agreement: the same value, or the edit adds the year to a yearless date (never the reverse).
+    const agrees = other.value !== null && (other.value === value || (other.value.startsWith('--') && sameValue(other.value, value)));
+    if (other.slot && other.slot === item.slot && agrees) {
       // The edit agrees with the other note: the dispute is settled.
       ops.push({ op: 'supersede', id: other.id, version: other.version, by: record.id });
     } else if (other.slot && other.slot === item.slot && CONSEQUENTIAL_CATEGORIES.has(record.category)) {

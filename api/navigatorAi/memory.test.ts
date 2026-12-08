@@ -499,6 +499,24 @@ describe('review regressions', () => {
     expect(dates.map((i) => i.value)).toEqual(['--03-21']);
   });
 
+  it('a hearing moved from a date to another keeps the date after "to"', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    await say(s, 'My March 14 hearing was moved from March 14 to March 21.');
+    expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['--03-21']);
+  });
+
+  it('an edit that adds the year to a matching yearless date settles the conflict', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 21.');
+    await say(s, 'My next court date is March 14, 2027.');
+    const now = await active(s);
+    expect(now).toHaveLength(2);
+    const dated = now.find((i) => i.value === '2027-03-14')!;
+    await s.apply(UID, null, editOps(await s.list(UID, null, { includeHistory: true }), dated.id, { content: 'Next court date: March 21, 2027' })!.ops);
+    expect((await active(s)).map((i) => [i.value, i.conflictsWith.length])).toEqual([['2027-03-21', 0]]);
+  });
+
   it('a correction is accepted when memory is full', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');
