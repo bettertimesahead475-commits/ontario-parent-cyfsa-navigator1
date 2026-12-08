@@ -14,13 +14,14 @@ It extends the existing legal assistant (`shared/legal-intelligence/`) and does 
 | Routing: general / legal / case, and fast / standard / deep tier | `shared/navigator-ai/router.ts` |
 | Context: recent turns verbatim, older turns compressed, verified sources `[S1]…`, case findings and excerpts as untrusted evidence, memory | `shared/navigator-ai/context.ts` |
 | Citation check, one repair pass, then removal of anything unverified | `shared/navigator-ai/verify.ts` |
-| Memory the parent can review, edit and delete (only what they state explicitly) | `shared/navigator-ai/memory.ts` |
+| Structured memory: clause-level discourse analysis (statement, question, hypothetical, refusal, forget, reported speech), source-linked versioned records with attribution, confidence, verification, supersession and conflicts; optional model extractor validated against the parent's exact words; atomic per-case updates | `shared/navigator-ai/memory.ts`, `memory-understanding.ts`, `memory-reconcile.ts` |
+| Conversation history: titles, search, restoring Navigator and earlier legal-chat conversations, date groups | `shared/navigator-ai/history.ts` |
 | Cost ceiling per turn and fail-closed budget | `shared/navigator-ai/cost.ts`, `budget.ts` |
 | Turn orchestration: ownership, persistence, fallback, stop, regenerate, edit | `shared/navigator-ai/orchestrator.ts` |
 | Spoken-text normalisation (legal abbreviations, citations) | `shared/navigator-ai/speech-text.ts` |
 | Audiovisual (avatar) port: interface only, off until provider terms are approved | `shared/navigator-ai/avatar.ts` |
-| Routes | `functions/api/v2/navigator-chat.ts`, `navigator-memory.ts`, `navigator-speech.ts` |
-| UI (streaming, stop, regenerate, edit, copy, read-aloud, dictation, hands-free voice with interruption, citations, memory panel) | `src/components/navigator/` at `/legal-chat` when `VITE_NAVIGATOR_CHAT_ENABLED=true` |
+| Routes | `functions/api/v2/navigator-chat.ts`, `navigator-history.ts`, `navigator-memory.ts`, `navigator-speech.ts` |
+| UI (streaming, stop, regenerate, edit, copy, read-aloud, dictation, hands-free voice with interruption, citations, memory panel, conversation history sidebar and phone drawer) | `src/components/navigator/` at `/legal-chat` when `VITE_NAVIGATOR_CHAT_ENABLED=true` |
 | Pending migration (not applied) | `supabase/migrations_pending_approval/create_navigator_memory.sql` (+ rollback) |
 | Tests and offline evaluation | `api/navigatorAi/`, `src/components/navigator/NavigatorChat.test.tsx`, `eval/navigator-conversation/` |
 
@@ -29,10 +30,11 @@ It extends the existing legal assistant (`shared/legal-intelligence/`) and does 
 | Method & path | Auth | Request | Success response |
 |---|---|---|---|
 | `POST /api/v2/navigator-chat` | Firebase | `{message ≤ 8000, session_id?, case_id?, regenerate?, edit?, voice?, history? (≤ 40, only when not stored)}` | `text/event-stream`: `meta`, `delta`, `reset`, `verification`, `sources`, `memory`, `done`, `error`. Errors before streaming are JSON (`400`, `401`, `404`, `409`, `413`, `429`, `503`) |
-| `GET/PATCH/DELETE /api/v2/navigator-memory` | Firebase (owner) | `?case_id=`, `{id, content?, kind?}`, `?id=` or `?all=true&case_id=` | `{items}`, `{item}`, `{deleted}` |
+| `GET/PATCH/DELETE /api/v2/navigator-history` | Firebase (owner) | `?q=` search, `?session=` open, `{session_id, title}` rename, `?session=` delete | `{sessions}`, `{session, messages}`, `{renamed}`, `{deleted}`; 503 until `LEGAL_CHAT_STORE_CONFIRMED` |
+| `GET/PATCH/DELETE /api/v2/navigator-memory` | Firebase (owner) | `?case_id=&history=true`, `{id, action:"confirm", case_id}` or `{id, content?, category?, case_id}`, `?id=` or `?all=true&case_id=` | `{items}`, `{item}`, `{deleted}`; `409` on a concurrent change |
 | `POST /api/v2/navigator-speech` | Firebase | `{text ≤ 1500}` | `audio/mpeg` |
 
-Rate limits: navigator-chat 20/min, navigator-speech 30/min (per isolate). All three answer 404 while the flag is off.
+Rate limits: navigator-chat 20/min, navigator-speech 30/min (per isolate). All Navigator routes answer 404 while the flag is off.
 
 ## Proposed task register row (owner: Claude)
 
@@ -54,6 +56,7 @@ Rate limits: navigator-chat 20/min, navigator-speech 30/min (per isolate). All t
 | `NAVIGATOR_USER_DAILY_CALLS`, `NAVIGATOR_GLOBAL_DAILY_CALLS` | 60, 1000 | Fail-closed caps; any emergency stop refuses |
 | `LEGAL_CHAT_STORE_CONFIRMED` | off | Store conversations (existing chatbot tables); off: the browser sends history, nothing is written |
 | `NAVIGATOR_MEMORY_STORE_CONFIRMED` | off | Memory on; needs the pending migration |
+| `NAVIGATOR_SEMANTIC_MEMORY_ENABLED` | off | Adds one fast-tier model call per memorable message to propose notes; proposals not grounded in the parent's exact words are dropped. Off: the free offline extractor only |
 | `NAVIGATOR_CASE_ACCESS_ENABLED` | off | Read the parent's own Case Workspace documents and findings |
 | `LEGAL_KB_DB` | — | Verified legal corpus; without it every citation is removed |
 | `NAVIGATOR_TTS_PROVIDER` (+ `_MODEL`, `_VOICE`), `VITE_NAVIGATOR_SERVER_TTS` | off | Server voice; otherwise the browser voice is used |

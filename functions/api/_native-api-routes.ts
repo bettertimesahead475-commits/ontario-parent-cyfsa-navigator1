@@ -40,6 +40,7 @@ export const NATIVE_API_ROUTES: Record<string, readonly string[]> = {
   '/api/v2/legal-chat-history': ['ALL'],
   '/api/v2/legal-chat-document-review': ['ALL'],
   '/api/v2/navigator-chat': ['ALL'],
+  '/api/v2/navigator-history': ['ALL'],
   '/api/v2/navigator-memory': ['ALL'],
   '/api/v2/navigator-speech': ['ALL'],
   '/api/document-reanalysis': ['ALL'],

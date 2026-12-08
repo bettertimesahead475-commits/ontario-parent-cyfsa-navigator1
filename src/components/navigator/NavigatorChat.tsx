@@ -1,18 +1,26 @@
 /**
  * Navigator conversational assistant: streaming chat with stop, regenerate, edit, copy, read-aloud, dictation,
- * hands-free voice with interruption, clickable verified citations and editable memory.
+ * hands-free voice with interruption, clickable verified citations, editable memory and saved conversation history
+ * (search, reopen, rename, delete; sidebar on wide screens, drawer on phones).
  * Shown at /legal-chat when VITE_NAVIGATOR_CHAT_ENABLED is "true". The server decides whether it can answer.
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowUp, Brain, Check, Copy, Mic, MicOff, Pencil, PhoneOff, RotateCcw, Square, Volume2, VolumeX, Waves } from "lucide-react";
+import { ArrowUp, Brain, Check, Copy, History, Mic, MicOff, Pencil, PhoneOff, RotateCcw, Square, Volume2, VolumeX, Waves } from "lucide-react";
 import { apiFetch } from "../../utils/api";
 import { streamNavigatorChat, type NavigatorEvent } from "../../utils/navigatorStream";
 import { MessageBody, SourceList, type MessageSource } from "./NavigatorMessage";
 import NavigatorMemoryPanel from "./NavigatorMemoryPanel";
+import NavigatorHistory, { type HistorySession } from "./NavigatorHistory";
 import { useVoice } from "./useVoice";
 import { checkAnswerCitations, stripUnverified } from "../../../shared/navigator-ai/verify";
 
 export const MAX_INPUT_CHARS = 8000;
+export const LAST_SESSION_KEY = "navigator:last-session";
+
+const remember = (id: string | null) => {
+  try { if (id) localStorage.setItem(LAST_SESSION_KEY, id); else localStorage.removeItem(LAST_SESSION_KEY); } catch { /* storage blocked */ }
+};
+const lastSession = () => { try { return localStorage.getItem(LAST_SESSION_KEY); } catch { return null; } };
 
 type Status = "streaming" | "done" | "stopped" | "error";
 export interface ChatMessage {
@@ -56,6 +64,14 @@ export default function NavigatorChat() {
   const [showMemory, setShowMemory] = useState(false);
   const [memoryKey, setMemoryKey] = useState(0);
   const [online, setOnline] = useState(typeof navigator === "undefined" ? true : navigator.onLine);
+  const [sessions, setSessions] = useState<HistorySession[] | null>(null);
+  const [historyAvailable, setHistoryAvailable] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+  const [historyQuery, setHistoryQuery] = useState("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const queryRef = useRef("");
+  queryRef.current = historyQuery;
   const abortRef = useRef<AbortController | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   const stickToBottom = useRef(true);
@@ -92,6 +108,90 @@ export default function NavigatorChat() {
     })();
     return () => controller.abort();
   }, []);
+
+  const loadSessions = useCallback(async (q: string = queryRef.current) => {
+    try {
+      const res = await apiFetch(`/api/v2/navigator-history${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ""}`);
+      if (res.status === 404 || res.status === 503 || res.status === 401) { setHistoryAvailable(false); return false; }
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(body?.sessions)) { setHistoryError("Your conversations could not be loaded."); return true; }
+      setHistoryAvailable(true);
+      setHistoryError(null);
+      if (q === queryRef.current) setSessions(body.sessions as HistorySession[]);
+      return true;
+    } catch {
+      setHistoryError("Your conversations could not be loaded.");
+      return true;
+    }
+  }, []);
+
+  const openSession = useCallback(async (id: string, options: { quiet?: boolean } = {}) => {
+    if (abortRef.current) return;
+    setOpening(true);
+    try {
+      const res = await apiFetch(`/api/v2/navigator-history?session=${encodeURIComponent(id)}`);
+      const body = await res.json().catch(() => null);
+      if (!res.ok || !Array.isArray(body?.messages)) {
+        if (res.status === 404) remember(null);
+        if (!options.quiet) setHistoryError(body?.message ?? "That conversation could not be opened.");
+        return;
+      }
+      const restored: ChatMessage[] = (body.messages as Array<{ id: string; role: "user" | "assistant"; text: string; sources?: MessageSource[]; incomplete?: boolean }>)
+        .map((m) => ({ id: m.id, role: m.role, text: m.text, status: "done", sources: m.sources?.length ? m.sources.map((x) => ({ ...x, used: true })) : undefined }));
+      voice.stopSpeaking();
+      setMessages(restored);
+      setSessionId(body.session?.id ?? id);
+      setPersistence("server");
+      setCaseId(body.session?.caseId ?? "");
+      setEditing(false);
+      setInput("");
+      setHistoryError(null);
+      setHistoryOpen(false);
+      stickToBottom.current = true;
+      remember(body.session?.id ?? id);
+    } catch {
+      if (!options.quiet) setHistoryError("That conversation could not be opened.");
+    } finally {
+      setOpening(false);
+    }
+  }, [voice]);
+
+  // On arrival: list saved conversations, then continue the last one used on this device.
+  useEffect(() => {
+    void (async () => {
+      if (!(await loadSessions(""))) return;
+      const last = lastSession();
+      if (last && messagesRef.current.length === 0) await openSession(last, { quiet: true });
+    })();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!historyAvailable) return;
+    const t = setTimeout(() => { void loadSessions(historyQuery); }, 250);
+    return () => clearTimeout(t);
+  }, [historyQuery]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === "Escape") setHistoryOpen(false); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [historyOpen]);
+
+  const renameSession = async (id: string, title: string) => {
+    const res = await apiFetch("/api/v2/navigator-history", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session_id: id, title }) }).catch(() => null);
+    if (!res?.ok) { setHistoryError("That title was not saved."); return false; }
+    setSessions((all) => all?.map((s) => (s.id === id ? { ...s, title } : s)) ?? all);
+    return true;
+  };
+
+  const deleteSession = async (id: string) => {
+    const res = await apiFetch(`/api/v2/navigator-history?session=${encodeURIComponent(id)}`, { method: "DELETE" }).catch(() => null);
+    if (!res?.ok) { setHistoryError("That conversation was not deleted."); return false; }
+    setSessions((all) => all?.filter((s) => s.id !== id) ?? all);
+    if (id === sessionId) newConversation();
+    return true;
+  };
 
   useEffect(() => {
     const el = listRef.current;
@@ -147,7 +247,7 @@ export default function NavigatorChat() {
         onEvent: (e) => {
           switch (e.type) {
             case "meta":
-              if (e.session_id) setSessionId(e.session_id);
+              if (e.session_id) { setSessionId(e.session_id); remember(e.session_id); }
               setPersistence(e.persistence);
               domain = e.route.domain;
               patch(reply.id, (m) => ({ ...m, route: e.route }));
@@ -177,6 +277,7 @@ export default function NavigatorChat() {
               break;
             case "done":
               patch(reply.id, (m) => ({ ...m, status: e.stopped ? "stopped" : "done" }));
+              if (e.saved) void loadSessions();
               if (liveRef.current) {
                 if (domain === "general") voice.speakStream("", true);
                 else if (checked && finalText) voice.speak(finalText);
@@ -229,12 +330,16 @@ export default function NavigatorChat() {
     setEditing(true);
   };
 
-  const newConversation = () => {
+  function newConversation() {
     stop();
     setMessages([]);
     setSessionId(null);
     setPersistence(null);
-  };
+    setEditing(false);
+    setInput("");
+    setHistoryOpen(false);
+    remember(null);
+  }
 
   const cite = (messageId: string, label: string) => {
     setOpenSource({ message: messageId, label });
@@ -244,8 +349,20 @@ export default function NavigatorChat() {
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   const lastUserId = [...messages].reverse().find((m) => m.role === "user")?.id;
 
-  return <main className="mx-auto flex h-[calc(100vh-4rem)] w-full max-w-4xl flex-col px-2 py-3 sm:px-4">
+  const caseTitles = Object.fromEntries(cases.map((c) => [c.id, c.title]));
+  const history = (onClose?: () => void) => <NavigatorHistory sessions={sessions} activeId={sessionId} query={historyQuery} onQuery={setHistoryQuery}
+    onOpen={(id) => void openSession(id)} onNew={newConversation} onRename={renameSession} onDelete={deleteSession}
+    caseTitles={caseTitles} error={historyError} disabled={busy || opening} onClose={onClose} />;
+
+  return <div className="mx-auto flex h-[calc(100vh-4rem)] w-full max-w-6xl gap-3 px-2 py-3 sm:px-4">
+    {historyAvailable && <aside className="hidden w-64 shrink-0 md:block" data-testid="history-sidebar">{history()}</aside>}
+    {historyAvailable && historyOpen && <div className="fixed inset-0 z-40 md:hidden" role="dialog" aria-modal="true" aria-label="Conversations">
+      <button type="button" aria-label="Close history" tabIndex={-1} className="absolute inset-0 h-full w-full bg-slate-900/40" onClick={() => setHistoryOpen(false)} />
+      <div className="absolute inset-y-0 left-0 flex w-[85%] max-w-xs flex-col bg-white p-3 shadow-xl">{history(() => setHistoryOpen(false))}</div>
+    </div>}
+    <main className="flex min-w-0 flex-1 flex-col">
     <header className="flex flex-wrap items-center gap-2 pb-2">
+      {historyAvailable && <button type="button" onClick={() => setHistoryOpen(true)} aria-label="Show conversations" aria-expanded={historyOpen} className="rounded border border-slate-300 bg-white p-1.5 hover:bg-slate-50 md:hidden"><History className="h-4 w-4" /></button>}
       <h1 className="mr-auto text-lg font-bold text-slate-900">Navigator Assistant</h1>
       <label className="text-sm">
         <span className="sr-only">Case to discuss</span>
@@ -253,19 +370,21 @@ export default function NavigatorChat() {
           onChange={(e) => setCaseId(e.target.value)} aria-label="Case to discuss">
           <option value="">No case selected</option>
           {cases.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}
+          {caseId && !cases.some((c) => c.id === caseId) && <option value={caseId}>Saved case</option>}
         </select>
       </label>
       <button type="button" onClick={() => setShowMemory((v) => !v)} className="inline-flex items-center gap-1 rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50" aria-expanded={showMemory}>
         <Brain className="h-4 w-4" aria-hidden="true" /> Memory
       </button>
-      <button type="button" onClick={newConversation} className="rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50">New conversation</button>
+      <button type="button" onClick={newConversation} className={`rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50 ${historyAvailable ? "md:hidden" : ""}`}>New conversation</button>
     </header>
     {!online && <p role="alert" className="mb-2 rounded bg-amber-50 px-3 py-1 text-sm text-amber-800">You are offline. Messages will send when you reconnect.</p>}
     {showMemory && <div className="mb-2"><NavigatorMemoryPanel caseId={caseId || null} refreshKey={memoryKey} onClose={() => setShowMemory(false)} /></div>}
 
     <div ref={listRef} onScroll={(e) => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}
       className="flex-1 space-y-4 overflow-y-auto rounded-xl border border-slate-200 bg-slate-50 p-3" aria-live="polite" aria-busy={busy}>
-      {messages.length === 0 && <div className="mx-auto max-w-lg py-10 text-center text-slate-600">
+      {opening && messages.length === 0 && <p className="py-10 text-center text-slate-500">Opening conversation…</p>}
+      {messages.length === 0 && !opening && <div className="mx-auto max-w-lg py-10 text-center text-slate-600">
         <p className="text-base font-semibold text-slate-800">Ask anything.</p>
         <p className="mt-1 text-sm">Everyday questions, or questions about Ontario child protection and your own case. Legal answers cite verified sources.</p>
       </div>}
@@ -328,5 +447,6 @@ export default function NavigatorChat() {
       You are talking with an AI assistant. It gives legal information, not legal advice, and can make mistakes. {persistence === "ephemeral" ? "This conversation is not saved." : ""}
       {voice.supported.recognition ? " Voice input uses your browser's speech service." : ""}
     </p>
-  </main>;
+    </main>
+  </div>;
 }

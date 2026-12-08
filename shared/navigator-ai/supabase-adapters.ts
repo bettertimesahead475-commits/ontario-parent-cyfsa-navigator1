@@ -33,6 +33,10 @@ export function createNavigatorStore(rest: RestCall): NavigatorStore {
         [{ session_id: sessionId, user_id: userId, role, mode, content, prompt_injection_detected: promptInjectionDetected }], 'return=representation'));
       return out.length === 1 && UUID.test(String(out[0].id)) ? String(out[0].id) : null;
     },
+    async touchSession(sessionId, userId) {
+      if (!UUID.test(sessionId)) return;
+      await rest('PATCH', `chatbot_sessions?id=eq.${enc(sessionId)}&user_id=eq.${enc(userId)}`, { updated_at: new Date().toISOString() }, 'return=minimal');
+    },
     async markSuperseded(sessionId, userId, messageIds) {
       const ids = messageIds.filter((id) => UUID.test(id));
       if (!ids.length || !UUID.test(sessionId)) return;

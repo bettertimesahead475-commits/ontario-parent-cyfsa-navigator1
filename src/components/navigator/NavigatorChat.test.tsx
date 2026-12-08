@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import NavigatorChat from "./NavigatorChat";
 import * as apiModule from "../../utils/api";
 
@@ -19,6 +19,7 @@ function routeApi(replies: Array<() => Response | Promise<Response>>) {
   let i = 0;
   vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string, init?: RequestInit) => {
     if (url.startsWith("/api/workspace/cases")) return json({ items: [] });
+    if (url.startsWith("/api/v2/navigator-history")) return json({ error: "HISTORY_NOT_CONFIGURED" }, 503);
     chatBodies.push(JSON.parse(String(init?.body)));
     return replies[Math.min(i++, replies.length - 1)]();
   });
@@ -122,5 +123,171 @@ describe("NavigatorChat", () => {
     fireEvent.click(screen.getByLabelText("Stop generating"));
     expect(await screen.findByText(/ended before its references were checked/)).toBeTruthy();
     expect(screen.queryByText(/74\(2\)/)).toBeNull();
+  });
+});
+
+describe("NavigatorChat conversation history", () => {
+  const S1 = "11111111-1111-4111-8111-111111111111";
+  const S2 = "22222222-2222-4222-8222-222222222222";
+  const today = new Date().toISOString();
+  const lastMonth = new Date(Date.now() - 20 * 86_400_000).toISOString();
+  type Call = { url: string; method: string; body?: unknown };
+  let calls: Call[];
+  let sessions: Array<{ id: string; title: string | null; caseId: string | null; updatedAt: string }>;
+
+  function historyApi(chat: () => Response = () => sse([{ ...META, session_id: S1, persistence: "server" }, { type: "delta", text: "Continued." }, { ...DONE, saved: true }])) {
+    vi.mocked(apiModule.apiFetch).mockImplementation(async (url: string, init?: RequestInit) => {
+      const method = init?.method ?? "GET";
+      calls.push({ url, method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      if (url.startsWith("/api/workspace/cases")) return json({ items: [{ id: "case-1", title: "Smith family file" }] });
+      if (url.startsWith("/api/v2/navigator-chat")) return chat();
+      const u = new URL(url, "https://x.test");
+      const id = u.searchParams.get("session");
+      if (method === "PATCH") { const b = JSON.parse(String(init!.body)); sessions = sessions.map((s) => (s.id === b.session_id ? { ...s, title: b.title } : s)); return json({ renamed: true }); }
+      if (method === "DELETE") { sessions = sessions.filter((s) => s.id !== id); return json({ deleted: true }); }
+      if (id === S1) return json({ session: sessions.find((s) => s.id === S1), messages: [
+        { id: "a", role: "user", text: "When is my next court date?", sources: [] },
+        { id: "b", role: "assistant", text: "Your notice lists it [S1].", sources: [{ label: "S1", citation: "CYFSA s. 90", title: "Hearings", sourceUrl: "https://www.ontario.ca/laws/statute/17c14", effectiveDate: null }] },
+      ] });
+      if (id === S2) return json({ session: sessions.find((s) => s.id === S2), messages: [
+        { id: "c", role: "user", text: "What is a plan of care?" }, { id: "d", role: "assistant", text: "A plan of care is a written agreement.", legacy: true },
+      ] });
+      if (id) return json({ error: "NOT_FOUND" }, 404);
+      const q = (u.searchParams.get("q") ?? "").toLowerCase();
+      return json({ sessions: sessions.filter((s) => !q || (s.title ?? "").toLowerCase().includes(q)) });
+    });
+  }
+
+  beforeEach(() => {
+    calls = [];
+    localStorage.clear();
+    sessions = [
+      { id: S1, title: "Court date questions", caseId: "case-1", updatedAt: today },
+      { id: S2, title: "Plan of care", caseId: null, updatedAt: lastMonth },
+    ];
+  });
+
+  it("lists saved conversations by date and reopens one with its case and sources", async () => {
+    historyApi();
+    render(<NavigatorChat />);
+    const sidebar = await screen.findByTestId("history-sidebar");
+    expect(sidebar.textContent).toMatch(/Today.*Court date questions.*Smith family file.*Previous 30 days.*Plan of care/);
+    fireEvent.click(screen.getAllByText("Court date questions")[0]);
+    await screen.findByText(/Your notice lists it/);
+    expect((screen.getByLabelText("Case to discuss") as HTMLSelectElement).value).toBe("case-1");
+    fireEvent.click(await screen.findByLabelText("Show source 1"));
+    expect(await screen.findByText("Read the official text")).toHaveProperty("href", "https://www.ontario.ca/laws/statute/17c14");
+    expect(localStorage.getItem("navigator:last-session")).toBe(S1);
+  });
+
+  it("continues a reopened conversation on the server without resending history", async () => {
+    historyApi();
+    render(<NavigatorChat />);
+    fireEvent.click((await screen.findAllByText("Court date questions"))[0]);
+    await screen.findByText(/Your notice lists it/);
+    ask("And what should I bring?");
+    await screen.findByText("Continued.");
+    const sent = calls.find((c) => c.url === "/api/v2/navigator-chat")!.body as Record<string, unknown>;
+    expect(sent).toMatchObject({ message: "And what should I bring?", session_id: S1, case_id: "case-1" });
+    expect(sent.history).toBeUndefined();
+    await waitFor(() => expect(calls.filter((c) => c.url === "/api/v2/navigator-history").length).toBeGreaterThanOrEqual(2));
+  });
+
+  it("reopens conversations saved by the earlier legal chat", async () => {
+    historyApi();
+    render(<NavigatorChat />);
+    fireEvent.click((await screen.findAllByText("Plan of care"))[0]);
+    expect(await screen.findByText(/A plan of care is a written agreement/)).toBeTruthy();
+    expect((screen.getByLabelText("Case to discuss") as HTMLSelectElement).value).toBe("");
+  });
+
+  it("restores the last conversation used on this device", async () => {
+    localStorage.setItem("navigator:last-session", S1);
+    historyApi();
+    render(<NavigatorChat />);
+    expect(await screen.findByText(/Your notice lists it/)).toBeTruthy();
+  });
+
+  it("forgets a last conversation that no longer exists", async () => {
+    localStorage.setItem("navigator:last-session", "99999999-9999-4999-8999-999999999999");
+    historyApi();
+    render(<NavigatorChat />);
+    await screen.findByTestId("history-sidebar");
+    await waitFor(() => expect(localStorage.getItem("navigator:last-session")).toBeNull());
+    expect(screen.getByText("Ask anything.")).toBeTruthy();
+  });
+
+  it("searches conversations on the server", async () => {
+    historyApi();
+    render(<NavigatorChat />);
+    await screen.findByTestId("history-sidebar");
+    fireEvent.change(screen.getAllByLabelText("Search conversations")[0], { target: { value: "plan" } });
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/v2/navigator-history?q=plan")).toBe(true));
+    await waitFor(() => expect(screen.queryByText("Court date questions")).toBeNull());
+    fireEvent.change(screen.getAllByLabelText("Search conversations")[0], { target: { value: "zzz" } });
+    expect(await screen.findByText("No conversations match.")).toBeTruthy();
+  });
+
+  it("renames a conversation", async () => {
+    historyApi();
+    render(<NavigatorChat />);
+    fireEvent.click((await screen.findAllByLabelText("Rename Court date questions"))[0]);
+    const input = screen.getByLabelText("Conversation title");
+    fireEvent.change(input, { target: { value: "Hearing prep" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(await screen.findByText("Hearing prep")).toBeTruthy();
+    expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ session_id: S1, title: "Hearing prep" });
+  });
+
+  it("deletes only after confirmation and clears the open conversation", async () => {
+    historyApi();
+    render(<NavigatorChat />);
+    fireEvent.click((await screen.findAllByText("Court date questions"))[0]);
+    await screen.findByText(/Your notice lists it/);
+    fireEvent.click(screen.getAllByLabelText("Delete Court date questions")[0]);
+    fireEvent.click(screen.getByText("Keep"));
+    expect(calls.some((c) => c.method === "DELETE")).toBe(false);
+    fireEvent.click(screen.getAllByLabelText("Delete Court date questions")[0]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await waitFor(() => expect(screen.queryByText(/Your notice lists it/)).toBeNull());
+    expect(calls.find((c) => c.method === "DELETE")!.url).toBe(`/api/v2/navigator-history?session=${S1}`);
+    expect(screen.queryByText("Court date questions")).toBeNull();
+    expect(localStorage.getItem("navigator:last-session")).toBeNull();
+  });
+
+  it("opens history in a drawer on phones and closes it after choosing a conversation", async () => {
+    historyApi();
+    render(<NavigatorChat />);
+    fireEvent.click(await screen.findByLabelText("Show conversations"));
+    const drawer = screen.getByRole("dialog", { name: "Conversations" });
+    expect(drawer.className).toContain("md:hidden");
+    expect(screen.getByTestId("history-sidebar").className).toContain("hidden");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByLabelText("Show conversations"));
+    fireEvent.click(within(screen.getByRole("dialog")).getByText("Plan of care"));
+    await screen.findByText(/A plan of care is a written agreement/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("starts a new conversation without losing saved ones", async () => {
+    historyApi();
+    render(<NavigatorChat />);
+    fireEvent.click((await screen.findAllByText("Court date questions"))[0]);
+    await screen.findByText(/Your notice lists it/);
+    fireEvent.click(screen.getAllByText("New conversation")[0]);
+    expect(screen.getByText("Ask anything.")).toBeTruthy();
+    expect(screen.getAllByText("Court date questions").length).toBeGreaterThan(0);
+    ask("Something new");
+    await screen.findByText("Continued.");
+    expect(calls.find((c) => c.url === "/api/v2/navigator-chat")!.body).toMatchObject({ session_id: null });
+  });
+
+  it("hides history when conversations are not saved", async () => {
+    routeApi([() => sse([META, DONE])]);
+    render(<NavigatorChat />);
+    await waitFor(() => expect(vi.mocked(apiModule.apiFetch)).toHaveBeenCalledWith("/api/v2/navigator-history"));
+    expect(screen.queryByTestId("history-sidebar")).toBeNull();
+    expect(screen.queryByLabelText("Show conversations")).toBeNull();
   });
 });

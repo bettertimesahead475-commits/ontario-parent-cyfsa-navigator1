@@ -15,6 +15,7 @@ import { costUsd, estimateTokens, worstCaseCostUsd, type Rate } from './cost';
 import { MemoryConflictError, selectMemories, type MemoryItem, type MemoryStore } from './memory';
 import { EXTRACTION_SYSTEM, extractionPrompt, understandMessage, validateModelCandidates } from './memory-understanding';
 import { previewOps, reconcile, retractForMessages } from './memory-reconcile';
+import { titleFromMessage } from './history';
 import { REPAIR_INSTRUCTION, systemPromptFor } from './prompts';
 import { candidatesFor, classifyTurn, type RouteCatalog, type TurnClassification } from './router';
 import { ProviderError, type ChatTurn, type ModelSpec, type ProviderId, type StreamingModel, type TurnDomain } from './types';
@@ -37,6 +38,8 @@ export interface NavigatorStore extends ChatbotStore {
   markSuperseded(sessionId: string, userId: string, messageIds: readonly string[]): Promise<void>;
   /** appendMessage that returns the new row's id, so memories can link to the exact message they came from. */
   appendTurn?(input: Parameters<ChatbotStore['appendMessage']>[0]): Promise<string | null>;
+  /** Moves the conversation to the top of the parent's history. */
+  touchSession?(sessionId: string, userId: string): Promise<void>;
 }
 
 export interface NavigatorDeps {
@@ -288,7 +291,7 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
 
   if (store) {
     try {
-      if (!sessionId) sessionId = (await store.createSession({ userId: auth.uid, caseId: turn.sessionCaseId, title: request.message.replace(/\s+/g, ' ').slice(0, 60) })).id;
+      if (!sessionId) sessionId = (await store.createSession({ userId: auth.uid, caseId: turn.sessionCaseId, title: titleFromMessage(request.message) })).id;
       if (!request.regenerate) {
         const userTurn = { sessionId, userId: auth.uid, role: 'user' as const, mode: 'navigator:user', content: request.message, promptInjectionDetected: injection };
         if (store.appendTurn) userMessageId = await store.appendTurn(userTurn);
@@ -490,6 +493,7 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
           promptInjectionDetected: injection,
         });
         if (turn.supersede.length) await store.markSuperseded(sessionId, auth.uid, turn.supersede);
+        await store.touchSession?.(sessionId, auth.uid).catch(() => undefined);
         await store.recordUsage({ userId: auth.uid, sessionId, feature: `navigator:${route.domain}:${route.tier}:${used.provider}`, inputTokens, outputTokens });
         saved = true;
       } catch {
