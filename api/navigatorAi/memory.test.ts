@@ -517,6 +517,21 @@ describe('review regressions', () => {
     expect((await active(s)).map((i) => [i.value, i.conflictsWith.length])).toEqual([['2027-03-21', 0]]);
   });
 
+  it('a move of something else, or one that did not happen, does not change the hearing date', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 21, 2027, and my access visit was not moved to April 2.');
+    expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
+  });
+
+  it('a hearing moved from a weekday does not treat another date in the message as the old one', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'I have to file my answer by March 10, 2027.');
+    await say(s, 'My hearing was moved from Monday to March 21, 2027, and I meet the worker on March 10.');
+    const now = await active(s);
+    expect(now.filter((i) => i.category === 'deadline').map((i) => i.value)).toEqual(['2027-03-10']);
+    expect(now.filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
+  });
+
   it('a correction is accepted when memory is full', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');

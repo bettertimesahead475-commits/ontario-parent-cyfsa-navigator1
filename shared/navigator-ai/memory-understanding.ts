@@ -324,6 +324,14 @@ const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (
 // "My March 21 hearing was moved up from March 14": the first date is the new one.
 const MOVED_FROM_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:moved|adjourned|rescheduled|postponed)(?: up| back| forward| ahead)? from\b/;
 
+/** "<date> hearing was moved from <other date>": this date is the new one, unless the "from" date is this same date. */
+function movedFromAnotherDate(after: string, value: string | null): boolean {
+  const moved = MOVED_FROM_AFTER.exec(after);
+  if (!moved) return false;
+  const from = datesIn(after.slice(moved[0].length, moved[0].length + 24))[0];
+  return !from || !sameDate(from.value, value);
+}
+
 function pickDate(text: string): { date: ParsedDate; replaces: string | null } | null {
   const all = [...text.matchAll(DATE_RE())];
   if (!all.length) return null;
@@ -332,9 +340,9 @@ function pickDate(text: string): { date: ParsedDate; replaces: string | null } |
   for (const m of all) {
     const at = m.index ?? 0;
     const before = text.slice(Math.max(0, at - 24), at).toLowerCase();
-    const after = text.slice(at + m[0].length, at + m[0].length + 40).toLowerCase();
+    const after = text.slice(at + m[0].length, at + m[0].length + 60).toLowerCase();
     // "not on March 14", "no longer March 14", "my March 14 hearing was cancelled": a date the parent ruled out.
-    const ruledOut = RULED_OUT_BEFORE.test(before) || (RULED_OUT_AFTER.test(after) && !MOVED_FROM_AFTER.test(after));
+    const ruledOut = RULED_OUT_BEFORE.test(before) || (RULED_OUT_AFTER.test(after) && !movedFromAnotherDate(after, parseDate(m[0]).value));
     if (ruledOut) replaces = parseDate(m[0]).value ?? replaces;
     else chosen ??= m;
   }
