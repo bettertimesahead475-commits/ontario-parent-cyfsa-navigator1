@@ -41,7 +41,7 @@ const CASE_TERMS = new RegExp([
 
 const COMPLEX_TERMS = /\b(?:compare|contradict\w*|inconsisten\w*|all (?:of )?(?:the|my) documents|every document|timeline|chronolog\w*|strategy|cross[- ]examin\w*|prepare me|step[- ]by[- ]step|explain why|weakness\w*|strength\w*|evidence|prove|disprove|what should i do|options)\b/gi;
 const CONSEQUENCE_TERMS = /\b(?:deadline|tomorrow|today|this week|within \d+ days|apprehen\w*|removed?|removal|appeal|consent|sign(?:ing)?|plan of care|summary judgment|extended society care|adoption|warrant|police|served|default|no[- ]show|trial)\b/i;
-const FOLLOW_UP = /^(?:and|but|so|ok(?:ay)?|what about|how about|why|really|then what|what if|can you|could you|tell me more|explain|go on|more)\b|\b(?:that|this|it|they|them|those)\b/i;
+const FOLLOW_UP = /(?:^(?:and|but|so|ok(?:ay)?|what about|how about|why|really|then what|what if|can you|could you|tell me more|explain|go on|more)\b)|(?:\b(?:that|this|it|they|them|those)\b)/i;
 
 export function classifyTurn(input: {
   text: string;

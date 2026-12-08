@@ -55,6 +55,6 @@ export function worstCaseCostUsd(spec: ModelSpec, promptChars: number, maxOutput
 export const DEFAULT_MAX_TURN_COST_USD = 0.5;
 
 export function parseMaxTurnCost(raw: string | undefined): number {
-  const n = raw === undefined ? NaN : Number(raw);
+  const n = raw === undefined ? Number.NaN : Number(raw);
   return Number.isFinite(n) && n >= 0 ? n : DEFAULT_MAX_TURN_COST_USD;
 }

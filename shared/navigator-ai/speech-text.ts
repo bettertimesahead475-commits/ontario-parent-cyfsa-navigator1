@@ -24,16 +24,16 @@ export function toSpeechText(markdown: string): string {
     .replace(/```[\s\S]*?```/g, ' ')
     .replace(/`([^`]+)`/g, '$1')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\((?:[^)]+)\)/g, '$1')
+    .replace(/\[([^\]\n]{1,300})\]\([^)\s]{1,2000}\)/g, '$1')
     .replace(/\[S(\d{1,2})\]/g, '')
     .replace(/^#{1,6}\s*/gm, '')
     .replace(/(\*\*|__)(.*?)\1/g, '$2')
     .replace(/(\*|_)(.*?)\1/g, '$2')
-    .replace(/^\s*[-*•]\s+/gm, '')
-    .replace(/^\s*\d+\.\s+/gm, '')
+    .replace(/^[ \t]*[-*•][ \t]+/gm, '')
+    .replace(/^[ \t]*\d{1,3}\.[ \t]+/gm, '')
     .replace(/\[reference removed: not in the verified sources\]/g, '');
   for (const [re, rep] of SPOKEN) s = s.replace(re, rep);
-  return s.replace(/[ \t]+/g, ' ').replace(/([.!?:;,…])?[ \t]*\n+\s*/g, (_m, p: string | undefined) => (p ? `${p} ` : '. ')).trim();
+  return s.replace(/[ \t]+/g, ' ').replace(/([.!?:;,…]?)[ \t]*(?:\n[ \t]*)+/g, (_m, p: string) => (p ? `${p} ` : '. ')).trim();
 }
 
 /** Splits text into sentence-sized chunks so speech can start before the whole answer has arrived. */

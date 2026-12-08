@@ -36,14 +36,14 @@ export function MessageBody({ text, sources = [], onCite }: { text: string; sour
   return <div className="space-y-2 leading-relaxed">
     {blocks.map((block, b) => {
       const lines = block.split("\n");
-      if (lines.every((l) => /^\s*(?:[-*•]|\d+\.)\s+/.test(l))) {
-        const ordered = /^\s*\d+\./.test(lines[0]);
-        const items = lines.map((l, j) => <li key={j}>{inline(l.replace(/^\s*(?:[-*•]|\d+\.)\s+/, ""), onCite, sources, `${b}-${j}`)}</li>);
+      if (lines.every((l) => /^[ \t]*(?:[-*•]|\d{1,3}\.)[ \t]+/.test(l))) {
+        const ordered = /^[ \t]*\d{1,3}\./.test(lines[0]);
+        const items = lines.map((l, j) => <li key={j}>{inline(l.replace(/^[ \t]*(?:[-*•]|\d{1,3}\.)[ \t]+/, ""), onCite, sources, `${b}-${j}`)}</li>);
         return ordered ? <ol key={b} className="ml-5 list-decimal space-y-1">{items}</ol> : <ul key={b} className="ml-5 list-disc space-y-1">{items}</ul>;
       }
-      const heading = /^#{1,4}\s+(.*)$/.exec(lines[0]);
+      const heading = /^#{1,4}[ \t]+(\S.*)$/.exec(lines[0]);
       if (heading && lines.length === 1) return <p key={b} className="font-semibold text-slate-900">{inline(heading[1], onCite, sources, `${b}`)}</p>;
-      return <p key={b} className="whitespace-pre-wrap">{lines.map((l, j) => <Fragment key={j}>{j > 0 && <br />}{inline(l.replace(/^#{1,4}\s+/, ""), onCite, sources, `${b}-${j}`)}</Fragment>)}</p>;
+      return <p key={b} className="whitespace-pre-wrap">{lines.map((l, j) => <Fragment key={j}>{j > 0 && <br />}{inline(l.replace(/^#{1,4}[ \t]+/, ""), onCite, sources, `${b}-${j}`)}</Fragment>)}</p>;
     })}
   </div>;
 }
