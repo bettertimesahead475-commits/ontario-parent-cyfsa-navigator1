@@ -171,6 +171,9 @@ describe('loadLegalKnowledgeBase (LEGAL_KB_DB)', () => {
     });
     for (const result of [
       await answer('Rule 33(6.1): is it affidavit evidence?'),
+      await answer('CYFSA s. 88(999): does the five day rule apply?'),
+      await answer('CYFSA s. 98(999): does a psychiatric assessment qualify?'),
+      await answer('CYFSA s. 90(999): does the first hearing qualify?'),
       await answer('How did Rule 33(6) apply on 2026-09-17?'),
       await answer('How did Rule 33(6) apply on September 1, 2026?'),
       await answer('How did Rule 33(6) apply?', '2026-09-17'),

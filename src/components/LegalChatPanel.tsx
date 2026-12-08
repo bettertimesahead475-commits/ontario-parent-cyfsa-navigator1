@@ -82,8 +82,8 @@ type Phase =
 
 interface StoredMessage { id: string; role: string; mode: string | null; content: string; createdAt: string }
 
-export default function LegalChatPanel() {
-  const reviewedStarter = import.meta.env.VITE_LEGAL_CHAT_REVIEWED_STARTER === "true";
+export default function LegalChatPanel({ generalOnly = false }: { generalOnly?: boolean } = {}) {
+  const reviewedStarter = generalOnly || import.meta.env.VITE_LEGAL_CHAT_REVIEWED_STARTER === "true";
   const [mode, setMode] = useState<string>(CHAT_MODES[0].value);
   const [query, setQuery] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
@@ -116,7 +116,7 @@ export default function LegalChatPanel() {
   };
 
   useEffect(() => {
-    void loadSessions();
+    if (!generalOnly) void loadSessions();
     if (reviewedStarter) return;
     void (async () => {
       try {
@@ -223,7 +223,7 @@ export default function LegalChatPanel() {
         setSessionId(body.session_id);
         setTurns(previous => [...previous, { response: body as ChatResponse, question }]);
         setPhase({ kind: "idle" });
-        void loadSessions();
+        if (!generalOnly) void loadSessions();
         return;
       }
       const code = typeof body?.error === "string" ? body.error : "";
@@ -272,7 +272,7 @@ export default function LegalChatPanel() {
         and not a court decision. Confirm anything important with a lawyer.
       </p>
 
-      <div className="mt-4">
+      {!generalOnly && <div className="mt-4">
         <LegalChatHistory
           sessions={sessions}
           activeId={sessionId}
@@ -281,7 +281,7 @@ export default function LegalChatPanel() {
           onRename={renameSession}
           onDelete={deleteSession}
         />
-      </div>
+      </div>}
 
       <div className="mt-4 space-y-3">
         {reviewedStarter && (

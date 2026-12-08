@@ -18,6 +18,7 @@ vi.mock("./WorkspaceLegalReviewPanel", () => ({ default: ({ caseId }: { caseId: 
 import LegalAssistantPage from "./LegalAssistantPage";
 
 beforeEach(() => {
+  window.history.replaceState(null, "", "/legal-chat");
   vi.stubEnv("VITE_LEGAL_CHAT_CASE_REVIEW_ENABLED", "true");
   mocks.fetch.mockReset().mockResolvedValue(Response.json({ items: [
     { id: "case-1", title: "First fictional case" }, { id: "case-2", title: "Second fictional case" },
@@ -46,5 +47,15 @@ describe("Legal Assistant case entry", () => {
     await screen.findByText("General legal chat");
     expect(screen.queryByText(/Document chat for/)).toBeNull();
     expect(screen.queryByRole("option", { name: "unknown-case" })).toBeNull();
+  });
+
+  it("opens the explicit no-case path without loading the Binder list or a prior case", () => {
+    window.history.replaceState(null, "", "/legal-chat?scope=general");
+    render(<LegalAssistantPage />);
+    expect(screen.getByText("General legal chat")).toBeTruthy();
+    expect(screen.queryByText(/Document chat for/)).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Case to discuss" })).toBeNull();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.initialCase).not.toHaveBeenCalled();
   });
 });

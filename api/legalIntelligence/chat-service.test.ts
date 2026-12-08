@@ -217,6 +217,11 @@ describe('handleLegalChat: sessions, persistence and usage', () => {
       citations: [{ section_number: '88' }],
       parent_friendly_view: { key_points: ['CYFSA s. 88: Reviewed summary of the options under section 88.'] },
     });
+    expect(current.body.analysis).toMatchObject({
+      parent_friendly_view: { practical_next_steps: [expect.stringContaining('hearing notice')] },
+      missing_information: [],
+      evidence_classification: [],
+    });
     expect(current.body.analysis).not.toHaveProperty('professional_legal_view');
     expect(JSON.parse(d.store.messages[1].content).analysis).not.toHaveProperty('professional_legal_view');
     expect(d.store.usage[0]).toMatchObject({ inputTokens: 0, outputTokens: 0 });
@@ -228,6 +233,65 @@ describe('handleLegalChat: sessions, persistence and usage', () => {
     expect(privateFile).toEqual({ status: 400, body: { error: 'GENERAL_QUESTIONS_ONLY' } });
     expect(d.cases.calls).toHaveLength(0);
     expect(providerCalls).toBe(0);
+  });
+
+  it('grounds a plain-language child-removal question without assuming CAS was involved', async () => {
+    const row = {
+      ...fixture.rows[0], section_id: 'cyfsa_2017_part_v_starter-88-2026-07-01',
+      source_url: 'https://www.ontario.ca/laws/statute/17c14',
+      section_number: '88', title: 'Time in place of safety',
+      keywords: ['first hearing', 'place of safety'], text: 'Fixture: reviewed place-of-safety summary.',
+      effective_date: '2026-07-01', superseded_date: null,
+    };
+    const d = deps({ reviewedSourcesOnly: true, rows: [row] });
+    const result = await handleLegalChat(ALICE, { query: 'Would the court have to see me after they took my child?' }, d);
+    expect(result.body.analysis).toMatchObject({
+      citations: [{ section_number: '88' }],
+      parent_friendly_view: {
+        what_this_means_for_you: expect.stringContaining('If Children’s Aid took your child'),
+        practical_next_steps: [expect.stringContaining('hearing notice')],
+      },
+    });
+    const privateDispute = await handleLegalChat(ALICE, { query: 'Would the court have to see me after my ex took my child?' }, d);
+    expect(privateDispute.body.analysis).toMatchObject({ citations: [] });
+    const historical = await handleLegalChat(ALICE, { query: 'Would the court have to see me after they took my child?', event_date: '2025-10-01' }, d);
+    expect(historical.body.analysis).toMatchObject({ citations: [] });
+    expect(d.cases.calls).toHaveLength(0);
+  });
+
+  it.each([
+    { documents: [{ text: 'synthetic Binder text' }] },
+    { selectedFiles: [{ text: 'synthetic Binder text' }] },
+    { document_text: 'synthetic Binder text' },
+    { case_id: CASE_ID },
+    { history: [{ question: 'synthetic case question', answer: 'synthetic old answer' }] },
+    { follow_up: 'run another request' },
+    { mode: 'mode_7_explain_documents' },
+  ])('blocks extra scope fields before touching case, model, or history: %o', async (extra) => {
+    const d = deps({
+      reviewedSourcesOnly: true,
+      model: async () => { throw new Error('must not call model'); },
+    });
+    const r = await handleLegalChat(ALICE, { query: 'What is a first hearing?', session_id: SESSION_ID, ...extra }, d);
+    expect(r).toEqual({ status: 400, body: { error: 'GENERAL_QUESTIONS_ONLY' } });
+    expect(d.cases.calls).toHaveLength(0);
+    expect(d.store.messages).toHaveLength(0);
+    expect(d.store.usage).toHaveLength(0);
+  });
+
+  it('keeps a vague user-initiated education follow-up in the same session and asks only for the missing topic', async () => {
+    const d = deps({ reviewedSourcesOnly: true });
+    d.store.sessions.set(SESSION_ID, { id: SESSION_ID, userId: 'uid-alice', caseId: null });
+    const result = await handleLegalChat(ALICE, { query: 'What about that?', session_id: SESSION_ID }, d);
+    expect(result.body).toMatchObject({
+      session_id: SESSION_ID, case_context: null, narrative: { status: 'not_requested' },
+      analysis: {
+        citations: [], missing_information: [expect.stringMatching(/^What hearing, order, or court step/)],
+        parent_friendly_view: { key_points: [] },
+      },
+    });
+    expect(d.store.messages).toHaveLength(2);
+    expect(d.cases.calls).toHaveLength(0);
   });
 
   it('continues an existing session owned by the same account', async () => {

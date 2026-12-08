@@ -282,4 +282,14 @@ describe("browser case Legal Assistant", () => {
     expect((await screen.findByRole("alert")).textContent).toContain("daily review limit");
     expect(screen.queryByText(/DO_NOT_ECHO/)).toBeNull();
   });
+
+  it("offers a no-case channel without sharing the selected document or draft", async () => {
+    render(<WorkspaceLegalReviewPanel caseId={CASE} />);
+    await screen.findByRole("checkbox", { name: /^affidavit\.txt/ });
+    choose(/^affidavit\.txt/);
+    question("Fictional case detail stays here.");
+    const link = screen.getByRole("link", { name: "Ask a general question without sharing your case" });
+    expect(link.getAttribute("href")).toBe("/legal-chat?scope=general");
+    expect(mockApiFetch).not.toHaveBeenCalled();
+  });
 });

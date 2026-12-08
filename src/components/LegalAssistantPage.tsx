@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { onAuthStateChanged } from "firebase/auth";
+import { useSearch } from "wouter";
 import { auth } from "../utils/firebase";
 import { apiFetch } from "../utils/api";
 import { readLocalSelectedCase } from "../utils/caseWorkspace/localWorkspace";
@@ -60,6 +61,16 @@ function CaseChooser({ owner, general }: { owner: string; general: ReactNode }) 
 
 export default function LegalAssistantPage() {
   const owner = useSyncExternalStore(subscribe, activeOwner, () => null);
+  const generalOnly = new URLSearchParams(useSearch()).get("scope") === "general";
+  if (generalOnly) {
+    return <main>
+      <p className="mx-auto max-w-4xl px-3 pt-4 text-sm text-slate-600">
+        General questions only. No Binder files, case brief notes, or case-review conversation will be sent.
+        {" "}<a className="underline" href="/legal-chat">Return to case chat</a>
+      </p>
+      <LegalChatPanel generalOnly />
+    </main>;
+  }
   if (import.meta.env.VITE_LEGAL_CHAT_CASE_REVIEW_ENABLED !== "true" || !owner) return <main><LegalChatPanel /></main>;
   return <Fragment key={owner}><CaseChooser owner={owner} general={<LegalChatPanel />} /></Fragment>;
 }

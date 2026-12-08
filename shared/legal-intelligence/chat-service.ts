@@ -173,6 +173,33 @@ const MODES = new Set<string>(Object.values(OperatingMode));
 const STAGES = new Set<string>(Object.values(ProceduralStage));
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+// General education never accepts a Binder attachment, copied prior assistant text, or metadata that could
+// request a second implicit turn. The existing session_id identifies where this user-initiated turn is saved.
+const GENERAL_EDUCATION_FIELDS = new Set(['query', 'session_id', 'event_date']);
+const ONTARIO_CYFSA_URL = 'https://www.ontario.ca/laws/statute/17c14';
+
+function isGeneralEducationRequest(raw: unknown): boolean {
+  return !raw || typeof raw !== 'object' || Array.isArray(raw) ||
+    Object.keys(raw).every(key => GENERAL_EDUCATION_FIELDS.has(key));
+}
+
+// Short preparation steps are application copy, not statements of law or directions about what to file.
+function questionPreparation(sectionNumber: string): string {
+  switch (sectionNumber) {
+    case '88':
+    case '89':
+    case '90(1)':
+      return 'Put the hearing notice and the date and time you were told about the removal in one note for duty counsel. If you are unsure about a date, mark it as uncertain rather than guessing.';
+    case '93':
+    case 'Rule 33(6)':
+      return 'Mark the exact paragraph you want to ask about and note who originally supplied the information. That helps duty counsel separate what someone saw from what someone reported.';
+    case '98':
+      return 'Compare what you were asked to do with the wording in any signed order. If you only have an email or a request, note that difference for duty counsel.';
+    default:
+      return 'Write down the specific issue you want duty counsel to check and identify the notice or order it comes from, if there is one. That separates the general rule from what happened in your case.';
+  }
+}
+
 function validateBody(raw: unknown): Validated {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, message: 'A JSON object body is required.' };
   const r = raw as Record<string, unknown>;
@@ -258,21 +285,33 @@ function reviewedSourceView(response: ChatResponse, query: string, deps: LegalCh
   const references = [...clean.matchAll(/\b(rule|subrule|sections?|subsections?|s\.?)\s*(\d+(?:\.\d+)?(?:\s*\([a-z0-9.]+\))*)/g)]
     .map(([, prefix, number]) => [prefix === 'rule' || prefix === 'subrule', number.replace(/\s+/g, '')] as const);
   const isRule = (row: LegalChatDeps['rows'][number]) => row.tier === 'regulation_and_court_rules' && /^rule /i.test(row.section_number);
-  const candidates = deps.rows.filter((row) =>
-    references.length
-      ? references.some(([rule, ref]) => {
-        const provision = row.section_number.toLowerCase().replace(/^rule\s+/, '').replace(/\s+/g, '');
-        return rule === isRule(row) && (ref === provision || (!rule && ref.startsWith(provision + '(')));
-      })
-      : row.keywords.some((keyword) => keyword.length >= 3 && words.includes(normalize(keyword))),
-  );
+  const matchesReference = (row: LegalChatDeps['rows'][number], [rule, ref]: typeof references[number]) => {
+    const provision = row.section_number.toLowerCase().replace(/^rule\s+/, '').replace(/\s+/g, '');
+    if (rule !== isRule(row)) return false;
+    // Only this reviewed parent-launch summary explicitly covers the named subsection in its own text.
+    // A generic base-number match would incorrectly treat e.g. s. 88(999) or Rule 33(6.1) as supported.
+    const reviewedAlias = !rule && ref === '98(2)' && provision === '98' &&
+      row.source_url === ONTARIO_CYFSA_URL && row.section_id === 'on_cyfsa_part_v_parent_launch-98-2026-07-01';
+    return ref === provision || reviewedAlias;
+  };
+  // Parents often describe removal without naming CAS, the CYFSA, or the first hearing. Route this
+  // narrow court/removal combination to the reviewed source, but don't assume who took the child.
+  const saysTakenByOtherParent = /\b(?:my ex|other parent|father|mother|co parent)\b/.test(words);
+  const asksAboutCourtAfterRemoval = !references.length && !saysTakenByOtherParent &&
+    /\b(?:court|judge|hearing)\b/.test(words) &&
+    /\b(?:took|taken|removed) (?:my|our|the) (?:child|kid|children|kids|son|daughter)(?: away)?\b|\b(?:child|kid|children|kids|son|daughter) (?:was|were|got) (?:taken|removed)\b/.test(words);
+  const candidates = deps.rows.filter(row => references.length
+    ? references.some(reference => matchesReference(row, reference))
+    : asksAboutCourtAfterRemoval
+      ? row.source_url === ONTARIO_CYFSA_URL && row.section_id === 'cyfsa_2017_part_v_starter-88-2026-07-01'
+      : row.keywords.some(keyword => keyword.length >= 3 && words.includes(normalize(keyword))));
   const cutoffDate = [response.applicable_law_date, ...dates].sort()[0];
   // An unstructured mention of a calendar date is not reliable evidence of which consolidation applied.
   const ambiguousRuleDate = /\b(?:(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\.?\s+\d{1,4}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})\b/.test(clean);
   const eligible = historical ? [] : candidates.filter((row) =>
     row.effective_date <= cutoffDate && !(isRule(row) && ambiguousRuleDate),
   );
-  const retrieved = searchSections(eligible, clean, response.applicable_law_date, 3);
+  const retrieved = searchSections(eligible, asksAboutCourtAfterRemoval ? 'first hearing place of safety section 88' : clean, response.applicable_law_date, 3);
   const citations = verifySections(eligible, retrieved, response.applicable_law_date).map((citation) => {
     const row = eligible.find(({ section_id }) => section_id === citation.section_id)!;
     return {
@@ -282,19 +321,36 @@ function reviewedSourceView(response: ChatResponse, query: string, deps: LegalCh
     };
   });
   const summaries = retrieved.map((row) => `${isRule(row) ? 'Family Law Rules r. ' + row.section_number.slice(5) : 'CYFSA s. ' + row.section_number}: ${row.text}`);
-  const lead = historical || (candidates.length > 0 && !eligible.length)
-    ? 'This assistant has a current-law starter library and cannot verify which rules applied on that date.'
+  const dateUnavailable = historical || (candidates.length > 0 && !eligible.length);
+  const partialReferences = references.some(reference => !retrieved.some(row => matchesReference(row, reference)));
+  const lead = dateUnavailable
+    ? 'I can’t verify which Ontario rules applied on that date from this source library.'
     : citations.length
-      ? 'Here is what the relevant Ontario legislation or court rules say in plain language. These are source summaries, not a finding about your case.'
-      : 'I could not match your question to a source in the verified starter library. Try naming the issue, CYFSA section or Family Law Rule, or ask a lawyer or duty counsel.';
+      ? (asksAboutCourtAfterRemoval
+        ? 'If Children’s Aid took your child to a place of safety, this Ontario rule may apply. I can’t tell from your question who took the child or under what authority.'
+        : 'Here is what the verified sources say. These are summaries, not a finding about your case.') +
+        (partialReferences ? ' I couldn’t verify every reference in your question.' : '')
+      : 'I don’t have a verified source to answer that question, so I won’t guess.';
+  const nextStep = dateUnavailable
+    ? 'Bring the date and the relevant notice or order to Ontario duty counsel so they can check which rule applied then.'
+    : citations[0] ? questionPreparation(citations[0].section_number) : null;
+  const missing = !dateUnavailable && !citations.length && !references.length
+    ? ['What hearing, order, or court step are you trying to understand? Leave out names and document text.']
+    : [];
   return {
     ...response,
     citations,
-    parent_friendly_view: { what_this_means_for_you: lead, key_points: summaries },
-    // Avoid returning legacy hard-coded rules as verified findings through secondary response fields.
+    parent_friendly_view: {
+      what_this_means_for_you: lead,
+      key_points: summaries,
+      ...(nextStep ? { practical_next_steps: [nextStep] } : {}),
+    },
+    // Don't return legacy hard-coded guidance or user-supplied citations as verified facts.
     professional_legal_view: {},
     reasoning_framework_steps: [],
-    missing_information: [],
+    missing_information: missing,
+    evidence_classification: [],
+    unverified_authorities: [],
   };
 }
 
@@ -311,12 +367,12 @@ export async function handleLegalChat(
 ): Promise<LegalChatResult> {
   if (!auth || !auth.uid) return { status: 401, body: { error: 'AUTH_REQUIRED' } };
 
+  if (deps.reviewedSourcesOnly && !isGeneralEducationRequest(rawBody)) {
+    return { status: 400, body: { error: 'GENERAL_QUESTIONS_ONLY' } };
+  }
   const parsed = validateBody(rawBody);
   if (parsed.ok === false) return { status: 400, body: { error: 'INVALID_REQUEST', message: parsed.message } };
   const v = parsed.value;
-  if (deps.reviewedSourcesOnly && (v.caseId || v.clientDocument || v.audience === ResponseAudience.PROFESSIONAL)) {
-    return { status: 400, body: { error: 'GENERAL_QUESTIONS_ONLY' } };
-  }
 
   // Professional mode is decided on every request: a verified reviewer of the named case, never a default.
   let audience: ResponseAudience = ResponseAudience.PARENT;

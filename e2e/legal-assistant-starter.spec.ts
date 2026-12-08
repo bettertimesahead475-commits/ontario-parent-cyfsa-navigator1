@@ -38,6 +38,7 @@ test("verified citation, readable restored history, and no cross-account history
     async recordUsage(usage) { expect([usage.inputTokens, usage.outputTokens]).toEqual([0, 0]); },
   };
 
+  const generalRequests: unknown[] = [];
   async function intercept(p: typeof page) {
     await p.route("**/api/**", async (route) => {
       const request = route.request();
@@ -45,8 +46,8 @@ test("verified citation, readable restored history, and no cross-account history
       const uid = /^Bearer e2e:(.+)$/.exec(request.headers().authorization ?? "")?.[1];
       if (url.pathname === "/api/v2/legal-chat") {
         const body = request.postDataJSON();
-        expect(body).not.toHaveProperty("case_id");
-        expect(body).not.toHaveProperty("document_text");
+        expect(Object.keys(body).every(key => key === "query" || key === "session_id")).toBe(true);
+        generalRequests.push(body);
         const result = await handleLegalChat(uid ? { uid } : null, body, {
           ...kb!,
           today: "2026-12-06",
@@ -78,6 +79,9 @@ test("verified citation, readable restored history, and no cross-account history
   await page.getByRole("button", { name: "Ask", exact: true }).click();
   await expect(page.getByText(/^CYFSA s\. 88: For a child brought to a place of safety/)).toBeVisible();
   await expect(page.getByRole("link", { name: "official text" })).toHaveAttribute("href", "https://www.ontario.ca/laws/statute/17c14");
+  await expect(page.getByText(/Put the hearing notice and the date and time/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Information that would help" })).toHaveCount(0);
+  expect(generalRequests).toEqual([{ query: "When is the first hearing?" }]);
 
   await page.reload();
   await page.getByRole("button", { name: "When is the first hearing?", exact: true }).click();

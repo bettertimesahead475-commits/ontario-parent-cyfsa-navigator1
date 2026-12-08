@@ -267,7 +267,8 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
   return (
     <section aria-label="Legal Assistant document review" className="space-y-4 rounded-xl border border-slate-200 bg-white p-3 text-sm sm:p-5">
       <h2 className="text-base font-bold">Legal Assistant: ask about your case</h2>
-      <p>Ask about your documents or ask a general Ontario child-protection question, such as what to expect at a hearing. If the files do not answer your question, the assistant can give general guidance and say what the record does not establish. This is legal information, not legal advice.</p>
+      <p>Use this chat to ask about your case. The assistant can explain the records you select and say what they do not establish. This is legal information, not legal advice.</p>
+      <p><a className="font-semibold underline" href="/legal-chat?scope=general">Ask a general question without sharing your case</a>. This opens a separate conversation and does not send the selections below.</p>
       <p className="text-xs text-slate-600">
         Original files stay in this browser. Navigator receives the names and extracted text of the files you choose.
         The AI provider receives selected text and any analysis notes shown in the case brief below, your question, and up to two previous turns for that selection. It does not attach the original file or send the filename as a separate field. The selected text can still contain personal details.
