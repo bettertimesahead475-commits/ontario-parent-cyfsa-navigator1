@@ -71,6 +71,7 @@ afterEach(() => {
   cleanup();
   authListeners.clear();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("browser case Legal Assistant", () => {
@@ -83,6 +84,42 @@ describe("browser case Legal Assistant", () => {
     expect(screen.queryByRole("region")).toBeNull();
     expect(mockList).not.toHaveBeenCalled();
     expect(mockApiFetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps dictation local and reconfirms selected-document consent after the draft changes", async () => {
+    let current: { onresult?: (event: unknown) => void } = {};
+    const start = vi.fn();
+    class FakeSpeechRecognition {
+      constructor() { current = this; }
+      onresult?: (event: unknown) => void;
+      onstart?: () => void;
+      onend?: () => void;
+      start() { start(); this.onstart?.(); }
+      stop() { this.onend?.(); }
+      abort() {}
+    }
+    vi.stubGlobal("webkitSpeechRecognition", FakeSpeechRecognition);
+    render(<WorkspaceLegalReviewPanel caseId={CASE} />);
+    await screen.findByRole("checkbox", { name: /^affidavit\.txt/ });
+    choose(/^affidavit\.txt/);
+    question("Which dates");
+    choose(CONSENT);
+    expect(start).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
+    act(() => current.onresult?.({ resultIndex: 0, results: [{ 0: { transcript: "should I verify?" }, isFinal: true }] }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
+    const textbox = screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement;
+    expect(textbox.value).toBe("Which dates should I verify?");
+    expect((screen.getByRole("checkbox", { name: CONSENT }) as HTMLInputElement).checked).toBe(false);
+    fireEvent.keyDown(textbox, { key: "Enter" });
+    send();
+    expect(mockApiFetch).not.toHaveBeenCalled();
+    choose(CONSENT);
+    fireEvent.keyDown(textbox, { key: "Enter" });
+    expect(mockApiFetch).not.toHaveBeenCalled();
+    send();
+    expect(requestBody(0)).toEqual({ question: "Which dates should I verify?", documents: [{ name: "affidavit.txt", text: "\nExact affidavit text.\n" }] });
+    await screen.findByText(/Check when the notice was actually delivered/);
   });
 
   it("sends only deliberately selected exact-case extracted text after consent and renders safe sources and quotes", async () => {
