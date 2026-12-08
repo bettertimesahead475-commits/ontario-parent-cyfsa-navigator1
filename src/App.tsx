@@ -131,8 +131,11 @@ export default function App() {
         setMobileGroup(null);
         mobileToggleRef.current?.focus();
       } else if (desktopGroup !== null) {
-        const trigger = Array.from(desktopNavRef.current?.querySelectorAll<HTMLButtonElement>("button[data-nav-group]") ?? [])
-          .find(button => button.dataset.navGroup === desktopGroup);
+        const buttons = desktopNavRef.current?.querySelectorAll("button[data-nav-group]");
+        const trigger = Array.from(buttons ?? []).find(
+          (button): button is HTMLButtonElement =>
+            button instanceof HTMLButtonElement && button.dataset.navGroup === desktopGroup
+        );
         setDesktopGroup(null);
         trigger?.focus();
       }
