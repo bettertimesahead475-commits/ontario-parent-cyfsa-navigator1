@@ -84,6 +84,17 @@ test("verified citation, readable restored history, and no cross-account history
   await expect(page.getByText(/^CYFSA s\. 88: For a child brought to a place of safety/)).toBeVisible();
   await expect(page.getByText(/parent_friendly_view/)).toHaveCount(0);
 
+
+  const newConversation = page.getByRole("button", { name: "New conversation", exact: true });
+  await newConversation.click();
+  await page.getByLabel("Your question").fill("WHAT ARE MY RIGHTS?");
+  await page.getByRole("button", { name: "Ask", exact: true }).click();
+  await expect(page.getByText(/the child’s parent can take part in the case/)).toBeVisible();
+  await expect(page.getByText(/What has Children’s Aid done so far/)).toBeVisible();
+  await expect(page.getByText(/Write down when Children’s Aid contacted you/)).toBeVisible();
+  await expect(page.getByRole("link", { name: "official text" })).toHaveAttribute("href", "https://www.ontario.ca/laws/statute/17c14");
+  await expect(page.getByText(/could not match your question/i)).toHaveCount(0);
+
   const otherContext = await browser.newContext();
   try {
     const other = await otherContext.newPage();

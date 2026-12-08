@@ -247,6 +247,11 @@ function reviewedSourceView(response: ChatResponse, query: string, deps: LegalCh
   const clean = sanitizeUntrustedText(query).cleaned.toLowerCase();
   const normalize = (value: string) => ` ${value.replace(/[^a-z0-9]+/g, ' ').trim()} `;
   const words = normalize(clean);
+  const asksForRightsOverview = /^(?:what (?:are|r) (?:my|our) rights|what rights do (?:i|we) have)(?: as (?:a parent|parents))?(?: (?:with|when dealing with|against) (?:cas|children s aid(?: society)?))?$/.test(words.trim());
+  const isRightsSource = (row: LegalChatDeps['rows'][number]) =>
+    row.section_id === 'cyfsa_2017_part_v_starter-79-2026-07-01' &&
+    row.authority_id === 'cyfsa_2017_part_v_starter' &&
+    row.section_number === '79' && row.source_url === 'https://www.ontario.ca/laws/statute/17c14';
   const dates = [...clean.matchAll(/\b20\d{2}-[01]\d-[0-3]\d\b/g)].map(([date]) => date);
   const historical = response.applicable_law_date < '2026-07-01' ||
     response.applicable_law_date > deps.today ||
@@ -264,7 +269,8 @@ function reviewedSourceView(response: ChatResponse, query: string, deps: LegalCh
         const provision = row.section_number.toLowerCase().replace(/^rule\s+/, '').replace(/\s+/g, '');
         return rule === isRule(row) && (ref === provision || (!rule && ref.startsWith(provision + '(')));
       })
-      : row.keywords.some((keyword) => keyword.length >= 3 && words.includes(normalize(keyword))),
+      : asksForRightsOverview ? isRightsSource(row)
+        : row.keywords.some((keyword) => keyword.length >= 3 && words.includes(normalize(keyword))),
   );
   const cutoffDate = [response.applicable_law_date, ...dates].sort()[0];
   // An unstructured mention of a calendar date is not reliable evidence of which consolidation applied.
@@ -272,7 +278,7 @@ function reviewedSourceView(response: ChatResponse, query: string, deps: LegalCh
   const eligible = historical ? [] : candidates.filter((row) =>
     row.effective_date <= cutoffDate && !(isRule(row) && ambiguousRuleDate),
   );
-  const retrieved = searchSections(eligible, clean, response.applicable_law_date, 3);
+  const retrieved = searchSections(eligible, asksForRightsOverview ? "party status participation section 79" : clean, response.applicable_law_date, 3);
   const citations = verifySections(eligible, retrieved, response.applicable_law_date).map((citation) => {
     const row = eligible.find(({ section_id }) => section_id === citation.section_id)!;
     return {
@@ -281,20 +287,28 @@ function reviewedSourceView(response: ChatResponse, query: string, deps: LegalCh
       historical_note: `Reviewed summary of the consolidation starting ${row.effective_date}; that is not the provision's commencement date.`,
     };
   });
+  const supportsRightsOverview = asksForRightsOverview && citations.some(citation =>
+    eligible.some(row => row.section_id === citation.section_id && isRightsSource(row)));
   const summaries = retrieved.map((row) => `${isRule(row) ? 'Family Law Rules r. ' + row.section_number.slice(5) : 'CYFSA s. ' + row.section_number}: ${row.text}`);
   const lead = historical || (candidates.length > 0 && !eligible.length)
     ? 'This assistant has a current-law starter library and cannot verify which rules applied on that date.'
-    : citations.length
-      ? 'Here is what the relevant Ontario legislation or court rules say in plain language. These are source summaries, not a finding about your case.'
-      : 'I could not match your question to a source in the verified starter library. Try naming the issue, CYFSA section or Family Law Rule, or ask a lawyer or duty counsel.';
+    : supportsRightsOverview
+      ? 'If Children’s Aid starts a child protection court case in Ontario, the child’s parent can take part in the case. The law calls that being a “party.” What you can do next depends on what has happened so far.'
+      : citations.length
+        ? 'Here is what the relevant Ontario legislation or court rules say in plain language. These are source summaries, not a finding about your case.'
+        : 'I couldn’t find a checked source that answers this. You don’t need to know the name of a law. Tell me what happened, without sharing names or personal details.';
   return {
     ...response,
     citations,
-    parent_friendly_view: { what_this_means_for_you: lead, key_points: summaries },
+    parent_friendly_view: {
+      what_this_means_for_you: lead,
+      key_points: supportsRightsOverview ? [] : summaries,
+      ...(supportsRightsOverview && { practical_next_steps: ['Write down when Children’s Aid contacted you and what they asked for.'] }),
+    },
     // Avoid returning legacy hard-coded rules as verified findings through secondary response fields.
     professional_legal_view: {},
     reasoning_framework_steps: [],
-    missing_information: [],
+    missing_information: supportsRightsOverview ? ['What has Children’s Aid done so far? Leave out names and personal details.'] : [],
   };
 }
 
