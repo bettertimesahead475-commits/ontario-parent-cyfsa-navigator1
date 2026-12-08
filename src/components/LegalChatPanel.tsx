@@ -335,7 +335,7 @@ export default function LegalChatPanel() {
           <article className="space-y-4 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="legal-chat-transcript">
             <h2 id="legal-chat-transcript" className="text-base font-semibold text-slate-900">{saved.title || "Saved conversation"}</h2>
             <p className="text-xs text-slate-600">This is the saved transcript, including the source summaries from each answer.</p>
-            {saved.messages.map(m => m.role === "user" ? <UserMessage key={m.id} question={m.content} /> : (
+            {saved.messages.map(m => m.role === "user" ? <div key={m.id}><UserMessage question={m.content} /></div> : (
               <div key={m.id} className="min-w-0 whitespace-pre-line break-words text-slate-800">
                 <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">Assistant</p>
                 <SavedAssistantMessage content={m.content} />
@@ -371,11 +371,11 @@ export default function LegalChatPanel() {
 
       <form onSubmit={submit} aria-label="Ask a question"
         className="sticky bottom-0 z-10 mt-auto bg-white/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        <LegalChatComposer key={composerEpoch} id="legal-chat-query" value={query} onChange={setQuery}
+        <div key={composerEpoch}><LegalChatComposer id="legal-chat-query" value={query} onChange={setQuery}
           onTranscript={text => setQuery(previous => appendLegalDictation(previous, text))}
           busy={busy} canSubmit={Boolean(query.trim()) && Array.from(query).length <= MAX_LEGAL_CHAT_CHARS} onCancel={cancel}>
           {Array.from(query).length > MAX_LEGAL_CHAT_CHARS && <p role="alert" className="px-2 text-xs text-red-700">Shorten your question to 4,000 characters before sending.</p>}
-        </LegalChatComposer>
+        </LegalChatComposer></div>
       </form>
     </section>
   );
