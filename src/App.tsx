@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { lazy, Suspense, useState, useEffect } from "react";
+import React, { lazy, Suspense, useState, useEffect, useRef } from "react";
 import { Link, Route, Switch, useLocation, Redirect } from "wouter";
 import { PUBLISHED_LEARN_ARTICLES } from "./data/learnArticles";
 import AnalyticsConsentBanner from "./components/AnalyticsConsentBanner";
@@ -102,6 +102,56 @@ export default function App() {
   useEffect(() => { setQueueOwnerProvider(() => auth.currentUser?.uid ?? null); }, []);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [desktopGroup, setDesktopGroup] = useState<string | null>(null);
+  const [mobileGroup, setMobileGroup] = useState<string | null>(null);
+  const desktopNavRef = useRef<HTMLElement>(null);
+  const mobilePanelRef = useRef<HTMLDivElement>(null);
+  const mobileToggleRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    setDesktopGroup(null);
+    setMobileMenuOpen(false);
+    setMobileGroup(null);
+  }, [location]);
+
+  useEffect(() => {
+    const dismissOutside = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      if (!desktopNavRef.current?.contains(target)) setDesktopGroup(null);
+      if (!mobilePanelRef.current?.contains(target) && !mobileToggleRef.current?.contains(target)) {
+        setMobileMenuOpen(false);
+        setMobileGroup(null);
+      }
+    };
+    const dismissEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        setMobileGroup(null);
+        mobileToggleRef.current?.focus();
+      } else if (desktopGroup !== null) {
+        const trigger = Array.from(desktopNavRef.current?.querySelectorAll<HTMLButtonElement>("button[data-nav-group]") ?? [])
+          .find(button => button.dataset.navGroup === desktopGroup);
+        setDesktopGroup(null);
+        trigger?.focus();
+      }
+    };
+    const breakpoint = window.matchMedia("(min-width: 768px)");
+    const dismissResize = () => {
+      setDesktopGroup(null);
+      setMobileMenuOpen(false);
+      setMobileGroup(null);
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissEscape);
+    breakpoint.addEventListener("change", dismissResize);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissEscape);
+      breakpoint.removeEventListener("change", dismissResize);
+    };
+  }, [desktopGroup, mobileMenuOpen]);
   const [signingOut, setSigningOut] = useState(false);
   const handleSignOut = async () => {
     if (signingOut) return;
@@ -202,7 +252,7 @@ export default function App() {
                   <span className="text-brand-600">CYFSA</span> NAVIGATOR
                 </div>
                 <div className="text-[9px] text-slate-500 font-semibold font-sans tracking-widest uppercase mt-1 block">
-                  KNOWLEDGE IS POWER
+                  KNOW YOUR RIGHTS
                 </div>
               </div>
             </div>
@@ -274,8 +324,10 @@ export default function App() {
             {/* Mobile Hamburger menu */}
             <div className="md:hidden flex items-center">
               <button
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="p-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition-colors focus:outline-none"
+                ref={mobileToggleRef}
+                onClick={() => { setMobileMenuOpen(!mobileMenuOpen); setMobileGroup(null); }}
+                aria-controls="mobile-nav-panel"
+                className="p-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition-colors focus-visible:ring-2 focus-visible:ring-brand-600"
                 aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
                 aria-expanded={mobileMenuOpen}
               >
@@ -288,7 +340,7 @@ export default function App() {
 
         {/* Mobile Navigation Drawer Dropdown */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-white border-t border-slate-200 py-3 px-4 space-y-1.5 shadow-md" id="mobile-nav-panel">
+          <div ref={mobilePanelRef} className="md:hidden bg-white border-t border-slate-200 py-3 px-4 space-y-1.5 shadow-md max-h-[calc(100dvh-5rem)] overflow-y-auto" id="mobile-nav-panel">
             {navGroups.map(group => {
               const active = location === group.path || group.children.some(child => child.path === location);
               return group.children.length === 0 ? (
@@ -296,19 +348,19 @@ export default function App() {
                   {group.icon}<span>{group.name}</span>
                 </Link>
               ) : (
-                <details key={group.name} className="rounded-xl border border-slate-200 bg-white" open={active}>
-                  <summary className="cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800">{group.name}</summary>
-                  <div className="px-2 pb-2 space-y-1">
+                <div key={group.name} className="rounded-xl border border-slate-200 bg-white">
+                  <button type="button" aria-expanded={mobileGroup === group.name} onClick={() => setMobileGroup(mobileGroup === group.name ? null : group.name)} className="w-full text-left cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-brand-600">{group.name}</button>
+                  {mobileGroup === group.name && <div className="px-2 pb-2 space-y-1">
                     {group.children.map(child => (
                       <Link key={child.path} href={child.path} onClick={() => setMobileMenuOpen(false)} className={`block rounded-lg px-3 py-2 text-xs ${location === child.path ? "bg-brand-100 text-brand-900 font-bold" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</Link>
                     ))}
-                  </div>
-                </details>
+                  </div>}
+                </div>
               );
             })}
 
             {/* Legal Glossary option */}
-            <div
+            <button type="button"
               onClick={() => {
                 setMobileMenuOpen(false);
                 setTerminologyOpen(true);
@@ -318,7 +370,7 @@ export default function App() {
             >
               <BookOpen className="w-4 h-4 text-brand-600 shrink-0" />
               <span>📚 CYFSA Legal Glossary</span>
-            </div>
+            </button>
 
             {firebaseUser && (
               <button
@@ -343,26 +395,26 @@ export default function App() {
       </Suspense>
 
       {/* Main Secondary Sub-header: Navigation Rail (Desktop) */}
-      <nav className="bg-white border-b border-slate-200/80 no-print py-1.5 hidden md:block" id="desktop-routing-rail">
+      <nav ref={desktopNavRef} aria-label="Main navigation" className="bg-white border-b border-slate-200/80 no-print py-1.5 hidden md:block" id="desktop-routing-rail">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex gap-2 flex-wrap py-1">
             {navGroups.map(group => {
               const active = location === group.path || group.children.some(child => child.path === location);
               return group.children.length === 0 ? (
-                <Link key={group.name} href={group.path}>
+                <Link key={group.name} href={group.path} onClick={() => setDesktopGroup(null)}>
                   <div className={`px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name}</div>
                 </Link>
               ) : (
-                <details key={group.name} className="relative group rounded-lg">
-                  <summary className={`list-none cursor-pointer select-none px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name} <span aria-hidden="true">⌄</span></summary>
-                  <div className="absolute top-full left-0 z-[60] mt-1 min-w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+                <div key={group.name} className="relative group rounded-lg">
+                  <button type="button" data-nav-group={group.name} aria-expanded={desktopGroup === group.name} onClick={() => setDesktopGroup(desktopGroup === group.name ? null : group.name)} className={`list-none cursor-pointer select-none px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name} <span aria-hidden="true">⌄</span></button>
+                  {desktopGroup === group.name && <div className="absolute top-full left-0 z-[60] mt-1 min-w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
                     {group.children.map(child => (
-                      <Link key={child.path} href={child.path}>
+                      <Link key={child.path} href={child.path} onClick={() => setDesktopGroup(null)} aria-current={location === child.path ? "page" : undefined}>
                         <div className={`rounded-lg px-3 py-2 text-xs font-semibold ${location === child.path ? "bg-brand-100 text-brand-900" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</div>
                       </Link>
                     ))}
-                  </div>
-                </details>
+                  </div>}
+                </div>
               );
             })}
           </div>
