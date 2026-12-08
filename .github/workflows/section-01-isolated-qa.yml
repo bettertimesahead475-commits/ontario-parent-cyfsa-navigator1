@@ -1,0 +1,49 @@
+name: Verify and upload Section 01 to isolated QA
+on:
+  push:
+    branches: [qa/section-01-staging]
+permissions:
+  contents: read
+concurrency:
+  group: cyfsa-cloudflare-staging
+  cancel-in-progress: false
+jobs:
+  staging:
+    runs-on: ubuntu-latest
+    environment: cloudflare-staging
+    timeout-minutes: 25
+    env:
+      VITE_STAGING_FIREBASE_CONFIG: ${{ vars.VITE_STAGING_FIREBASE_CONFIG || secrets.VITE_STAGING_FIREBASE_CONFIG }}
+      VITE_LEGAL_CHAT_ENABLED: ${{ vars.VITE_LEGAL_CHAT_ENABLED }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Verify isolated deployment credentials
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" && test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo 'Cloudflare staging deployment credentials are unavailable.'; exit 1; }
+          node --input-type=module -e "const c = JSON.parse(process.env.VITE_STAGING_FIREBASE_CONFIG || '{}'); if (c.projectId !== 'cyfsa-navigator-e2e-20261108' || c.authDomain !== 'cyfsa-navigator-e2e-20261108.firebaseapp.com' || !c.apiKey || !c.appId) { console.error('Isolated Firebase build configuration is unavailable or invalid.'); process.exit(1); }"
+      - run: npm ci --ignore-scripts
+      - run: npm run lint
+      - run: npm test -- --maxWorkers=4
+      - run: npx --no-install playwright install chromium
+      - run: npm run test:e2e
+      - name: Build static assets and Pages Functions
+        run: |
+          npx --no-install vite build
+          node scripts/prerender.mjs
+          npx --no-install wrangler pages functions build functions --outdir=dist/_worker.js --build-output-directory=dist --compatibility-date=2026-11-04
+      - name: Upload to isolated QA with existing dashboard bindings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          release_directory="$(mktemp -d)"
+          cp -a dist/. "$release_directory"
+          cd "$release_directory"
+          "$GITHUB_WORKSPACE/node_modules/.bin/wrangler" pages deploy . --project-name=cyfsa-navigator-staging --branch=migration/cloudflare-staging-20261029 --commit-hash="$GITHUB_SHA" --commit-dirty=false
