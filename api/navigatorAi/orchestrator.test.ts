@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { prepareNavigatorTurn, savedAssistantContent, streamNavigatorTurn, turnText, type NavigatorDeps } from '../../shared/navigator-ai/orchestrator';
 import { createInMemoryMemoryStore } from '../../shared/navigator-ai/memory';
 import { ProviderError, type StreamRequest } from '../../shared/navigator-ai/types';
-import { baseDeps, caseProvider, CASE_ID, collector, memoryStore, OTHER, scriptedModel, SESSION_ID, UID } from './helpers';
+import { baseDeps, caseProvider, CASE_ID, collector, fixture, memoryStore, OTHER, scriptedModel, SESSION_ID, UID } from './helpers';
 
 async function run(body: unknown, deps: NavigatorDeps, signal?: AbortSignal) {
   const prepared = await prepareNavigatorTurn({ uid: UID }, body, deps);
@@ -226,5 +226,48 @@ describe('persistence, ownership and case access', () => {
     const out = savedAssistantContent({ text: 'x'.repeat(30_000), route: {}, sources: [], incomplete: false });
     expect(out.length).toBeLessThanOrEqual(19_500);
     expect(JSON.parse(out).incomplete).toBe(true);
+  });
+});
+
+describe('review fixes', () => {
+  it('ephemeral follow-ups keep the legal route from browser history', async () => {
+    const deps = baseDeps({ '*': scriptedModel(['They must follow CYFSA s. 74(2) [S1].']) });
+    const r = await run({ message: 'Can they do that?', history: [{ role: 'user', content: 'When is a child in need of protection in Ontario?' }, { role: 'assistant', content: 'It depends on the facts.' }] }, deps);
+    expect(r.of('meta')[0].route.domain).toBe('legal');
+    expect(r.of('verification')).toHaveLength(1);
+  });
+
+  it('a provision that is no longer in force is not verified', async () => {
+    const cyfsa = fixture.rows.find((row) => row.short_name.toLowerCase() === 'cyfsa')!;
+    const repealed = { ...cyfsa, section_id: 'synthetic-repealed', section_number: '500', superseded_date: '2020-01-01' };
+    const deps = baseDeps({ '*': scriptedModel(['See CYFSA s. 500.', 'See CYFSA s. 500.']) }, { rows: [...fixture.rows, repealed] });
+    const r = await run({ message: 'What does the CYFSA say about apprehension?' }, deps);
+    const v = r.of('verification')[0];
+    expect(v.status).toBe('references_removed');
+    expect(v.text).not.toContain('500');
+  });
+
+  it('skips the repair pass when it would exceed the turn ceiling', async () => {
+    const calls: StreamRequest[] = [];
+    const expensive = async (request: StreamRequest) => {
+      calls.push(request);
+      request.onDelta?.('See CYFSA s. 999.');
+      return { text: 'See CYFSA s. 999.', inputTokens: 1_000_000, outputTokens: 10, complete: true };
+    };
+    const r = await run({ message: 'What does the CYFSA say about apprehension?' }, baseDeps({ '*': expensive }, { maxTurnCostUsd: 1 }));
+    expect(calls).toHaveLength(1);
+    expect(r.of('verification')[0]).toMatchObject({ status: 'references_removed' });
+  });
+
+  it('an edited message replaces the memory its old wording created', async () => {
+    const memory = createInMemoryMemoryStore();
+    await memory.add({ userId: UID, caseId: null, kind: 'fact', content: 'my next court date is March 14, 2027', sourceSessionId: SESSION_ID });
+    await memory.add({ userId: UID, caseId: null, kind: 'fact', content: 'my son is 7', sourceSessionId: SESSION_ID });
+    const m = memoryStore([
+      { id: 'u1', role: 'user', mode: 'navigator:user', content: 'Please remember that my next court date is March 14, 2027.' },
+      { id: 'a1', role: 'assistant', mode: 'navigator:general', content: 'Noted.' },
+    ], [{ id: SESSION_ID, userId: UID, caseId: null }]);
+    await run({ edit: true, session_id: SESSION_ID, message: 'Please remember that my next court date is March 20, 2027.' }, baseDeps({ '*': scriptedModel(['Noted.']) }, { store: m.store, memory }));
+    expect(memory.all().map((i) => i.content).sort()).toEqual(['my next court date is March 20, 2027', 'my son is 7']);
   });
 });

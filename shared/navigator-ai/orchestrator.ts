@@ -8,7 +8,7 @@
  */
 import { sanitizeUntrustedText, validateCaseAccess } from '../legal-intelligence/evidence';
 import type { AuthContext, CaseSnapshot, ChatbotStore, ReadOnlyCaseProvider } from '../legal-intelligence/chat-service';
-import type { SectionRow } from '../legal-intelligence/retrieval';
+import { eligibleSections, type SectionRow } from '../legal-intelligence/retrieval';
 import type { BudgetDecision } from '../legal-intelligence/chat-budget';
 import { buildContext, type BuiltContext, type SourceRef } from './context';
 import { costUsd, estimateTokens, worstCaseCostUsd, type Rate } from './cost';
@@ -83,6 +83,7 @@ export interface PreparedTurn {
   readonly maxTokens: number;
   readonly sessionCaseId: string | null;
   readonly supersede: string[];
+  readonly replacedUserText: string | null;
   readonly startedAt: number;
 }
 
@@ -169,6 +170,7 @@ export async function prepareNavigatorTurn(auth: AuthContext | null, raw: unknow
   let message = request.message;
   const supersede: string[] = [];
   let sessionCaseId = request.caseId;
+  let replacedUserText: string | null = null;
   if (deps.store) {
     history = [];
     if (request.sessionId) {
@@ -192,6 +194,7 @@ export async function prepareNavigatorTurn(auth: AuthContext | null, raw: unknow
         for (let i = stored.length - 1; i >= 0; i--) if (stored[i].role === 'user') { lastUser = i; break; }
         if (lastUser < 0) return fail(409, 'NOTHING_TO_REPLACE', 'There is no earlier message to redo.');
         if (request.regenerate) message = stored[lastUser].content;
+        else replacedUserText = stored[lastUser].content;
         supersede.push(...stored.slice(request.regenerate ? lastUser + 1 : lastUser).map((t) => t.id));
         stored = stored.slice(0, lastUser);
       }
@@ -204,6 +207,11 @@ export async function prepareNavigatorTurn(auth: AuthContext | null, raw: unknow
     }
   } else if (request.regenerate && !message) {
     return fail(400, 'INVALID_REQUEST', 'Send the message to regenerate.');
+  } else {
+    // Without stored history, follow the conversation's domain through the parent's earlier turns.
+    for (const t of history) {
+      if (t.role === 'user') previousDomain = classifyTurn({ text: t.content, previousDomain, caseSelected: Boolean(caseSnapshot) }).domain;
+    }
   }
 
   const route = classifyTurn({ text: message, previousDomain, caseSelected: Boolean(caseSnapshot) });
@@ -228,7 +236,7 @@ export async function prepareNavigatorTurn(auth: AuthContext | null, raw: unknow
   if (!candidatesFor(route.tier, deps.catalog, deps.availableProviders).length) return fail(503, 'NO_MODEL_CONFIGURED', 'The assistant is not available right now.');
   if (!candidates.length) return fail(413, 'TURN_TOO_LARGE', 'This conversation is too long for one reply. Start a new conversation or ask a narrower question.');
 
-  return { ok: true, turn: { auth, request: { ...request, message }, route, context, system, candidates, maxTokens, sessionCaseId, supersede, startedAt } };
+  return { ok: true, turn: { auth, request: { ...request, message }, route, context, system, candidates, maxTokens, sessionCaseId, supersede, replacedUserText, startedAt } };
 }
 
 const BUDGET_MESSAGES: Record<string, string> = {
@@ -280,6 +288,13 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
   let incomplete = false;
   let stopped = false;
 
+  const promptChars = context.promptChars + turn.system.length;
+  // Spending across fallbacks and the repair pass stays inside the per-turn ceiling.
+  const fits = (spec: ModelSpec, chars: number) => cost + worstCaseCostUsd(spec, chars, turn.maxTokens, deps.rateCard) <= deps.maxTurnCostUsd;
+  // Only provisions in force today count as verified, matching the sources offered in the prompt.
+  const verifyRows = eligibleSections(deps.rows, deps.today);
+  const check = (t: string) => checkAnswerCitations(t, verifyRows, deps.authorityCitations, context.sources.length);
+
   const authorize = async (): Promise<boolean> => {
     let decision: BudgetDecision;
     try { decision = await deps.authorizeModelCall(); } catch { decision = { allowed: false, reason: 'counter_unavailable' }; }
@@ -292,7 +307,7 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
   try {
     for (const spec of turn.candidates) {
       const model = deps.modelFor(spec);
-      if (!model) continue;
+      if (!model || !fits(spec, promptChars)) continue;
       if (!(await authorize())) return;
       emit({ type: 'meta', session_id: sessionId, persistence: store ? 'server' : 'ephemeral', route: { domain: route.domain, tier: route.tier, provider: spec.provider, model: spec.model, high_consequence: route.highConsequence } });
       let emitted = '';
@@ -320,7 +335,7 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
         if (emitted) {
           const estimatedOut = estimateTokens(emitted.length);
           outputTokens += estimatedOut;
-          cost += costUsd(spec, estimateTokens(turn.context.promptChars + turn.system.length), estimatedOut, deps.rateCard);
+          cost += costUsd(spec, estimateTokens(promptChars), estimatedOut, deps.rateCard);
         }
         if (signal.aborted) {
           text = emitted;
@@ -347,16 +362,17 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
     // Verification: legal and case answers may cite only references in the verified corpus.
     let report: CitationReport | null = null;
     if (route.verify && text.trim()) {
-      report = checkAnswerCitations(text, deps.rows, deps.authorityCitations, context.sources.length);
+      report = check(text);
       if (needsRepair(report) && !stopped) {
         const original = report.unverified.concat(report.unknownLabels);
         let repaired: string | null = null;
-        if (await authorize()) {
+        const repairInstruction = REPAIR_INSTRUCTION(original);
+        if (fits(used, promptChars + text.length + repairInstruction.length) && (await authorize())) {
           try {
             const model = deps.modelFor(used);
             const result = model ? await model({
               system: turn.system,
-              messages: [...context.messages, { role: 'assistant', content: text }, { role: 'user', content: REPAIR_INSTRUCTION(original) }],
+              messages: [...context.messages, { role: 'assistant', content: text }, { role: 'user', content: repairInstruction }],
               maxTokens: turn.maxTokens,
               signal,
             }) : null;
@@ -367,25 +383,23 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
               if (result.complete && result.text.trim()) repaired = result.text;
             }
           } catch { repaired = null; }
-        } else {
-          // The budget refusal was already reported; the parent still gets the answer with unverified references removed.
         }
         let status: 'revised' | 'references_removed' = 'revised';
         if (repaired) {
-          const second = checkAnswerCitations(repaired, deps.rows, deps.authorityCitations, context.sources.length);
+          const second = check(repaired);
           text = needsRepair(second) ? stripUnverified(repaired, second) : repaired;
           if (needsRepair(second)) status = 'references_removed';
-          report = checkAnswerCitations(text, deps.rows, deps.authorityCitations, context.sources.length);
+          report = check(text);
         } else {
           text = stripUnverified(text, report);
           status = 'references_removed';
-          report = checkAnswerCitations(text, deps.rows, deps.authorityCitations, context.sources.length);
+          report = check(text);
         }
         emit({ type: 'verification', status, unverified: original, text });
       } else if (needsRepair(report)) {
         text = stripUnverified(text, report);
         emit({ type: 'verification', status: 'references_removed', unverified: report.unverified.concat(report.unknownLabels), text });
-        report = checkAnswerCitations(text, deps.rows, deps.authorityCitations, context.sources.length);
+        report = check(text);
       } else {
         emit({ type: 'verification', status: report.verified.length || report.usedLabels.length ? 'verified' : 'no_citations', unverified: [] });
       }
@@ -395,8 +409,21 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
 
     // Memory: only what the parent stated explicitly, and only when the memory store is configured.
     if (deps.memory && !request.regenerate) {
+      const fresh = extractExplicitMemories(request.message);
+      if (turn.replacedUserText) {
+        // An edited message replaces what it said: forget notes that came only from the old wording.
+        const keep = new Set(fresh.map((m) => m.content.toLowerCase()));
+        const stale = new Set(extractExplicitMemories(turn.replacedUserText).map((m) => m.content.toLowerCase()).filter((c) => !keep.has(c)));
+        if (stale.size) {
+          try {
+            for (const item of await deps.memory.list(auth.uid, request.caseId)) {
+              if (stale.has(item.content.toLowerCase()) && item.source === 'user_stated') await deps.memory.remove(auth.uid, item.id);
+            }
+          } catch { /* memory is optional */ }
+        }
+      }
       const saved: Array<Pick<MemoryItem, 'id' | 'kind' | 'content'>> = [];
-      for (const candidate of extractExplicitMemories(request.message)) {
+      for (const candidate of fresh) {
         try {
           const item = await deps.memory.add({ userId: auth.uid, caseId: request.caseId, kind: candidate.kind, content: candidate.content, sourceSessionId: sessionId });
           saved.push({ id: item.id, kind: item.kind, content: item.content });

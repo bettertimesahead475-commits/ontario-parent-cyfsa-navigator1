@@ -94,6 +94,10 @@ describe('memory', () => {
     expect(extractExplicitMemories('My next court date is March 14, 2027.')[0]).toMatchObject({ kind: 'date' });
     expect(extractExplicitMemories('My lawyer is Dana Smith')[0]).toEqual({ kind: 'person', content: 'My lawyer is Dana Smith' });
     expect(extractExplicitMemories('I feel like the worker hates me')).toEqual([]);
+    expect(extractExplicitMemories('Don’t remember that my son goes to Maple School.')).toEqual([]);
+    expect(extractExplicitMemories('Do not remember that my son goes to Maple School.')).toEqual([]);
+    expect(extractExplicitMemories('Is my hearing on March 14?')).toEqual([]);
+    expect(extractExplicitMemories('Is my hearing on March 14? Also, remember that my daughter is 6.')).toEqual([{ kind: 'fact', content: 'my daughter is 6' }]);
     expect(normalizeMemoryContent('x'.repeat(401))).toBeNull();
   });
 
@@ -195,5 +199,14 @@ describe('system prompt', () => {
     expect(systemPromptFor({ domain: 'legal' }, { hasMemory: false })).toContain('VERIFIED SOURCES');
     expect(systemPromptFor({ domain: 'case' }, { hasMemory: true })).toContain('CASE MATERIAL');
     expect(general).toContain('Do not narrate your private step-by-step reasoning');
+  });
+});
+
+describe('case citation matching', () => {
+  it('accepts a known case citation only as a whole', () => {
+    const known = ['2000 SCC 48, [2000] 2 S.C.R. 519'];
+    expect(checkAnswerCitations('See 2000 SCC 48.', fixture.rows, known, 0).unverified).toEqual([]);
+    expect(checkAnswerCitations('See 2000 SCC 4.', fixture.rows, known, 0).unverified).toEqual(['2000 SCC 4']);
+    expect(checkAnswerCitations('See 2000 SCC 482.', fixture.rows, known, 0).unverified).toEqual(['2000 SCC 482']);
   });
 });
