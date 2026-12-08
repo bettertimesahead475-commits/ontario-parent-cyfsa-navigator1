@@ -92,3 +92,15 @@ test.describe("mobile navigation", () => {
     await expect(open).toBeFocused();
   });
 });
+
+test("the glossary opens as a modal and Escape returns focus to its launcher", async ({ page }) => {
+  await page.goto("/");
+  const launcher = page.getByRole("button", { name: "CYFSA Glossary", exact: true });
+  await launcher.click();
+  const dialog = page.getByRole("dialog", { name: "CYFSA Legal Glossary" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Close glossary", exact: true }).first()).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(launcher).toBeFocused();
+});

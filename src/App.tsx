@@ -214,7 +214,7 @@ export default function App() {
     };
   }, []);
 
-  // Six primary destinations; keep existing URLs intact for bookmarks and deep links.
+  // Keep existing URLs intact for bookmarks and deep links.
   const legalEnabled = isLegalAssistantEnabled();
   const navGroups = [
     { name: "Start Here", path: "/", icon: <Heart className="w-4 h-4" />, children: [] },
@@ -230,7 +230,7 @@ export default function App() {
       { name: "45-Day Plan", path: "/45-day-roadmap" },
       { name: "Defense Strategies", path: "/defense-strategies" },
       { name: "Detailed CYFSA Guide", path: "/cyfsa-guide" },
-      { name: "Forms & Case Brief", path: "/templates" },
+      { name: "Official Court Forms", path: "/family-court" },
     ] },
     { name: "Document Analyzer", path: "/document-analyzer", icon: <Sparkles className="w-4 h-4" />, children: [
       { name: "Document Analyzer", path: "/document-analyzer" },
@@ -270,7 +270,7 @@ export default function App() {
                   <span className="text-brand-600">CYFSA</span> NAVIGATOR
                 </div>
                 <div className="text-[9px] text-slate-500 font-semibold font-sans tracking-widest uppercase mt-1 block">
-                  KNOW YOUR RIGHTS
+                  Know Your Rights.
                 </div>
               </div>
             </div>
@@ -298,7 +298,7 @@ export default function App() {
                 <Link href="/signup">
                   <div className="px-3 py-1.5 text-[10.5px] font-sans font-bold tracking-wider border border-dashed border-slate-200 text-slate-500 hover:bg-slate-50 uppercase rounded-full flex items-center gap-1.5 shadow-xs cursor-pointer transition-all">
                     <User className="w-3 h-3 text-slate-400" />
-                    <span>Get Passport (Sign Up)</span>
+                    <span>Sign In / Create Account</span>
                   </div>
                 </Link>
               )}
@@ -377,10 +377,17 @@ export default function App() {
               );
             })}
 
+            <Link href="/signup" aria-current={location === "/signup" ? "page" : undefined} onClick={() => { setMobileMenuOpen(false); setMobileGroup(null); }} className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-xs font-semibold text-slate-700 focus-visible:ring-2 focus-visible:ring-brand-600">
+              <User className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {firebaseUser ? "My Account" : "Sign In / Create Account"}
+            </Link>
+
             {/* Legal Glossary option */}
             <button type="button"
               onClick={() => {
+                mobileToggleRef.current?.focus();
                 setMobileMenuOpen(false);
+                setMobileGroup(null);
                 setTerminologyOpen(true);
               }}
               className="flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-100"
@@ -579,9 +586,7 @@ export default function App() {
           </Route>
 
           <Route path="/legal-chat">
-            <RequireAuth>
-              {legalEnabled ? <LegalChatPanel /> : <LegalAssistantUnavailable />}
-            </RequireAuth>
+            {legalEnabled ? <RequireAuth><LegalChatPanel /></RequireAuth> : <LegalAssistantUnavailable />}
           </Route>
 
           <Route path="/privacy">
@@ -708,14 +713,14 @@ export default function App() {
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs text-slate-500 gap-4 pt-4 border-t border-slate-100 pb-2">
             <div className="space-y-1">
-              <span className="font-semibold text-slate-900 block">Ontario Parent CYFSA Navigator • Assistance & Document Analysis System</span>
+              <span className="font-semibold text-slate-900 block">CYFSA Navigator · Built for parents, by a parent.</span>
               <span className="block text-slate-500">Educational information only, not legal advice. Verify current legislation, court rules and orders with qualified counsel.</span>
             </div>
 
             <div className="space-y-1 text-center sm:text-right font-sans text-xs">
               <span className="block text-slate-600 font-bold">Ontario child protection law · Court jurisdiction depends on the proceeding</span>
               <span className="block text-slate-500 mt-0.5">
-                Check the current version of legal sources · <Link href="/privacy" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Privacy Policy</Link> · <Link href="/data-deletion" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Data Deletion</Link>
+                <a href="mailto:chris@cyfsanavigator.com" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Contact support</a> · <Link href="/privacy" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Privacy Policy</Link> · <Link href="/data-deletion" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Data Deletion</Link>
               </span>
             </div>
           </div>
