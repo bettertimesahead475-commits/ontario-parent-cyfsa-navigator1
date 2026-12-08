@@ -1,6 +1,6 @@
 import { verifyFirebaseRequest } from '../_auth-check';
 import { CASE_SUPPLEMENT_CORPUS, CHARTER_CASE_CORPUS, loadCaseReviewSupplement } from '../_legal-case-review-sources';
-import { loadLegalKnowledgeBase, REVIEWED_CORPUS_VERSION } from './legal-chat';
+import { EXPANDED_REVIEWED_CORPUS_VERSION, loadLegalKnowledgeBase, REVIEWED_CORPUS_VERSION } from './legal-chat';
 import type { D1Like } from '../../../shared/legal-intelligence/d1-kb';
 import type { LegalModel } from '../../../shared/legal-intelligence/llm-port';
 import {
@@ -137,12 +137,19 @@ export async function handleDocumentReview(request: Request, env: Env, deps: Rev
     const daily = boundedInt(env.LEGAL_CHAT_CASE_REVIEW_DAILY_US_CENTS, MAX_COST_CENTS, mode === 'pilot' ? 300 : 10_000);
     const monthly = boundedInt(env.LEGAL_CHAT_CASE_REVIEW_MONTHLY_US_CENTS, MAX_COST_CENTS, mode === 'pilot' ? 300 : 30_000);
     const userTurns = boundedInt(env.LEGAL_CHAT_CASE_REVIEW_USER_DAILY_TURNS, 1, 10);
-    if (!daily || !monthly || monthly < daily || !userTurns || !env.LEGAL_KB_DB || env.LEGAL_CHAT_VERIFIED_CORPUS_VERSION !== REVIEWED_CORPUS_VERSION ||
+    const generalCorpusVersion = env.LEGAL_CHAT_VERIFIED_CORPUS_VERSION;
+    const hasVerifiedGeneralCorpus = generalCorpusVersion === REVIEWED_CORPUS_VERSION || generalCorpusVersion === EXPANDED_REVIEWED_CORPUS_VERSION;
+    if (!daily || !monthly || monthly < daily || !userTurns || !env.LEGAL_KB_DB || !hasVerifiedGeneralCorpus ||
       env.LEGAL_CHAT_CASE_REVIEW_CORPUS_VERSION !== CASE_SUPPLEMENT_CORPUS ||
       env.LEGAL_CHAT_CASE_REVIEW_CHARTER_CORPUS_VERSION !== CHARTER_CASE_CORPUS ||
       !env.ANTHROPIC_API_KEY || (env.LEGAL_CHAT_CASE_REVIEW_BUDGET_SECRET?.length ?? 0) < 32) return fail(503, 'CASE_REVIEW_UNAVAILABLE');
     const input = parseWorkspaceReview(await readJson(request));
-    const [kb, supplement] = await Promise.all([loadLegalKnowledgeBase(env), loadCaseReviewSupplement(env.LEGAL_KB_DB)]);
+    // General-chat scope can grow independently. Only the original reviewed base and the
+    // document-review-specific supplemental packages below belong in the case-review prompt.
+    const [kb, supplement] = await Promise.all([
+      loadLegalKnowledgeBase({ LEGAL_KB_DB: env.LEGAL_KB_DB, LEGAL_CHAT_VERIFIED_CORPUS_VERSION: REVIEWED_CORPUS_VERSION }),
+      loadCaseReviewSupplement(env.LEGAL_KB_DB),
+    ]);
     if (!kb || !supplement) return fail(503, 'CASE_REVIEW_UNAVAILABLE');
     return reply(await workspaceReview(input, [...kb.rows, ...supplement], modelForReview(env, identity.uid, daily, monthly, userTurns, deps.fetcher ?? fetch, now)));
   } catch (error) {
