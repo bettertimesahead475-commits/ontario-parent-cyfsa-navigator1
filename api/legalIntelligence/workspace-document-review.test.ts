@@ -8,7 +8,7 @@ import {
 } from '../../shared/legal-intelligence/workspace-review';
 import { createMockLegalModel } from '../../shared/legal-intelligence/llm-port';
 import { handleDocumentReview, reserveDocumentReview } from '../../functions/api/v2/legal-chat-document-review';
-import { loadLegalKnowledgeBase, REVIEWED_CORPUS_VERSION } from '../../functions/api/v2/legal-chat';
+import { EXPANDED_REVIEWED_CORPUS_VERSION, loadLegalKnowledgeBase, REVIEWED_CORPUS_VERSION } from '../../functions/api/v2/legal-chat';
 
 const quote1 = 'The worker wrote that the parent missed a visit.';
 const quote2 = 'The visit log marks that visit as attended.';
@@ -184,13 +184,14 @@ describe('case document review', () => {
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  it('routes a verified synthetic request through one guarded inference; second turn stops before any provider requests', async () => {
+  it.each([REVIEWED_CORPUS_VERSION, EXPANDED_REVIEWED_CORPUS_VERSION])(
+    'keeps the same case corpus and spend guard for general scope %s', async (verifiedGeneralVersion) => {
     const data = testD1();
     const fetcher = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(Response.json({ input_tokens: 2000 }))
       .mockResolvedValueOnce(Response.json({ stop_reason: 'end_turn', model: 'claude-sonnet-5',
         content: [{ type: 'text', text: JSON.stringify(supported) }] }));
-    const env = { LEGAL_CHAT_CASE_REVIEW_ENABLED: 'true', LEGAL_CHAT_VERIFIED_CORPUS_VERSION: REVIEWED_CORPUS_VERSION,
+    const env = { LEGAL_CHAT_CASE_REVIEW_ENABLED: 'true', LEGAL_CHAT_VERIFIED_CORPUS_VERSION: verifiedGeneralVersion,
       LEGAL_CHAT_CASE_REVIEW_CORPUS_VERSION: CASE_SUPPLEMENT_CORPUS,
       LEGAL_CHAT_CASE_REVIEW_CHARTER_CORPUS_VERSION: CHARTER_CASE_CORPUS,
       LEGAL_CHAT_CASE_REVIEW_MODE: 'pilot', LEGAL_CHAT_CASE_REVIEW_PILOT_UID: 'synthetic',
