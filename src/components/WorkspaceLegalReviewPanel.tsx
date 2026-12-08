@@ -4,6 +4,7 @@ import { apiFetch } from "../utils/api";
 import { auth } from "../utils/firebase";
 import { listBrowserWorkspaceDocuments, LOCAL_WORKSPACE_EVENT, type LocalWorkspaceRecord } from "../utils/caseWorkspace/localWorkspace";
 import { looksLikeRawFile } from "../utils/caseWorkspace/syncClient";
+import LegalChatComposer, { appendLegalDictation } from "./LegalChatComposer";
 
 const MAX_FILES = 6;
 const MAX_DOCUMENT_CHARS = 90_000;
@@ -161,6 +162,12 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const requestRef = useRef<AbortController | null>(null);
+  const turnsRef = useRef<HTMLDivElement>(null);
+  const [composerEpoch, setComposerEpoch] = useState(0);
+
+  useEffect(() => {
+    if (turnsRef.current) turnsRef.current.scrollTop = turnsRef.current.scrollHeight;
+  }, [turns]);
 
   useEffect(() => {
     let generation = 0;
@@ -213,6 +220,7 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
     setSelected(prev => prev.includes(key) ? prev.filter(id => id !== key) : prev.length < MAX_FILES ? [...prev, key] : prev);
     // Earlier answers may mention files the user no longer wants to share. Never carry them to a changed selection.
     setTurns([]);
+    setComposerEpoch(epoch => epoch + 1);
     setConsent(false);
     setError("");
   }
@@ -257,7 +265,7 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
   }
 
   return (
-    <section aria-label="Legal Assistant document review" className="mb-6 space-y-4 rounded-xl border border-slate-200 bg-white p-4 text-sm">
+    <section aria-label="Legal Assistant document review" className="space-y-4 rounded-xl border border-slate-200 bg-white p-3 text-sm sm:p-5">
       <h2 className="text-base font-bold">Legal Assistant: ask about your case</h2>
       <p>Ask about your documents or ask a general Ontario child-protection question, such as what to expect at a hearing. If the files do not answer your question, the assistant can give general guidance and say what the record does not establish. This is legal information, not legal advice.</p>
       <p className="text-xs text-slate-600">
@@ -305,32 +313,37 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
               setSelected([]); setTurns([]); setConsent(false); setError("");
             }}>Clear selection</button> and choose again.</p>
           )}
-          <label className="block font-semibold">
-            Your question
-            <textarea value={question} disabled={busy} onChange={e => setQuestion(e.target.value)} rows={3}
-              className="mt-1 block w-full rounded-lg border border-slate-300 p-2 font-normal" />
-          </label>
-          {questionTooLong && <p role="alert">Your question is longer than 4,000 characters. Shorten it before sending.</p>}
-          <label className="flex items-start gap-2">
-            <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} disabled={busy} className="mt-1" />
-            <span>{chosen.length > 0
-              ? "I agree to send the selected files’ extracted text, any case brief notes shown above, my question, and any previous turns shown here to the AI provider for this request."
-              : "I agree to send my question and any previous turns shown here to the AI provider for this request. No files will be sent."}</span>
-          </label>
-          <button type="submit" disabled={!canSend} className="rounded-lg bg-brand-700 px-4 py-2 font-semibold text-white disabled:opacity-50">
-            {busy ? "Preparing an answer…" : chosen.length > 0 ? "Review selected documents" : "Ask without sending files"}
-          </button>
+          {turns.length > 0 && (
+            <div ref={turnsRef} className="max-h-[55dvh] space-y-3 overflow-y-auto overscroll-contain rounded-xl px-1" role="region" tabIndex={0} aria-label="Review conversation">
+              {turns.map((turn, index) => <Fragment key={index}><ReviewAnswer turn={turn} /></Fragment>)}
+              <button type="button" disabled={busy} className="min-h-11 underline" onClick={() => {
+                setTurns([]); setQuestion(""); setConsent(false); setError(""); setComposerEpoch(epoch => epoch + 1);
+              }}>
+                Clear this conversation
+              </button>
+            </div>
+          )}
           {busy && <p role="status">Preparing an answer.</p>}
           {error && <p role="alert">{error}</p>}
+          <div className="sticky bottom-0 z-10 bg-white/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            <LegalChatComposer key={composerEpoch} id="case-legal-chat-query" value={question} onChange={value => {
+              setQuestion(value);
+              setConsent(false);
+            }} onTranscript={text => {
+              setQuestion(previous => appendLegalDictation(previous, text));
+              setConsent(false);
+            }} busy={busy} canSubmit={canSend} keyboardSubmit={false}
+              submitLabel={busy ? "Preparing an answer…" : chosen.length > 0 ? "Review selected documents" : "Ask without sending files"}>
+              {questionTooLong && <p role="alert" className="px-2 text-xs text-red-700">Your question is longer than 4,000 characters. Shorten it before sending.</p>}
+              <label className="mb-2 flex min-h-11 items-start gap-2 rounded-lg bg-slate-50 p-2 text-xs text-slate-800">
+                <input type="checkbox" checked={consent} onChange={e => setConsent(e.target.checked)} disabled={busy} className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{chosen.length > 0
+                  ? "I agree to send the selected files’ extracted text, any case brief notes shown above, my question, and any previous turns shown here to the AI provider for this request."
+                  : "I agree to send my question and any previous turns shown here to the AI provider for this request. No files will be sent."}</span>
+              </label>
+            </LegalChatComposer>
+          </div>
       </form>
-      {turns.length > 0 && (
-        <div className="space-y-3" aria-label="Review conversation">
-          {turns.map((turn, index) => <Fragment key={index}><ReviewAnswer turn={turn} /></Fragment>)}
-          <button type="button" disabled={busy} className="underline" onClick={() => { setTurns([]); setQuestion(""); setConsent(false); setError(""); }}>
-            Clear this conversation
-          </button>
-        </div>
-      )}
     </section>
   );
 }
