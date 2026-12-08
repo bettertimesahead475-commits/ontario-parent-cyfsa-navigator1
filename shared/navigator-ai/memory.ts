@@ -14,6 +14,8 @@ export interface MemoryItem {
   readonly kind: MemoryKind;
   readonly content: string;
   readonly source: 'user_stated' | 'user_edited';
+  /** Conversation the note was first saved from, when known. */
+  readonly sourceSessionId?: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
@@ -53,12 +55,27 @@ const PATTERNS: ReadonlyArray<{ kind: MemoryKind; re: RegExp; take: (m: RegExpMa
 
 const NEGATED = /\b(?:don[’']?t|do not|never|no need to|not|stop)\s+(?:please\s+)?(?:remember|save|store|note)\b|\bforget\b/i;
 
+const POLITE_REQUEST = /\b(?:can|could|would|will) you (?:please )?remember that\b/i;
+const MONTH_ABBREVIATION = /\b(?:jan|feb|mar|apr|jun|jul|aug|sept?|oct|nov|dec)\.$/i;
+
+/** Splits on sentence ends, keeping "Mar. 14" together. */
+function splitSentences(text: string): string[] {
+  const out: string[] = [];
+  for (const part of text.match(/[^.!?\n]+[.!?]*/g) ?? []) {
+    const piece = part.trim();
+    if (!piece) continue;
+    if (out.length && MONTH_ABBREVIATION.test(out[out.length - 1])) out[out.length - 1] += ` ${piece}`;
+    else out.push(piece);
+  }
+  return out;
+}
+
 /** Explicit statements worth remembering. Returns at most three candidates per message, never inferred traits. */
 export function extractExplicitMemories(userText: string): Array<{ kind: MemoryKind; content: string }> {
   const out: Array<{ kind: MemoryKind; content: string }> = [];
   // Questions and refusals are not statements: "Is my hearing on March 14?" and "Don't remember that…" save nothing.
-  const statements = (userText.match(/[^.!?\n]+[.!?]*/g) ?? [])
-    .filter((s) => !s.trim().endsWith('?') && !NEGATED.test(s));
+  const statements = splitSentences(userText)
+    .filter((s) => (!s.endsWith('?') || POLITE_REQUEST.test(s)) && !NEGATED.test(s));
   for (const p of PATTERNS) {
     let m: RegExpMatchArray | null = null;
     for (const s of statements) if ((m = s.match(p.re))) break;
@@ -91,11 +108,11 @@ export function createInMemoryMemoryStore(now: () => string = () => new Date().t
     async list(userId, caseId) {
       return items.filter((i) => i.userId === userId && i.caseId === caseId);
     },
-    async add({ userId, caseId, kind, content }) {
+    async add({ userId, caseId, kind, content, sourceSessionId }) {
       const existing = items.find((i) => i.userId === userId && i.caseId === caseId && i.content.toLowerCase() === content.toLowerCase());
       if (existing) return existing;
       const t = now();
-      const item: MemoryItem = { id: `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`, userId, caseId, kind, content, source: 'user_stated', createdAt: t, updatedAt: t };
+      const item: MemoryItem = { id: `00000000-0000-4000-8000-${String(++seq).padStart(12, "0")}`, userId, caseId, kind, content, source: 'user_stated', sourceSessionId, createdAt: t, updatedAt: t };
       items.push(item);
       return item;
     },

@@ -43,13 +43,14 @@ function memoryFrom(r: Record<string, any>): MemoryItem {
     kind: isMemoryKind(r.kind) ? r.kind : 'fact',
     content: String(r.content),
     source: r.source === 'user_edited' ? 'user_edited' : 'user_stated',
+    sourceSessionId: r.source_session_id ? String(r.source_session_id) : null,
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
 }
 
 const caseFilter = (caseId: string | null) => (caseId ? `case_id=eq.${enc(caseId)}` : 'case_id=is.null');
-const SELECT = 'select=id,user_id,case_id,kind,content,source,created_at,updated_at';
+const SELECT = 'select=id,user_id,case_id,kind,content,source,source_session_id,created_at,updated_at';
 
 export function createSupabaseMemoryStore(rest: RestCall): MemoryStore {
   return {

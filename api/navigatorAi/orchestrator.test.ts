@@ -263,11 +263,12 @@ describe('review fixes', () => {
     const memory = createInMemoryMemoryStore();
     await memory.add({ userId: UID, caseId: null, kind: 'fact', content: 'my next court date is March 14, 2027', sourceSessionId: SESSION_ID });
     await memory.add({ userId: UID, caseId: null, kind: 'fact', content: 'my son is 7', sourceSessionId: SESSION_ID });
+    await memory.add({ userId: UID, caseId: null, kind: 'fact', content: 'my daughter is 6', sourceSessionId: 'another-session' });
     const m = memoryStore([
-      { id: 'u1', role: 'user', mode: 'navigator:user', content: 'Please remember that my next court date is March 14, 2027.' },
+      { id: 'u1', role: 'user', mode: 'navigator:user', content: 'Please remember that my next court date is March 14, 2027. My lawyer is Dana Smith. Remember that my daughter is 6.' },
       { id: 'a1', role: 'assistant', mode: 'navigator:general', content: 'Noted.' },
     ], [{ id: SESSION_ID, userId: UID, caseId: null }]);
     await run({ edit: true, session_id: SESSION_ID, message: 'Please remember that my next court date is March 20, 2027.' }, baseDeps({ '*': scriptedModel(['Noted.']) }, { store: m.store, memory }));
-    expect(memory.all().map((i) => i.content).sort()).toEqual(['my next court date is March 20, 2027', 'my son is 7']);
+    expect(memory.all().map((i) => i.content).sort()).toEqual(['my daughter is 6', 'my next court date is March 20, 2027', 'my son is 7']);
   });
 });

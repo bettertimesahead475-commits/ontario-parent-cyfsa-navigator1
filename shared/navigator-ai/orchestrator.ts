@@ -417,7 +417,7 @@ export async function streamNavigatorTurn(turn: PreparedTurn, deps: NavigatorDep
         if (stale.size) {
           try {
             for (const item of await deps.memory.list(auth.uid, request.caseId)) {
-              if (stale.has(item.content.toLowerCase()) && item.source === 'user_stated') await deps.memory.remove(auth.uid, item.id);
+              if (stale.has(item.content.toLowerCase()) && item.source === 'user_stated' && item.sourceSessionId === sessionId) await deps.memory.remove(auth.uid, item.id);
             }
           } catch { /* memory is optional */ }
         }
