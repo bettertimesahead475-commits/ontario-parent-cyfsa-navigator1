@@ -89,17 +89,26 @@ function readTemporalProvenance(row: Record<string, unknown>): SourceProvenance 
 }
 
 /** Loads the section rows (joined to their authority) and the authority citations, in insertion order. */
-export async function loadKnowledgeBaseFromD1(db: D1Like): Promise<KnowledgeBase> {
-  const sectionRows = await db
-    .prepare(
+export async function loadKnowledgeBaseFromD1(
+  db: D1Like,
+  options?: { reviewedSnapshotSectionIds: readonly string[] },
+): Promise<KnowledgeBase> {
+  const ids = options?.reviewedSnapshotSectionIds;
+  if (ids && ids.length === 0) return { rows: [], authorityCitations: [] };
+  const statement = db.prepare(
       `SELECT s.section_id, s.authority_id, s.section_number, s.title, s.tier, s.hierarchy_level,
               s.effective_date, s.consolidation_date, s.verified_effective_date, s.historical_applicability, s.superseded_date, s.source_url, s.text, s.keywords_json,
               s.cross_references_json, s.content_hash, s.corpus_version,
               a.title AS authority_title, a.short_name, a.citation, a.jurisdiction
          FROM sections s JOIN authorities a ON a.id = s.authority_id
+        ${ids ? `WHERE s.section_id IN (${ids.map(() => '?').join(', ')})
+          AND s.consolidation_date = s.effective_date
+          AND s.verified_effective_date IS NULL AND s.historical_applicability IS NULL
+          AND a.verification_status = 'verified' AND a.source_reliability = 'official_government'
+          AND a.repeal_date IS NULL AND a.source_url = s.source_url` : ''}
         ORDER BY s.rowid`,
-    )
-    .all<Record<string, unknown>>();
+  );
+  const sectionRows = await (ids ? statement.bind(...ids) : statement).all<Record<string, unknown>>();
 
   const rows: SectionRow[] = sectionRows.results.map((r) => ({
     section_id: String(r.section_id),
@@ -123,6 +132,7 @@ export async function loadKnowledgeBaseFromD1(db: D1Like): Promise<KnowledgeBase
     jurisdiction: String(r.jurisdiction),
   }));
 
+  if (ids) return { rows, authorityCitations: [...new Set(rows.map((row) => row.citation))] };
   const citations = await db.prepare('SELECT citation FROM authorities ORDER BY rowid').all<{ citation: string }>();
   return { rows, authorityCitations: citations.results.map((c) => String(c.citation)) };
 }
