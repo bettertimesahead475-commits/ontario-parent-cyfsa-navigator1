@@ -49,6 +49,6 @@ export async function listShareableDocuments(owner: string | null, caseId: strin
     const analysisNotes = reportNotes(report);
     if (!text && !analysisNotes.length) return [];
     const size = text.length + analysisNotes.reduce((n, s) => n + s.length, 0);
-    return [{ key: row.key, name: clip(row.fileName || "Document", SHARE_LIMITS.nameChars), text, analysisNotes, hasReport: Boolean(report), size }];
+    return [{ key: row.key, name: clip(row.filename || "Document", SHARE_LIMITS.nameChars), text, analysisNotes, hasReport: Boolean(report), size }];
   });
 }
