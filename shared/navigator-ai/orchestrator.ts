@@ -8,6 +8,7 @@
  */
 import { sanitizeUntrustedText, validateCaseAccess } from '../legal-intelligence/evidence';
 import type { AuthContext, CaseSnapshot, ChatbotStore, ReadOnlyCaseProvider } from '../legal-intelligence/chat-service';
+import { parseSharedDocuments, withSharedDocuments, type SharedDocument } from './shared-documents';
 import { eligibleSections, type SectionRow } from '../legal-intelligence/retrieval';
 import type { BudgetDecision } from '../legal-intelligence/chat-budget';
 import { buildContext, type BuiltContext, type SourceRef } from './context';
@@ -72,6 +73,8 @@ export interface NavigatorRequest {
   edit: boolean;
   voice: boolean;
   clientHistory: ChatTurn[];
+  /** Case Workspace documents the parent shared for this turn (browser-held text and saved analysis notes). */
+  caseDocuments: SharedDocument[];
 }
 
 export type NavigatorEvent =
@@ -125,7 +128,10 @@ export function parseNavigatorRequest(raw: unknown): NavigatorRequest | string {
       clientHistory.push({ role: turn.role, content: turn.content });
     }
   }
-  return { message, sessionId, caseId, regenerate, edit, voice: b.voice === true, clientHistory };
+  const caseDocuments = parseSharedDocuments(b.case_documents);
+  if (typeof caseDocuments === 'string') return caseDocuments;
+  if (caseDocuments.length && !caseId) return 'Choose a case before sharing its documents.';
+  return { message, sessionId, caseId, regenerate, edit, voice: b.voice === true, clientHistory, caseDocuments };
 }
 
 /** Assistant messages are saved as JSON ({navigator: 1, text, ...}); older plain-text or legal-chat rows are read as text. */
@@ -193,6 +199,7 @@ export async function prepareNavigatorTurn(auth: AuthContext | null, raw: unknow
     if (!caseSnapshot || caseSnapshot.accessedAs === 'INVITED_REVIEWER' || !validateCaseAccess(auth.uid, caseSnapshot.ownerId, caseSnapshot.id)) {
       return fail(404, 'CASE_NOT_FOUND', 'That case was not found in your account.');
     }
+    caseSnapshot = withSharedDocuments(caseSnapshot, request.caseDocuments);
   }
 
   let history: ChatTurn[] = request.clientHistory;

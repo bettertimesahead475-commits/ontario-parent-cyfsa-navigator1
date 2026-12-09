@@ -66,6 +66,17 @@ function relevance(text: string, query: Set<string>): number {
   return n;
 }
 
+/** Chunks per document, each labelled with its document's title so passages from different documents can be compared. */
+function chunkDocuments(text: string): string[] {
+  const parts = text.split(/(?=^\[Document: [^\]\n]{1,240}\]$)/m);
+  return parts.flatMap((part) => {
+    const header = /^\[Document: [^\]\n]{1,240}\]$/m.exec(part);
+    if (!header || header.index !== 0) return chunkDocument(part);
+    const body = part.slice(header[0].length).replace(/^\n+/, '');
+    return chunkDocument(body).map((c) => `${header[0]}\n${c}`);
+  });
+}
+
 function chunkDocument(text: string, size = 1_600): string[] {
   const out: string[] = [];
   const paragraphs = text.split(/\n{2,}/);
@@ -152,7 +163,7 @@ export function buildContext(input: {
     }
     const passages: string[] = [];
     if (input.caseSnapshot.documentText) {
-      const chunks = chunkDocument(input.caseSnapshot.documentText)
+      const chunks = chunkDocuments(input.caseSnapshot.documentText)
         .map((c, i) => ({ c, i, score: relevance(c, queryTokens) }))
         .sort((a, b) => b.score - a.score || a.i - b.i)
         .slice(0, input.tier === 'deep' ? 10 : 4)

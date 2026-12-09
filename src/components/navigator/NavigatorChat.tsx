@@ -13,6 +13,9 @@ import NavigatorMemoryPanel from "./NavigatorMemoryPanel";
 import NavigatorHistory, { type HistorySession } from "./NavigatorHistory";
 import { useVoice } from "./useVoice";
 import { checkAnswerCitations, stripUnverified } from "../../../shared/navigator-ai/verify";
+import { currentQueueOwner } from "../../utils/caseWorkspace/durableQueue";
+import { LOCAL_WORKSPACE_EVENT, readLocalSelectedCase } from "../../utils/caseWorkspace/localWorkspace";
+import { listShareableDocuments, SHARE_LIMITS, type ShareableDocument } from "./caseDocuments";
 
 export const MAX_INPUT_CHARS = 8000;
 export const LAST_SESSION_KEY = "navigator:last-session";
@@ -58,6 +61,8 @@ export default function NavigatorChat() {
   const [persistence, setPersistence] = useState<"server" | "ephemeral" | null>(null);
   const [cases, setCases] = useState<OwnedCase[]>([]);
   const [caseId, setCaseId] = useState<string>("");
+  const [shareable, setShareable] = useState<ShareableDocument[]>([]);
+  const [shared, setShared] = useState<string[]>([]);
   const [editing, setEditing] = useState(false);
   const [openSource, setOpenSource] = useState<{ message: string; label: string } | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
@@ -102,12 +107,29 @@ export default function NavigatorChat() {
         const res = await apiFetch("/api/workspace/cases", { signal: controller.signal });
         const body = await res.json().catch(() => null);
         if (res.ok && Array.isArray(body?.items)) {
-          setCases((body.items as Array<Record<string, unknown>>).flatMap((r) => typeof r?.id === "string" ? [{ id: r.id, title: typeof r.title === "string" ? r.title : "Untitled case" }] : []));
+          const owned = (body.items as Array<Record<string, unknown>>).flatMap((r) => typeof r?.id === "string" ? [{ id: r.id, title: typeof r.title === "string" ? r.title : "Untitled case" }] : []);
+          setCases(owned);
+          // Start on the case the parent has open in the Analyzer, unless a conversation already chose one.
+          const owner = currentQueueOwner();
+          const selected = owner ? readLocalSelectedCase(owner) : null;
+          if (selected && owned.some((c) => c.id === selected)) setCaseId((prev) => (prev || messagesRef.current.length ? prev : selected));
         }
       } catch { /* general questions still work */ }
     })();
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    let live = true;
+    setShared([]);
+    const load = () => { void listShareableDocuments(currentQueueOwner(), caseId).then((docs) => { if (live) setShareable(docs); }); };
+    load();
+    window.addEventListener(LOCAL_WORKSPACE_EVENT, load);
+    return () => { live = false; window.removeEventListener(LOCAL_WORKSPACE_EVENT, load); };
+  }, [caseId]);
+
+  const sharedTotal = shareable.filter((d) => shared.includes(d.key)).reduce((n, d) => n + d.size, 0);
+  const toggleShared = (doc: ShareableDocument) => setShared((prev) => prev.includes(doc.key) ? prev.filter((k) => k !== doc.key) : [...prev, doc.key]);
 
   const loadSessions = useCallback(async (q: string = queryRef.current) => {
     try {
@@ -230,6 +252,8 @@ export default function NavigatorChat() {
     voice.resetStream();
     if (liveRef.current) voice.markThinking();
     const useServerHistory = persistence === "server" && sessionId;
+    const caseDocuments = caseId ? shareable.filter((d) => shared.includes(d.key))
+      .map((d) => ({ name: d.name, text: d.text, ...(d.analysisNotes.length ? { analysisNotes: d.analysisNotes } : {}) })) : [];
     let domain: string | null = null;
     let checked = false;
     let finalText = "";
@@ -242,6 +266,7 @@ export default function NavigatorChat() {
         edit: mode === "edit" && Boolean(useServerHistory),
         voice: liveRef.current,
         ...(useServerHistory ? {} : { history }),
+        ...(caseDocuments.length ? { case_documents: caseDocuments } : {}),
       }, {
         signal: controller.signal,
         onEvent: (e) => {
@@ -379,6 +404,20 @@ export default function NavigatorChat() {
       <button type="button" onClick={newConversation} className={`rounded border border-slate-300 bg-white px-2 py-1 text-sm hover:bg-slate-50 ${historyAvailable ? "md:hidden" : ""}`}>New conversation</button>
     </header>
     {!online && <p role="alert" className="mb-2 rounded bg-amber-50 px-3 py-1 text-sm text-amber-800">You are offline. Messages will send when you reconnect.</p>}
+    {caseId && shareable.length > 0 && <fieldset className="mb-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm">
+      <legend className="px-1 text-xs font-semibold text-slate-700">Case documents the assistant can read</legend>
+      <ul className="flex flex-wrap gap-x-4 gap-y-1">
+        {shareable.map((d) => {
+          const on = shared.includes(d.key);
+          const full = !on && (shared.length >= SHARE_LIMITS.documents || sharedTotal + d.size > SHARE_LIMITS.totalChars);
+          return <li key={d.key}><label className={`inline-flex items-center gap-1.5 ${full ? "text-slate-400" : ""}`}>
+            <input type="checkbox" checked={on} disabled={busy || full} onChange={() => toggleShared(d)} />
+            <span>{d.name}</span>{d.hasReport && <span className="text-xs text-green-700">(analysis saved)</span>}
+          </label></li>;
+        })}
+      </ul>
+      <p className="mt-1 text-xs text-slate-500">Ticked documents and their saved analysis go with your next messages. They are not analyzed again, so no credit is used.</p>
+    </fieldset>}
     {showMemory && <div className="mb-2"><NavigatorMemoryPanel caseId={caseId || null} refreshKey={memoryKey} onClose={() => setShowMemory(false)} /></div>}
 
     <div ref={listRef} onScroll={(e) => { const el = e.currentTarget; stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80; }}

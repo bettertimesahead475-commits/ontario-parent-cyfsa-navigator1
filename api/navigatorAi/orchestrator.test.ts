@@ -179,6 +179,41 @@ describe('persistence, ownership and case access', () => {
     expect(calls[0].system).toContain('ORIGINAL_EVIDENCE');
   });
 
+  it('reads Case Workspace documents the parent shared, with their saved analysis, for an owned case only', async () => {
+    const calls: StreamRequest[] = [];
+    const cases = caseProvider({ id: CASE_ID, ownerId: UID, documentText: null, analyzerFindings: [] });
+    const case_documents = [
+      { name: 'Worker affidavit.txt', text: 'The worker states the parent missed the March 3 visit.', analysisNotes: ['Allegation: missed visit on March 3, not yet verified.'] },
+      { name: 'Visit log.txt', text: 'Visit log: March 3 visit attended by the parent, 10:00 to 11:00.' },
+    ];
+    await run({ message: 'Do my documents disagree about the March 3 visit?', case_id: CASE_ID, case_documents }, baseDeps({ '*': scriptedModel(['They disagree.'], calls) }, { cases }));
+    const prompt = calls[0].messages.at(-1)!.content;
+    expect(prompt).toContain('[Document: Worker affidavit.txt]');
+    expect(prompt).toContain('[Document: Visit log.txt]');
+    expect(prompt).toContain('missed the March 3 visit');
+    expect(prompt).toContain('attended by the parent');
+    expect(prompt).toContain('[AI_INTERPRETATION] Saved analysis of "Worker affidavit.txt": Allegation: missed visit on March 3');
+    expect(calls[0].system).toContain('say which document says what');
+
+    expect(await prepareNavigatorTurn({ uid: UID }, { message: 'hi', case_documents }, baseDeps({}, { cases }))).toMatchObject({ ok: false, status: 400 });
+    const other = caseProvider({ id: CASE_ID, ownerId: OTHER, documentText: null, analyzerFindings: [] });
+    expect(await prepareNavigatorTurn({ uid: UID }, { message: 'hi', case_id: CASE_ID, case_documents }, baseDeps({}, { cases: other }))).toMatchObject({ ok: false, status: 404 });
+    const big = Array.from({ length: 2 }, (_, i) => ({ name: `d${i}.txt`, text: 'x'.repeat(50_000) }));
+    expect(await prepareNavigatorTurn({ uid: UID }, { message: 'hi', case_id: CASE_ID, case_documents: big }, baseDeps({}, { cases }))).toMatchObject({ ok: false, status: 400 });
+    const seven = Array.from({ length: 7 }, (_, i) => ({ name: `d${i}.txt`, text: 'x' }));
+    expect(await prepareNavigatorTurn({ uid: UID }, { message: 'hi', case_id: CASE_ID, case_documents: seven }, baseDeps({}, { cases }))).toMatchObject({ ok: false, status: 400 });
+  });
+
+  it('a hearing date in a shared court document supports the remembered date', async () => {
+    const memory = createInMemoryMemoryStore();
+    const cases = caseProvider({ id: CASE_ID, ownerId: UID, documentText: null, analyzerFindings: [] });
+    const case_documents = [{ name: 'Notice of hearing.txt', text: 'The hearing before the court is scheduled for March 21, 2027 at 10 a.m.' }];
+    await run({ message: 'My next court date is March 21, 2027.', case_id: CASE_ID, case_documents }, baseDeps({ '*': scriptedModel(['Noted.']) }, { cases, memory }));
+    const [item] = await memory.list(UID, CASE_ID);
+    expect(item).toMatchObject({ category: 'court_date', value: '2027-03-21' });
+    expect(item.supportingDocumentIds.length).toBeGreaterThan(0);
+  });
+
   it('regenerate supersedes the last answer and does not repeat the question', async () => {
     const calls: StreamRequest[] = [];
     const m = memoryStore([{ id: 'u1', role: 'user', mode: 'navigator:user', content: 'first q' }, { id: 'a1', role: 'assistant', mode: 'navigator:general', content: '{"navigator":1,"text":"old"}' }], [{ id: SESSION_ID, userId: UID, caseId: null }]);
