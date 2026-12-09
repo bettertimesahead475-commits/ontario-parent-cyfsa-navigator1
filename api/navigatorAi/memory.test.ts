@@ -556,6 +556,17 @@ describe('review regressions', () => {
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
   });
 
+  it('an extended deadline, or a move with a long gap before "from", keeps the new date', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'I have to file my answer by March 14, 2027.');
+    await say(s, 'My deadline to file my answer was extended from March 14, 2027 to March 21, 2027.');
+    expect((await active(s)).filter((i) => i.category === 'deadline').map((i) => i.value)).toEqual(['2027-03-21']);
+    const h = createInMemoryMemoryStore();
+    await say(h, 'My next court date is April 2, 2027.');
+    await say(h, 'My hearing was moved by the judge at the request of the society lawyer last week from April 2, 2027 to April 9, 2027.');
+    expect((await active(h)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-04-09']);
+  });
+
   it('a correction is accepted when memory is full', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');

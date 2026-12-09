@@ -321,7 +321,7 @@ function cleanClause(text: string): string {
 // "from <date>" is a replaced date only after a move ("moved from March 14") or with "the original/initial ...".
 // A plain range ("the trial runs from March 14 to March 18") keeps its start date.
 const RULED_OUT_BEFORE =
-  /(?:\b(?:not|instead of|rather than|no longer|isn['’]t|wasn['’]t|won['’]t be)\s(?:on\s|the\s)?(?:(?:initial|original|old|earlier|previous|first)\s)?|\b(?:moved|adjourned|rescheduled|postponed|pushed|changed|bumped|switched)\b[^.?!]{0,40}\bfrom\s(?:on\s|the\s)?(?:(?:initial|original|old|earlier|previous|first)\s)?|\bfrom\s(?:the\s)?(?:initial|original|old|earlier|previous)\s)$/;
+  /(?:\b(?:not|instead of|rather than|no longer|isn['’]t|wasn['’]t|won['’]t be)\s(?:on\s|the\s)?(?:(?:initial|original|old|earlier|previous|first)\s)?|\b(?:moved|adjourned|rescheduled|postponed|pushed|changed|bumped|switched|extended|delayed|brought|set over|put over|reset)\b[^.?!]{0,90}\bfrom\s(?:on\s|the\s)?(?:(?:initial|original|old|earlier|previous|first)\s)?|\bfrom\s(?:the\s)?(?:initial|original|old|earlier|previous)\s)$/;
 const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b/;
 
 // "My March 21 hearing was moved up from March 14": the first date is the new one.
@@ -343,7 +343,7 @@ function pickDate(text: string): { date: ParsedDate; replaces: string | null } |
   let replaces: string | null = null;
   for (const m of all) {
     const at = m.index ?? 0;
-    const before = text.slice(Math.max(0, at - 80), at).toLowerCase();
+    const before = text.slice(Math.max(0, at - 140), at).toLowerCase();
     const after = text.slice(at + m[0].length, at + m[0].length + 60).toLowerCase();
     // "not on March 14", "no longer March 14", "my March 14 hearing was cancelled": a date the parent ruled out.
     const ruledOut = RULED_OUT_BEFORE.test(before) || (RULED_OUT_AFTER.test(after) && !movedFromAnotherDate(text.slice(at + m[0].length).toLowerCase(), parseDate(m[0]).value));
