@@ -539,6 +539,23 @@ describe('review regressions', () => {
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['--09-02']);
   });
 
+  it('a date range keeps its start date and does not replace a saved date', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My trial is on March 14, 2027.');
+    await say(s, 'The trial runs from March 14, 2027 to March 18, 2027.');
+    expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
+    const fresh = createInMemoryMemoryStore();
+    await say(fresh, 'The trial runs from March 14, 2027 to March 18, 2027.');
+    expect((await active(fresh)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
+  });
+
+  it('a hearing changed from one date to another keeps the new date', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My next court date is March 14, 2027.');
+    await say(s, 'My hearing was changed from March 14, 2027 to March 21, 2027.');
+    expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
+  });
+
   it('a correction is accepted when memory is full', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');
