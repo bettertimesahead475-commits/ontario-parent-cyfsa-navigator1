@@ -91,6 +91,19 @@ test.describe("mobile navigation", () => {
     await page.keyboard.press("Escape");
     await expect(open).toBeFocused();
   });
+
+  test("stays open when only the height changes (address bar collapse or on-screen keyboard)", async ({ page }) => {
+    await page.goto("/");
+    const open = page.getByRole("button", { name: "Open navigation menu" });
+    const nav = page.getByRole("navigation", { name: "Mobile navigation" });
+    await open.tap();
+    await expect(nav).toBeVisible();
+    await page.setViewportSize({ width: 375, height: 420 });
+    await page.setViewportSize({ width: 375, height: 300 });
+    await expect(nav).toBeVisible();
+    await page.setViewportSize({ width: 360, height: 300 });
+    await expect(nav).toBeHidden();
+  });
 });
 
 test("the glossary opens as a modal and Escape returns focus to its launcher", async ({ page }) => {

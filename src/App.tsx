@@ -159,14 +159,22 @@ export default function App() {
       setMobileMenuOpen(false);
       setMobileGroup(null);
     };
+    // Only a width change (rotation, breakpoint, window resize) resets the menus. Mobile browsers fire height-only
+    // resizes when the address bar collapses during scrolling or the keyboard opens; those must not close the drawer.
+    let lastWidth = window.innerWidth;
+    const dismissOnWidthChange = () => {
+      if (window.innerWidth === lastWidth) return;
+      lastWidth = window.innerWidth;
+      dismissMenus();
+    };
     document.addEventListener("pointerdown", dismissOutside);
     document.addEventListener("keydown", dismissEscape);
-    window.addEventListener("resize", dismissMenus);
+    window.addEventListener("resize", dismissOnWidthChange);
     window.addEventListener("popstate", dismissMenus);
     return () => {
       document.removeEventListener("pointerdown", dismissOutside);
       document.removeEventListener("keydown", dismissEscape);
-      window.removeEventListener("resize", dismissMenus);
+      window.removeEventListener("resize", dismissOnWidthChange);
       window.removeEventListener("popstate", dismissMenus);
     };
   }, [desktopGroup, mobileMenuOpen]);
