@@ -544,6 +544,8 @@ describe('review regressions', () => {
     await say(s, 'My trial is on March 14, 2027.');
     await say(s, 'The trial runs from March 14, 2027 to March 18, 2027.');
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
+    await say(s, 'An extended trial runs from March 14, 2027 to March 16, 2027.');
+    expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
     const fresh = createInMemoryMemoryStore();
     await say(fresh, 'The trial runs from March 14, 2027 to March 18, 2027.');
     expect((await active(fresh)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
