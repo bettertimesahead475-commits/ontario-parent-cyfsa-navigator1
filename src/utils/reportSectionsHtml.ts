@@ -19,6 +19,8 @@ import {
   sourceLabel,
 } from "../../shared/reportSectionLabels";
 
+import { evidenceLabel } from "./parentReportView";
+
 export type ExportAudience = "parent" | "professional";
 
 export function escapeHtml(value: string): string {
@@ -64,7 +66,7 @@ function findingHtml(f: ReportFinding, audience: ExportAudience): string {
     audience === "professional"
       ? `<dl class="muted">
           <dt>Type</dt><dd>${escapeHtml(f.kind.replace(/_/g, " ").toLowerCase())}</dd>
-          ${f.evidenceClassification ? `<dt>Evidence classification</dt><dd>${escapeHtml(f.evidenceClassification)}</dd>` : ""}
+          ${f.evidenceClassification ? `<dt>Evidence classification</dt><dd>${escapeHtml(evidenceLabel(f.evidenceClassification))}</dd>` : ""}
           ${f.severity ? `<dt>Analyzer severity</dt><dd>${escapeHtml(f.severity)}</dd>` : ""}
           ${f.legalTestResult ? `<dt>Statutory test result (analyzer)</dt><dd>${escapeHtml(f.legalTestResult)}</dd>` : ""}
           <dt>Supporting findings</dt><dd>${f.supportingFindingIds.length ? escapeHtml(f.supportingFindingIds.join(", ")) : "None identified in this analysis"}</dd>
