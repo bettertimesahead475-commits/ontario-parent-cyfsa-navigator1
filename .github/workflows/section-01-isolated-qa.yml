@@ -21,13 +21,47 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
+      - name: Resolve and verify isolated Firebase web configuration
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          const project = 'cyfsa-navigator-e2e-20261108';
+          const origin = 'https://cyfsa-navigator-staging.pages.dev';
+          async function read(path) {
+            const response = await fetch(origin + path, { redirect: 'error', signal: AbortSignal.timeout(12000) });
+            if (!response.ok) throw new Error();
+            return response.text();
+          }
+          try {
+            let raw = process.env.VITE_STAGING_FIREBASE_CONFIG;
+            if (!raw) {
+              const html = await read('/');
+              const path = html.match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
+              if (!path) throw new Error();
+              const js = await read(path);
+              raw = [...js.matchAll(/\{"apiKey":"[^"{}]+"[^{}]*\}/g)]
+                .map(match => match[0])
+                .find(candidate => JSON.parse(candidate).projectId === project);
+            }
+            const c = JSON.parse(raw || '{}');
+            if (c.projectId !== project || c.authDomain !== project + '.firebaseapp.com' ||
+                !/^AIza[\w-]+$/.test(c.apiKey) || !/^1:\d+:web:[\da-f]+$/.test(c.appId)) throw new Error();
+            const config = { apiKey: c.apiKey, appId: c.appId, projectId: c.projectId, authDomain: c.authDomain };
+            if (c.storageBucket === project + '.firebasestorage.app') config.storageBucket = c.storageBucket;
+            if (/^\d+$/.test(c.messagingSenderId)) config.messagingSenderId = c.messagingSenderId;
+            appendFileSync(process.env.GITHUB_ENV, 'VITE_STAGING_FIREBASE_CONFIG=' + JSON.stringify(config) + '\n');
+            console.log('Validated isolated Firebase web configuration for ' + project);
+          } catch {
+            console.error('Could not validate the isolated Firebase web configuration.');
+            process.exit(1);
+          }
+          JS
       - name: Verify isolated deployment credentials
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: '6dea4d69ac820b3b1736b302971190df'
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || { echo 'CLOUDFLARE_API_TOKEN is unavailable in the cloudflare-staging environment.'; exit 1; }
-          node --input-type=module -e "const c = JSON.parse(process.env.VITE_STAGING_FIREBASE_CONFIG || '{}'); if (c.projectId !== 'cyfsa-navigator-e2e-20261108' || c.authDomain !== 'cyfsa-navigator-e2e-20261108.firebaseapp.com' || !c.apiKey || !c.appId) { console.error('Isolated Firebase build configuration is unavailable or invalid.'); process.exit(1); }"
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm test -- --maxWorkers=4
