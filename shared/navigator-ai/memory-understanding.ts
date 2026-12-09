@@ -326,6 +326,7 @@ const RULED_OUT_BEFORE =
 const RANGE_BEFORE = /\b(?:runs?|running|ran|lasts?|lasting|lasted|goes|going|continues?|continuing|spans?|spanning|sits?|sitting|(?:is|are|was|were) (?:scheduled|booked|set))\s+from\s(?:the\s)?$/;
 // "will no longer run from March 14", "won't start on March 14": a negated schedule rules the date out.
 const NEGATED_SCHEDULE = /(?:\bnot|\bno longer|\bnever|n['’]t)\s(?:be\s)?(?:run(?:ning)?|start(?:ing)?|begin(?:ning)?|held|heard|happen(?:ing)?|proceed(?:ing)?|go(?:ing)? ahead|tak(?:e|ing) place)\s(?:from|on)\s(?:the\s)?$/;
+const RANGE_JOIN = /^,?\s*(?:to|through|until|till|-|–|—)\s*$/i;
 const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b/;
 
 // "My March 21 hearing was moved up from March 14": the first date is the new one.
@@ -345,15 +346,25 @@ function pickDate(text: string): { date: ParsedDate; replaces: string | null } |
   if (!all.length) return null;
   let chosen: RegExpMatchArray | null = null;
   let replaces: string | null = null;
-  for (const m of all) {
+  const ruled = all.map((m) => {
     const at = m.index ?? 0;
     const before = text.slice(Math.max(0, at - 140), at).toLowerCase();
     const after = text.slice(at + m[0].length, at + m[0].length + 60).toLowerCase();
     // "not on March 14", "no longer March 14", "my March 14 hearing was cancelled": a date the parent ruled out.
-    const ruledOut = (RULED_OUT_BEFORE.test(before) && !RANGE_BEFORE.test(before)) || NEGATED_SCHEDULE.test(before) || (RULED_OUT_AFTER.test(after) && !movedFromAnotherDate(text.slice(at + m[0].length).toLowerCase(), parseDate(m[0]).value));
-    if (ruledOut) replaces = parseDate(m[0]).value ?? replaces;
-    else chosen ??= m;
+    const negated = NEGATED_SCHEDULE.test(before);
+    const cancelledAfter = RULED_OUT_AFTER.test(after) && !movedFromAnotherDate(text.slice(at + m[0].length).toLowerCase(), parseDate(m[0]).value);
+    return { negated, cancelledAfter, out: (RULED_OUT_BEFORE.test(before) && !RANGE_BEFORE.test(before)) || negated || cancelledAfter };
+  });
+  // A range ("March 14 to March 18") is cancelled or negated as a whole: neither end is a new date.
+  for (let i = 0; i + 1 < all.length; i++) {
+    const gap = text.slice((all[i].index ?? 0) + all[i][0].length, all[i + 1].index ?? 0);
+    if (!RANGE_JOIN.test(gap)) continue;
+    if (ruled[i + 1].cancelledAfter || ruled[i].negated) ruled[i].out = ruled[i + 1].out = true;
   }
+  all.forEach((m, i) => {
+    if (ruled[i].out) replaces = parseDate(m[0]).value ?? replaces;
+    else chosen ??= m;
+  });
   return chosen ? { date: parseDate(chosen[0]), replaces } : null;
 }
 
