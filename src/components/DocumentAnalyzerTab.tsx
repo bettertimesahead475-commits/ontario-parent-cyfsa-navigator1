@@ -3355,7 +3355,8 @@ export default function DocumentAnalyzerTab() {
     activeSelectedFile?.analysisStatus === "failed" ||
     analyzerState === "ERROR"
   );
-  const isActivelyAnalyzing = !hasTerminalFailure && Boolean(
+  // A completed selected document must not inherit another job’s global loading flags.
+  const isActivelyAnalyzing = !hasTerminalFailure && activeSelectedFile?.analysisStatus !== "completed" && Boolean(
     activeSelectedFile?.analysisStatus === "analyzing" ||
     isSingleAnalyzing ||
     isRecoveringJob
