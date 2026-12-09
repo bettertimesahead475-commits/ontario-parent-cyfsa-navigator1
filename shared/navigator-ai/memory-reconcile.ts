@@ -64,7 +64,9 @@ export function documentSupport(c: Pick<MemoryCandidate, 'value' | 'content' | '
   };
   for (const f of snapshot.analyzerFindings) {
     const eventMatch = isDate && sameDate(f.eventDate, c.value) && (!context || context.test(`${f.summary ?? ''} ${f.quote ?? ''}`));
-    if (eventMatch || mentions(f.quote) || mentions(f.summary)) out.add(f.documentId ?? snapshot.id);
+    // An AI interpretation is not document evidence; only its quoted document words can support a note.
+    const summaryCounts = f.label !== 'AI_INTERPRETATION';
+    if ((summaryCounts && (eventMatch || mentions(f.summary))) || mentions(f.quote)) out.add(f.documentId ?? snapshot.id);
   }
   if (!out.size && mentions(snapshot.documentText)) out.add(snapshot.id);
   return [...out].slice(0, 5);
