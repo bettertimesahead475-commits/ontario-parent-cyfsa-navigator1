@@ -12,7 +12,10 @@ import PaperDocumentScanner from "./PaperDocumentScanner";
 import React, { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { AnalysisReport, SavedBrief } from "../types";
 import { apiFetch, safeReadJson, ApiResponseError, readAnalysisEventStream, readAnalysisResponse, pollAnalysisJob, STREAM_INTERRUPTED, type AnalysisJobSnapshot } from "../utils/api";
-import { attachOriginalToWorkspace, syncAnalysisToWorkspace } from "../utils/caseWorkspace/durableQueue";
+import { attachOriginalToWorkspace, currentQueueOwner, syncAnalysisToWorkspace } from "../utils/caseWorkspace/durableQueue";
+import { legacyWorkspaceFixtureEnabled } from "../utils/caseWorkspace/legacyE2EHarness";
+import { captureAnalysisWorkspaceTarget, localDocumentIdentity, saveBrowserWorkspaceDocument, type AnalysisWorkspaceTarget, type LocalDocument } from "../utils/caseWorkspace/localWorkspace";
+import { forgetAnalysisRecoveryTarget, readAnalysisRecoveryTarget, saveAnalysisRecoveryTarget, verifiedDocumentKey } from "../utils/caseWorkspace/analysisRecoveryTarget";
 import { aggregateCaseTimeline } from "../utils/caseWorkspace/timelineAggregation";
 import { signInMinimal } from "../utils/firebase";
 import { requireCompleteExtraction } from "../utils/extractionCompleteness";
@@ -74,6 +77,7 @@ import {
 } from "lucide-react";
 import { getUserKey } from "../utils/storage";
 import { normalizeAnalysisReport } from "../utils/analysisReport";
+import LocalCaseDocuments from "./LocalCaseDocuments";
 import CaseReportRestore from "./CaseReportRestore";
 import { ReportSections } from "./ReportSections";
 import { FoldableSection } from "./FoldableSection";
@@ -162,6 +166,37 @@ interface OrganizedFile {
   // Legacy local workspace retains structural page attribution. Persistent UUIDs
   // are issued only by the matter-scoped document API, never invented here.
   sourcePages?: { pageNumber: number; text: string; extractionMethod: string; checksum: string }[];
+}
+
+function toLocalDocument(file: OrganizedFile): LocalDocument {
+  // A renamed transcript can contain text rather than the original PDF bytes. Don't present it as an original.
+  const supplied = file.originalContent ?? file.content;
+  const originalContent = file.mimeType === "text/plain" || /^[A-Za-z0-9+/]+={0,2}$/.test(supplied)
+    ? supplied : null;
+  return { filename: file.name, mimeType: file.mimeType, originalContent, uploadedAt: file.uploadedAt };
+}
+
+function saveUploadedToWorkspace(target: AnalysisWorkspaceTarget | null, file: OrganizedFile): string {
+  if (!target) return file.id;
+  const document = toLocalDocument(file);
+  const documentId = localDocumentIdentity(document, file.id)!;
+  void saveBrowserWorkspaceDocument(target, documentId, document);
+  return documentId;
+}
+
+function saveCompletedToWorkspace(
+  target: AnalysisWorkspaceTarget | null, mode: "basic" | "deep", report: AnalysisReport,
+  text: string, file?: OrganizedFile, recoveredDocumentId?: string,
+) {
+  const readableText = verifiedDocumentKey(text) ? text : "";
+  const document = file && toLocalDocument(file);
+  const documentId = recoveredDocumentId ?? (file && document ? localDocumentIdentity(document, file.id) : undefined);
+  if (import.meta.env.DEV && legacyWorkspaceFixtureEnabled()) {
+    // Legacy integration tests use synthetic Firebase accounts and a fake in-memory backend only.
+    syncAnalysisToWorkspace({ mode, report, text: readableText }, apiFetch);
+    if (document) attachOriginalToWorkspace({ ...document, extractedText: readableText }, apiFetch);
+  }
+  return saveBrowserWorkspaceDocument(target, documentId, document, readableText, { mode, report });
 }
 
 interface RAGChatMessage {
@@ -287,6 +322,8 @@ export default function DocumentAnalyzerTab() {
   const [organizedFiles, setOrganizedFiles] = useState<OrganizedFile[]>(() => {
     return parsedProg?.organizedFiles || [];
   });
+  const organizedFilesRef = useRef(organizedFiles);
+  organizedFilesRef.current = organizedFiles;
   const [selectedFileId, setSelectedFileId] = useState<string | null>(() => {
     return parsedProg?.selectedFileId || null;
   });
@@ -435,6 +472,13 @@ export default function DocumentAnalyzerTab() {
   const [isProcessingStalled, setIsProcessingStalled] = useState<boolean>(false);
   // Synchronous guard against a double click starting two analyses before state re-renders.
   const analysisInFlightRef = useRef(false);
+  const foregroundAnalysisGate = useRef<Promise<void> | null>(null);
+  const recoveryAnalysisGate = useRef<Promise<void> | null>(null);
+  // FIFO for independent picker and paper-scanner submissions. Keep the existing parallel engine
+  // inside one multi-file submission, but do not begin the next selection while this one runs.
+  const pickerUploadChain = useRef<Promise<void>>(Promise.resolve());
+  const pickerMountGeneration = useRef(0);
+  useEffect(() => () => { pickerMountGeneration.current++; }, []);
   const stopWaitingRef = useRef(false);
   const applyJobProgress = React.useCallback((job: AnalysisJobSnapshot) => {
     setLastActivityAt(Date.now());
@@ -477,7 +521,16 @@ export default function DocumentAnalyzerTab() {
   useEffect(() => {
     if (!activeJobId) return;
     let cancelled = false;
+    let releaseRecovery!: () => void;
+    const gate = new Promise<void>(resolve => { releaseRecovery = resolve; });
+    recoveryAnalysisGate.current = gate;
+    const release = () => {
+      if (recoveryAnalysisGate.current === gate) recoveryAnalysisGate.current = null;
+      releaseRecovery();
+    };
     const clearActiveJob = () => {
+      const owner = currentQueueOwner();
+      if (owner) forgetAnalysisRecoveryTarget(owner, activeJobId);
       forgetAnalysisJobId();
       setActiveJobId(null);
     };
@@ -487,8 +540,17 @@ export default function DocumentAnalyzerTab() {
     setAnalyzerState("ANALYZING");
     setStreamingProgress({ stage: "reviewing_evidence", percent: 0, message: "Reconnecting to your analysis on the server..." });
     pollAnalysisJob(activeJobId, { isCancelled: () => cancelled, onProgress: applyJobProgress, fetcher: apiFetch })
-      .then(outcome => {
+      .then(async outcome => {
         if (cancelled) return;
+        // A recovered report belongs to its saved request, not whichever file is selected or still processing.
+        const owner = currentQueueOwner();
+        const target = owner ? readAnalysisRecoveryTarget(owner, activeJobId) : null;
+        const matchedFile = organizedFilesRef.current.find(f => f.analysisId === activeJobId && (!target || f.id === target.fileId))
+          // The foreground view might have saved the completed report immediately before reloading.
+          // Recover its original only if the retained file ID and its actual text hash both match.
+          ?? (target?.documentId ? organizedFilesRef.current.find(f =>
+            f.id === target.fileId && !f.analysisId && verifiedDocumentKey(f.content) === target.documentId
+          ) : undefined);
         if (outcome.status === "completed") {
           setSelectedReport(outcome.report);
           setAnalyzerState("COMPLETE");
@@ -496,10 +558,13 @@ export default function DocumentAnalyzerTab() {
           setIsSingleAnalyzing(false);
           setIsProcessingStalled(false);
           setOrganizedFiles(prev => prev.map(f =>
-            (f.id === selectedFileId || f.analysisStatus === "analyzing")
-              ? { ...f, analysisStatus: "completed", analysisReport: outcome.report, analysisError: undefined }
+            f.id === matchedFile?.id && f.analysisId === activeJobId
+              ? { ...f, analysisStatus: "completed", analysisReport: outcome.report, analysisError: undefined, analysisId: undefined }
               : f
           ));
+          // No original bytes are assumed if the browser couldn't retain the file. The verified document key
+          // still allows the same report to be restored from its case, without re-running or charging.
+          if (target) await saveCompletedToWorkspace(target, target.mode, outcome.report, matchedFile?.content ?? "", matchedFile, target.localDocumentId);
         } else {
           setAnalyzerState("ERROR");
           setSingleAnalysisErrorCode(outcome.error.code);
@@ -509,12 +574,12 @@ export default function DocumentAnalyzerTab() {
           setIsSingleAnalyzing(false);
           setIsProcessingStalled(false);
           setOrganizedFiles(prev => prev.map(f =>
-            (f.id === selectedFileId || f.analysisStatus === "analyzing")
+            f.id === matchedFile?.id && f.analysisId === activeJobId
               ? { ...f, analysisStatus: "failed", analysisError: errMsg }
               : f
           ));
         }
-        clearActiveJob();
+        if (!cancelled) clearActiveJob();
       })
       .catch((err: any) => {
         if (cancelled || err?.code === "CANCELLED") return;
@@ -526,7 +591,7 @@ export default function DocumentAnalyzerTab() {
         setIsSingleAnalyzing(false);
         setIsProcessingStalled(false);
         setOrganizedFiles(prev => prev.map(f =>
-          (f.id === selectedFileId || f.analysisStatus === "analyzing")
+          f.analysisId === activeJobId
             ? { ...f, analysisStatus: "failed", analysisError: errMsg }
             : f
         ));
@@ -534,6 +599,7 @@ export default function DocumentAnalyzerTab() {
         if (!keepsSavedJobAfterError(err?.code)) clearActiveJob();
       })
       .finally(() => {
+        release();
         if (!cancelled) {
           setIsRecoveringJob(false);
           setIsSingleAnalyzing(false);
@@ -542,6 +608,7 @@ export default function DocumentAnalyzerTab() {
       });
     return () => {
       cancelled = true;
+      release();
     };
   }, [activeJobId, jobResumeAttempt, setSelectedReport, applyJobProgress]);
 
@@ -638,6 +705,7 @@ export default function DocumentAnalyzerTab() {
 
   const triggerDeepScan = async (file: OrganizedFile, checkExistingOnly: boolean) => {
     if (deepScanInFlightRef.current || deepScanReports[file.id] || isReportForensic(file.analysisReport)) return;
+    const workspaceTarget = captureAnalysisWorkspaceTarget();
     deepScanInFlightRef.current = true;
     setIsDeepScanning(true);
     setDeepScanFileId(file.id);
@@ -681,6 +749,7 @@ export default function DocumentAnalyzerTab() {
       }
       const forgetFailedScan = () => {
         if (localStorage.getItem(jobKey) === scanId) localStorage.removeItem(jobKey);
+        if (scanId && workspaceTarget) forgetAnalysisRecoveryTarget(workspaceTarget.owner, scanId);
       };
       const followScan = async (jobId: string) => {
         const outcome = await pollAnalysisJob(jobId, {
@@ -732,6 +801,10 @@ export default function DocumentAnalyzerTab() {
         onStage("started", 35, "Starting Forensic In-Depth statutory scan...");
         const storedSessionToken = localStorage.getItem(getUserKey("ps_session_token") || "ps_session_token") || undefined;
         scanId = newAnalysisJobId();
+        if (workspaceTarget) saveAnalysisRecoveryTarget({
+          ...workspaceTarget, jobId: scanId, fileId: file.id, mode: "deep", documentId: verifiedDocumentKey(documentTextToScan),
+          localDocumentId: saveUploadedToWorkspace(workspaceTarget, file),
+        });
         localStorage.setItem(jobKey, scanId);
         const response = await apiFetch("/api/deep-scan", {
           method: "POST",
@@ -806,17 +879,16 @@ export default function DocumentAnalyzerTab() {
         }
       }
 
+      // Case workspace: the Deep Scan reads the same extracted text; no model call; failures are queued.
+      const savedTarget = scanId && workspaceTarget ? readAnalysisRecoveryTarget(workspaceTarget.owner, scanId) : null;
+      await saveCompletedToWorkspace(savedTarget ?? workspaceTarget, "deep", report, documentTextToScan, file, savedTarget?.localDocumentId);
+      if (isCancelled()) return;
       try {
         localStorage.setItem(reportKey, JSON.stringify({ ...readSavedReports(), [file.id]: report }));
-        if (localStorage.getItem(jobKey) === scanId) localStorage.removeItem(jobKey);
+        forgetFailedScan();
       } catch (err) {
         console.warn("Unable to persist Deep Scan report", err);
       }
-
-      // Case workspace: the Deep Scan reads the same extracted text; no model call; failures are queued.
-      syncAnalysisToWorkspace({ mode: "deep", report, text: documentTextToScan }, apiFetch);
-      // Keep the original upload with the case; the parent does not upload it again. Never blocks the report.
-      attachOriginalToWorkspace({ filename: file.name, mimeType: file.mimeType, originalContent: file.originalContent ?? file.content, extractedText: documentTextToScan }, apiFetch);
       showReport(report);
     } catch (err: any) {
       if (!deepScanMountedRef.current) return;
@@ -1754,22 +1826,48 @@ export default function DocumentAnalyzerTab() {
   const handleMultipleFilesUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.currentTarget.files as FileList | null ?? []);
     event.currentTarget.value = "";
-    if (files.length) void uploadCaseFiles(files);
+    if (files.length) void enqueueCaseFileUpload(files);
   };
 
-  const uploadCaseFiles = async (filesArray: File[]) => {
-    // Tiered Limits check
-    const customFilesCount = organizedFiles.filter(f => !f.id.startsWith("preloaded-")).length;
-    if (customFilesCount + filesArray.length > 20) {
-      showUploadError("You have reached the maximum allowed limit of 20 files.");
-      return;
+  const enqueueCaseFileUpload = (files: File[]): Promise<void> => {
+    const limitError = pickerLimitError(files.length);
+    if (limitError) {
+      showUploadError(limitError);
+      return Promise.resolve();
     }
+    const workspaceTarget = captureAnalysisWorkspaceTarget();
+    const owner = currentQueueOwner();
+    const generation = pickerMountGeneration.current;
+    const isCurrent = () => pickerMountGeneration.current === generation && currentQueueOwner() === owner;
+    const run = pickerUploadChain.current.then(async () => {
+      if (isCurrent()) await uploadCaseFiles(files, workspaceTarget, isCurrent);
+    }).catch(() => {
+      if (isCurrent()) {
+        setBulkProgress("");
+        showUploadError("This file selection could not be read. Please try uploading it again.");
+      }
+    });
+    pickerUploadChain.current = run;
+    return run;
+  };
 
-    if (filesArray.length > 15) {
-      showUploadError("Bulk analyze limit: You can upload up to 15 concurrent files in a single batch for quick analyze. Please select fewer files to upload in this batch.");
-      return;
-    }
+  const waitForSingleAnalyzer = async (isCurrent: () => boolean): Promise<void> => {
+    // A manual retry or a reloaded job can also be active outside the file picker chain.
+    for (let busy = foregroundAnalysisGate.current ?? recoveryAnalysisGate.current; isCurrent() && busy;
+      busy = foregroundAnalysisGate.current ?? recoveryAnalysisGate.current) await busy;
+  };
 
+  const pickerLimitError = (count: number): string | null => {
+    const customFilesCount = organizedFilesRef.current.filter(f => !f.id.startsWith("preloaded-")).length;
+    if (customFilesCount + count > 20) return "You have reached the maximum allowed limit of 20 files.";
+    if (count > 15) return "Bulk analyze limit: You can upload up to 15 concurrent files in a single batch for quick analyze. Please select fewer files to upload in this batch.";
+    return null;
+  };
+
+  const uploadCaseFiles = async (filesArray: File[], workspaceTarget: AnalysisWorkspaceTarget | null, isCurrent: () => boolean) => {
+    // Prior submissions might have added files since this group was queued.
+    const limitError = pickerLimitError(filesArray.length);
+    if (limitError) { showUploadError(limitError); return; }
     setCustomUploadError("");
     setBulkProgress(`Concurrently processing ${filesArray.length} files for speedy results...`);
 
@@ -1804,14 +1902,16 @@ export default function DocumentAnalyzerTab() {
                       nameL.endsWith(".ogg");
 
       if (isAudio) {
-        const audioBase64 = await new Promise<string>((resolve) => {
+        const audioBase64 = await new Promise<string>((resolve, reject) => {
           const fileReader = new FileReader();
+          fileReader.onerror = fileReader.onabort = () => reject(new Error("The recording could not be read."));
           fileReader.onload = () => {
             const raw = fileReader.result as string;
             resolve(raw.split(",")[1] || ""); // Base64 chunk
           };
           fileReader.readAsDataURL(processedFile);
         });
+        if (!isCurrent()) return null;
 
         try {
           const response = await apiFetch("/api/transcribe", {
@@ -1840,14 +1940,16 @@ export default function DocumentAnalyzerTab() {
           finalMimeType = "application/pdf";
         }
       } else if (finalMimeType === "text/plain") {
-        parsedContent = await new Promise<string>((resolve) => {
+        parsedContent = await new Promise<string>((resolve, reject) => {
           const fileReader = new FileReader();
+          fileReader.onerror = fileReader.onabort = () => reject(new Error("The text file could not be read."));
           fileReader.onload = () => resolve(fileReader.result as string || "");
           fileReader.readAsText(processedFile);
         });
       } else {
-        parsedContent = await new Promise<string>((resolve) => {
+        parsedContent = await new Promise<string>((resolve, reject) => {
           const fileReader = new FileReader();
+          fileReader.onerror = fileReader.onabort = () => reject(new Error("The file could not be read."));
           fileReader.onload = () => {
             const raw = fileReader.result as string;
             resolve(raw.split(",")[1] || ""); // Base64 chunk
@@ -1882,6 +1984,8 @@ export default function DocumentAnalyzerTab() {
         analysisStatus: "pending"
       };
     }))).filter((file) => file !== null) as OrganizedFile[];
+    await waitForSingleAnalyzer(isCurrent);
+    if (!isCurrent()) return;
     if (refusedUploads.length) showUploadError(refusedUploads.join(" "));
 
     const chunkedFiles = chunkFilesForAnalysis(loadedFiles);
@@ -1892,16 +1996,18 @@ export default function DocumentAnalyzerTab() {
     if (chunkedFiles.length === 1) {
       // The single-file path shows its own progress, so the upload message is cleared once the file is read.
       setBulkProgress("");
-      await triggerSingleAnalysis(chunkedFiles[0]);
+      await triggerSingleAnalysis(chunkedFiles[0], workspaceTarget, isCurrent);
     } else if (chunkedFiles.length > 1) {
-      await runParallelBulkAnalysis(chunkedFiles);
+      await runParallelBulkAnalysis(chunkedFiles, workspaceTarget, isCurrent);
     } else {
       setBulkProgress("");
     }
   };
 
   // Concurrency-Controlled Bulk Analysis Engine (< 2 Minutes Guarantee)
-  const runParallelBulkAnalysis = async (filesToAnalyzeList: OrganizedFile[]) => {
+  const runParallelBulkAnalysis = async (filesToAnalyzeList: OrganizedFile[], workspaceTarget = captureAnalysisWorkspaceTarget(), isCurrent = () => true) => {
+    if (!isCurrent()) return;
+    const localIds = new Map(filesToAnalyzeList.map(file => [file.id, saveUploadedToWorkspace(workspaceTarget, file)]));
     setIsBulkAnalyzing(true);
     setBulkProgress(`Initializing fast parallel analysis pipeline for ${filesToAnalyzeList.length} files...`);
 
@@ -1929,6 +2035,7 @@ export default function DocumentAnalyzerTab() {
 
       await new Promise<void>((resolve) => {
         const processNext = async () => {
+          if (!isCurrent()) queue.length = 0;
           if (queue.length === 0 && activeCount === 0) {
             resolve();
             return;
@@ -1967,6 +2074,7 @@ export default function DocumentAnalyzerTab() {
                       });
                       // safeReadJson throws an ApiResponseError (status, code, retryable) for any non-2xx response.
                       const extractResult = await safeReadJson(extractResponse);
+                      if (!isCurrent()) throw new ApiResponseError("Upload cancelled.", 0, "CANCELLED", false);
                       requireCompleteExtraction(extractResult);
                       if (!extractResult.extractedText) {
                         throw new Error("No readable text could be extracted from this document.");
@@ -1978,6 +2086,7 @@ export default function DocumentAnalyzerTab() {
                     }
                     textForFile = payload.textContent;
 
+                    if (!isCurrent()) throw new ApiResponseError("Upload cancelled.", 0, "CANCELLED", false);
                     const response = await apiFetch("/api/analyze", {
                       method: "POST",
                       headers: {
@@ -1989,14 +2098,16 @@ export default function DocumentAnalyzerTab() {
                     });
                     // A non-2xx response throws an ApiResponseError that the shared policy classifies; a queued
                     // (HTTP 202) Forensic scan is followed to its finished report.
-                    return readAnalysisResponse(response, undefined, { fetcher: apiFetch });
+                    return readAnalysisResponse(response, undefined, { fetcher: apiFetch, isCancelled: () => !isCurrent() });
                   },
-                  recover: () => recoverAnalysisReport(fileAnalysisId),
+                  recover: () => recoverAnalysisReport(fileAnalysisId, { isCancelled: () => !isCurrent() }),
+                  isCancelled: () => !isCurrent(),
                   onWait: (wait) => {
                     setBulkProgress(`${file.name}: ${wait.reason} Trying again in ${Math.round(wait.waitMs / 1000)} seconds.`);
                   },
                 });
 
+                if (!isCurrent()) return;
                 // Update UI for this individual file as soon as it's done. The real extracted text is persisted onto
                 // content, so downstream features (Cross-Document Timeline, case chat) read the document's text.
                 setOrganizedFiles(prev => prev.map(f =>
@@ -2006,20 +2117,23 @@ export default function DocumentAnalyzerTab() {
                 // including when an earlier file in the batch failed.
                 setSelectedReport(current => current ?? dataResult);
                 autoUploadToTemplates(dataResult, file.name, file.id);
+                await saveCompletedToWorkspace(workspaceTarget, analysisMode === "fast" ? "basic" : "deep", dataResult, textForFile, file, localIds.get(file.id));
                 extractedContentById[file.id] = textForFile || file.content;
                 reportsById[file.id] = dataResult;
 
                 completedCount++;
                 setBulkProgress(`Audited ${completedCount} of ${totalFiles} files.`);
               } catch (error: any) {
+                if (!isCurrent()) return;
                 console.error(`Analysis failed for ${file.name}:`, error);
                 const reason = error?.message || "Analysis failed. Please retry.";
                 setOrganizedFiles(prev => prev.map(f =>
                   f.id === file.id ? { ...f, analysisStatus: "failed", analysisError: reason } : f
                 ));
+              } finally {
+                activeCount--;
+                void processNext();
               }
-              activeCount--;
-              processNext();
             })();
           }
         };
@@ -2029,9 +2143,11 @@ export default function DocumentAnalyzerTab() {
     } catch (error) {
       console.error("Bulk analysis failed:", error);
     } finally {
-      setIsBulkAnalyzing(false);
-      setBulkProgress("");
-      fetchCreditBalance();
+      if (isCurrent()) {
+        setIsBulkAnalyzing(false);
+        setBulkProgress("");
+        fetchCreditBalance();
+      }
     }
   };
 
@@ -2064,6 +2180,8 @@ export default function DocumentAnalyzerTab() {
   // The parent chose to stop following a job the server no longer has. Only the saved pointer is removed;
   // the file's in-session analysis id stays so an explicit Start again reuses it.
   const dismissSavedJob = () => {
+    const owner = currentQueueOwner();
+    if (owner && activeJobId) forgetAnalysisRecoveryTarget(owner, activeJobId);
     forgetAnalysisJobId();
     setActiveJobId(null);
     setSingleAnalysisErrorCode(null);
@@ -2071,9 +2189,12 @@ export default function DocumentAnalyzerTab() {
   };
 
   // Re-run single analysis on demand
-  const triggerSingleAnalysis = async (file: OrganizedFile) => {
-    if (analysisInFlightRef.current || isRecoveringJob) return; // never two analyses at once
+  const triggerSingleAnalysis = async (file: OrganizedFile, workspaceTarget = captureAnalysisWorkspaceTarget(), isCurrent = () => true) => {
+    if (!isCurrent() || analysisInFlightRef.current || recoveryAnalysisGate.current) return; // never two analyses at once
     analysisInFlightRef.current = true;
+    let releaseForeground!: () => void;
+    const gate = new Promise<void>(resolve => { releaseForeground = resolve; });
+    foregroundAnalysisGate.current = gate;
     stopWaitingRef.current = false;
     setIsSingleAnalyzing(true);
     setCompletedSections([]);
@@ -2091,6 +2212,9 @@ export default function DocumentAnalyzerTab() {
     // A Retry of a file already started under an id reuses that id: the server answers it from the saved record
     // (or re-runs it under the same credit reservation) instead of charging a second analysis.
     const analysisId = analysisIdForRetry(file.analysisId, newAnalysisJobId);
+    const workspaceMode = analysisMode === "fast" ? "basic" : "deep";
+    const localDocumentId = saveUploadedToWorkspace(workspaceTarget, file);
+    if (workspaceTarget) saveAnalysisRecoveryTarget({ ...workspaceTarget, jobId: analysisId, fileId: file.id, mode: workspaceMode, localDocumentId });
     setOrganizedFiles(prev => prev.map(f => (f.id === file.id ? { ...f, analysisId } : f)));
     // Persist the job ID so it can be recovered after a page reload. Do NOT set activeJobId here:
     // that starts the recovery poller alongside this live request, which overwrote real progress
@@ -2122,6 +2246,7 @@ export default function DocumentAnalyzerTab() {
         });
 
         const extractResult = await safeReadJson(extractResponse);
+        if (!isCurrent()) return;
         if (!extractResponse.ok) {
           throw new Error(extractResult.error || `Text extraction failed (${extractResponse.status})`);
         }
@@ -2134,12 +2259,17 @@ export default function DocumentAnalyzerTab() {
           ? { ...f, sourcePages: extractResult.pages, originalContent: f.originalContent ?? f.content, content: extractResult.extractedText } : f));
       }
 
+      if (workspaceTarget) saveAnalysisRecoveryTarget({
+        ...workspaceTarget, jobId: analysisId, fileId: file.id, mode: workspaceMode,
+        documentId: verifiedDocumentKey(payload.textContent || ""), localDocumentId,
+      });
+
       // One analysis per click, retried under the shared policy (shared/analyzerRetryPolicy.ts). Every attempt carries
       // this analysisId, so the server returns the saved report or the running job instead of charging twice. A dropped
       // connection follows the job record; it never re-sends a new analysis.
       const followServerJob = () => {
         setStreamingProgress(prev => ({ ...prev, message: "Reconnecting to your analysis on the server..." }));
-        return recoverAnalysisReport(analysisId, { isCancelled: () => stopWaitingRef.current, onProgress: applyJobProgress });
+        return recoverAnalysisReport(analysisId, { isCancelled: () => stopWaitingRef.current || !isCurrent(), onProgress: applyJobProgress });
       };
 
       let report: any = null;
@@ -2172,7 +2302,7 @@ export default function DocumentAnalyzerTab() {
                 setIsProcessingStalled(false);
                 setStreamingProgress(prev => ({ ...prev, stage, percent: Math.max(prev.percent, percent), message }));
               },
-            }, { isCancelled: () => stopWaitingRef.current });
+            }, { isCancelled: () => stopWaitingRef.current || !isCurrent() });
           }
           const isStream = (response.headers.get("content-type") || "").includes("text/event-stream");
           // A JSON reply is a saved report (200) or an error (thrown by safeReadJson with its code and retryable flag).
@@ -2207,12 +2337,13 @@ export default function DocumentAnalyzerTab() {
           });
         },
         recover: followServerJob,
-        isCancelled: () => stopWaitingRef.current,
+        isCancelled: () => stopWaitingRef.current || !isCurrent(),
         onWait: (wait) => {
           setStreamingProgress(prev => ({ ...prev, message: `${wait.reason} Trying again in ${Math.round(wait.waitMs / 1000)} seconds.` }));
         },
       });
 
+      if (!isCurrent()) return;
       if (!report.complianceMatrix) {
         try {
           report.complianceMatrix = buildComplianceMatrixFromReport(
@@ -2241,8 +2372,6 @@ export default function DocumentAnalyzerTab() {
 
       setSelectedReport(report);
       setAnalyzerState("COMPLETE");
-      forgetAnalysisJobId();
-      setActiveJobId(null);
       setIsRecoveringJob(false);
       setIsSingleAnalyzing(false);
       setIsProcessingStalled(false);
@@ -2277,11 +2406,15 @@ export default function DocumentAnalyzerTab() {
         : undefined;
       trackEvent("analysis_completed", { pathname: "/document-analyzer", tier: analyticsTier });
       autoUploadToTemplates(report, file.name, file.id);
-      // Case workspace: same extracted text and report, no model call; failures are queued and never affect this report.
-      syncAnalysisToWorkspace({ mode: "basic", report, text: payload.textContent || file.content || "" }, apiFetch);
-      attachOriginalToWorkspace({ filename: file.name, mimeType: file.mimeType, originalContent: file.originalContent ?? file.content, extractedText: payload.textContent || "" }, apiFetch);
+      // Commit to the browser before discarding the job pointer so a reload can recover the same report.
+      await saveCompletedToWorkspace(workspaceTarget, workspaceMode, report, payload.textContent || "", file, localDocumentId);
+      if (!isCurrent()) return;
+      if (workspaceTarget) forgetAnalysisRecoveryTarget(workspaceTarget.owner, analysisId);
+      forgetAnalysisJobId();
+      setActiveJobId(null);
 
     } catch (err: any) {
+      if (!isCurrent()) return;
       if (err?.code === "CANCELLED") {
         // The parent chose to stop waiting. The job id stays saved so a reload can still recover it.
         return;
@@ -2293,6 +2426,7 @@ export default function DocumentAnalyzerTab() {
         // again and polling resumes this same job. Retry would start a new analysis, so it is not offered.
         setActiveJobId(analysisId);
       } else {
+        if (workspaceTarget) forgetAnalysisRecoveryTarget(workspaceTarget.owner, analysisId);
         forgetAnalysisJobId();
         setActiveJobId(null);
       }
@@ -2310,10 +2444,14 @@ export default function DocumentAnalyzerTab() {
       ));
     } finally {
       analysisInFlightRef.current = false;
-      setIsSingleAnalyzing(false);
-      setIsRecoveringJob(false);
-      setIsProcessingStalled(false);
-      fetchCreditBalance();
+      if (foregroundAnalysisGate.current === gate) foregroundAnalysisGate.current = null;
+      releaseForeground();
+      if (isCurrent()) {
+        setIsSingleAnalyzing(false);
+        setIsRecoveringJob(false);
+        setIsProcessingStalled(false);
+        fetchCreditBalance();
+      }
     }
   };
 
@@ -3260,7 +3398,13 @@ export default function DocumentAnalyzerTab() {
 
   return (
     <div className="space-y-3 w-full max-w-full overflow-x-hidden break-words font-sans analyzer-reading-workspace" id="document-analyzer-tab">
-      <CaseReportRestore />
+      {import.meta.env.VITE_ANALYZER_TEMP_RETENTION_ENABLED === 'true' && (
+        <p className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
+          Save or download your report after the scan. Temporary server copies are scheduled for deletion after the recovery window;
+          new Case Workspace files stay in this browser. <a href="/privacy" className="underline">Read the privacy notice</a>.
+        </p>
+      )}
+      {import.meta.env.DEV && legacyWorkspaceFixtureEnabled() ? <CaseReportRestore /> : <LocalCaseDocuments compact />}
       
       <FinalCaseAssessment redactionEnabled={redactionEnabled} />
       {/* Platform Sub-Header Banner */}
@@ -3498,7 +3642,7 @@ export default function DocumentAnalyzerTab() {
                   Supports PDF, DOCX, TXT, HEIC/HEIF, Photo, and Audio recordings • Auto-transcribed & Stored in PDF format
                 </span>
               </div>
-              <PaperDocumentScanner onUpload={uploadCaseFiles} disabled={Boolean(bulkProgress) || organizedFiles.filter(file => !file.id.startsWith("preloaded-")).length >= 20} />
+              <PaperDocumentScanner onUpload={enqueueCaseFileUpload} disabled={Boolean(bulkProgress) || organizedFiles.filter(file => !file.id.startsWith("preloaded-")).length >= 20} />
             </div>
               
               {customUploadError && (
@@ -4388,10 +4532,10 @@ export default function DocumentAnalyzerTab() {
                       </div>
 
                       {COURT_PREP_UI_ENABLED && (
-                        <CourtPrepWorkspace report={selectedReport} documentTitle={selectedReport.documentTitle || "Analysis report"} redact={redactionEnabled} />
+                        <CourtPrepWorkspace report={displayedReport} documentTitle={displayedReport.documentTitle || "Analysis report"} redact={redactionEnabled} />
                       )}
-                      <ParentReportSection report={selectedReport} enabled={PARENT_REPORT_UI_ENABLED} />
-                      {PARENT_QA_UI_ENABLED && <EducationalQa report={selectedReport} />}
+                      <ParentReportSection report={displayedReport} enabled={PARENT_REPORT_UI_ENABLED} />
+                      {PARENT_QA_UI_ENABLED && <EducationalQa report={displayedReport} />}
 
                       {/* Executive File Summary Block */}
                       {displayedReport.fileSummary && (
