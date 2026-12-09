@@ -546,6 +546,12 @@ describe('review regressions', () => {
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
     await say(s, 'An extended trial runs from March 14, 2027 to March 16, 2027.');
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
+    const neg = createInMemoryMemoryStore();
+    await say(neg, 'My trial is on March 21, 2027.');
+    await say(neg, 'The postponed trial will no longer run from March 14, 2027.');
+    expect((await active(neg)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
+    await say(neg, "The trial won't start on March 21, 2027, it starts April 4, 2027.");
+    expect((await active(neg)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-04-04']);
     const fresh = createInMemoryMemoryStore();
     await say(fresh, 'The trial runs from March 14, 2027 to March 18, 2027.');
     expect((await active(fresh)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
