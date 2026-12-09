@@ -1,0 +1,22 @@
+{
+  // Payment reconciliation Worker (replaces the Vercel cron for the Gmail payment scan only).
+  // NOT DEPLOYED. Production stays disabled: PAYMENT_RECONCILIATION_ENABLED is "false" and must remain so until the
+  // owner checklist is complete and final production authorization is given. Staging uses a separate name.
+  // Secrets are set with `wrangler secret put <NAME>`, never written here.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cyfsa-payment-reconciliation",
+  "main": "workers/payment-reconciliation/index.ts",
+  "compatibility_date": "2026-11-09",
+  "workers_dev": false,
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false }
+  },
+  "triggers": {
+    "crons": ["*/2 * * * *"]
+  },
+  "vars": {
+    "PAYMENT_RECONCILIATION_ENABLED": "false",
+    "SUPABASE_URL": "https://nxfhvebzzobegubefcda.supabase.co"
+  }
+}

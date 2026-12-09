@@ -306,6 +306,25 @@ describe('case document storage (offline)', () => {
     expect(s.objects.size).toBe(0);
   });
 
+  it('if the extracted-text write fails after the original, removes the original so a retry can succeed', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    let puts = 0;
+    const flaky: ObjectStore = {
+      ...s.store,
+      put: vi.fn(async (key: string, bytes: Uint8Array, mime: string) => {
+        puts++;
+        if (puts === 2) throw new Error('text put failed');
+        return s.store.put(key, bytes, mime);
+      }),
+    };
+    const body = { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: 'Some extracted text.' };
+    const failed = await handleUploadDocument(json('POST', body), env, MATTER, { fetcher: db.fetcher, authenticate: verified(), store: flaky });
+    expect(failed.status).toBeGreaterThanOrEqual(500);
+    expect(s.objects.size).toBe(0);
+    const retry = await handleUploadDocument(json('POST', body), env, MATTER, { fetcher: db.fetcher, authenticate: verified(), store: s.store });
+    expect(retry.status).toBe(201);
+  });
+
   it('requires a verified sign-in before any storage access', async () => {
     const db = fakeDb(); const s = memoryStore();
     const res = await handleUploadDocument(json('POST', { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF) }), env, MATTER,
