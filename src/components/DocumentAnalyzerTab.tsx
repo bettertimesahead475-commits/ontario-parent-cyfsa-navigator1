@@ -88,7 +88,8 @@ import { containsTrigger } from "../../shared/glossaryMatch";
 import { ParentReportSection } from "./ParentReportPanel";
 import { EducationalQa } from "./EducationalQa";
 import { CourtPrepWorkspace } from "./CourtPrepWorkspace";
-import { renderReportSectionsHtml } from "../utils/reportSectionsHtml";
+import { buildSectionedReport } from "../../shared/reportSections";
+import { renderExpandedReportSections, renderReportSectionsHtml } from "../utils/reportSectionsHtml";
 import { REDACTED_COPY_NOTICE, redactForExport } from "../../shared/exportRedaction";
 import { isScored, renderForensicReportHtml } from "../utils/forensicPdfRenderer";
 import { evidenceLabel } from "../utils/parentReportView";
@@ -2581,17 +2582,21 @@ export default function DocumentAnalyzerTab() {
     const handleFooterPrint = (e: Event) => {
       const customEvent = e as CustomEvent;
       if (customEvent.detail?.type === "document-analyzer") {
-        printAnalyzer();
+        if (activeTab === "organizer" && selectedFileId) {
+          printAnalyzer(activeReportMode === "deep" ? "deep" : "quick", "professional");
+        } else {
+          printAnalyzer();
+        }
       }
     };
     window.addEventListener("trigger-print-pdf", handleFooterPrint);
     return () => window.removeEventListener("trigger-print-pdf", handleFooterPrint);
-  }, [activeTab, ragChatMessages, selectedReport, organizedFiles, selectedFileId, redactionEnabled, deepScanReports, quickReviewSnapshots]);
+  }, [activeTab, ragChatMessages, selectedReport, organizedFiles, selectedFileId, redactionEnabled, deepScanReports, quickReviewSnapshots, activeReportMode]);
 
   // "parent" is the default download (plain-language report). "professional" is the full analysis brief.
   const printAnalyzer = (reportMode: "combined" | "quick" | "deep" = "combined", printVariant: "parent" | "professional" = "parent") => {
     const quickReport = activeSelectedFile && (quickReviewSnapshots[activeSelectedFile.id] || activeSelectedFile.analysisReport);
-    const rawDeepReport = activeSelectedFile && deepScanReports[activeSelectedFile.id];
+    const rawDeepReport = activeSelectedFile && (deepScanReports[activeSelectedFile.id] || (isReportForensic(activeSelectedFile.analysisReport) ? activeSelectedFile.analysisReport : null));
     // A redacted copy removes free text and names before anything is written, and keeps no chat text.
     const deepReport = redactionEnabled && rawDeepReport ? redactForExport(rawDeepReport) : rawDeepReport;
     const displayFileName = redactionEnabled ? "Analysis report" : activeSelectedFile?.name;
@@ -2932,7 +2937,7 @@ export default function DocumentAnalyzerTab() {
           </ul>
         </div>
       `;
-    } else if (activeTab === "organizer" && reportMode === "deep" && deepReport) {
+    } else if (reportMode === "deep" && deepReport) {
       const fullHtml = renderForensicReportHtml(deepReport, {
         fileName: displayFileName,
         redactionEnabled,
@@ -2942,7 +2947,7 @@ export default function DocumentAnalyzerTab() {
       printWindow.document.close();
       finishPrintWindow(printWindow);
       return;
-    } else if (activeTab === "organizer" && reportForExport) {
+    } else if (reportMode === "quick" && reportForExport || activeTab === "organizer" && reportForExport) {
       title = `Admissibility Audit - ${escapeHtml(reportForExport.documentTitle || displayFileName || "Report")}`;
       const evidenceIndex = reportForExport.evidenceStrengthIndex || {
         score: null,
@@ -3248,6 +3253,10 @@ export default function DocumentAnalyzerTab() {
             </div>
           ` : ""}
         </div>
+        <section aria-label="Expanded analysis record">
+          <h2>Expanded analysis record</h2>
+          ${renderExpandedReportSections(buildSectionedReport(reportForExport), "professional")}
+        </section>
       `;
     } else {
       title = "Case File Index & Organized Cabinet Repository";
@@ -3355,7 +3364,8 @@ export default function DocumentAnalyzerTab() {
     activeSelectedFile?.analysisStatus === "failed" ||
     analyzerState === "ERROR"
   );
-  const isActivelyAnalyzing = !hasTerminalFailure && Boolean(
+  // A completed selected document must not inherit another job’s global loading flags.
+  const isActivelyAnalyzing = !hasTerminalFailure && activeSelectedFile?.analysisStatus !== "completed" && Boolean(
     activeSelectedFile?.analysisStatus === "analyzing" ||
     isSingleAnalyzing ||
     isRecoveringJob
@@ -4569,7 +4579,7 @@ export default function DocumentAnalyzerTab() {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => printAnalyzer(activeReportMode === "deep" ? "deep" : "quick")}
+                            onClick={() => printAnalyzer(activeReportMode === "deep" ? "deep" : "quick", "professional")}
                             className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold flex items-center gap-1.5 border border-slate-300 cursor-pointer transition-all"
                           >
                             <Download className="w-3.5 h-3.5 text-slate-600" />

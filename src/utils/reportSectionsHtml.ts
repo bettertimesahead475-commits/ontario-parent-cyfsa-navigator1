@@ -76,6 +76,23 @@ function findingHtml(f: ReportFinding, audience: ExportAudience): string {
   return `<div class="finding"><h3>${escapeHtml(f.title)} ${tags}</h3><dl>${answers}</dl>${sources}${pro}</div>`;
 }
 
+/** Expanded findings shared by the standalone export and the branded print views. */
+export function renderExpandedReportSections(contract: ReportContract, audience: ExportAudience): string {
+  return contract.sections
+    .map((s) => {
+      const findings = s.findingIds
+        .map((id) => contract.findings.find((f) => f.id === id))
+        .filter((f): f is ReportFinding => Boolean(f));
+      const body = findings.length
+        ? findings.map((f) => findingHtml(f, audience)).join("")
+        : `<p class="muted">No items to show for this section.</p>`;
+      return `<section id="report-${s.id}"><h2>${s.number}. ${escapeHtml(s.title)} <span class="badge">${escapeHtml(
+        SECTION_STATUS_LABEL[s.status]
+      )}</span></h2><p>${escapeHtml(s.note)}</p>${body}</section>`;
+    })
+    .join("");
+}
+
 export interface ReportSectionsHtmlOptions {
   /** When true, identifying metadata (names, file numbers, dates) is left out of the export. */
   redact?: boolean;
@@ -95,19 +112,6 @@ export function renderReportSectionsHtml(
   const contract: ReportContract = buildSectionedReport(source);
   const toc = contract.sections
     .map((s) => `<li><a href="#report-${s.id}">${s.number}. ${escapeHtml(s.title)}</a></li>`)
-    .join("");
-  const sections = contract.sections
-    .map((s) => {
-      const findings = s.findingIds
-        .map((id) => contract.findings.find((f) => f.id === id))
-        .filter((f): f is ReportFinding => Boolean(f));
-      const body = findings.length
-        ? findings.map((f) => findingHtml(f, audience)).join("")
-        : `<p class="muted">No items to show for this section.</p>`;
-      return `<section id="report-${s.id}"><h2>${s.number}. ${escapeHtml(s.title)} <span class="badge">${escapeHtml(
-        SECTION_STATUS_LABEL[s.status]
-      )}</span></h2><p>${escapeHtml(s.note)}</p>${body}</section>`;
-    })
     .join("");
   const glossary = GLOSSARY.map((g) => `<dt>${escapeHtml(g.term)}</dt><dd>${escapeHtml(g.meaning)}</dd>`).join("");
   const courtRecord = contract.findings.some((f) => f.kind === "COURT_ORDER" || f.kind === "JUDICIAL_ENDORSEMENT");
@@ -137,7 +141,7 @@ ${courtNote}
 <ol>${toc}</ol>
 <h2>Words used in this report</h2>
 <dl>${glossary}</dl>
-${sections}
+${renderExpandedReportSections(contract, audience)}
 <p class="muted">${escapeHtml(LEGAL_INFORMATION_NOTICE)}</p>
 </body>
 </html>`;
