@@ -88,7 +88,8 @@ import { containsTrigger } from "../../shared/glossaryMatch";
 import { ParentReportSection } from "./ParentReportPanel";
 import { EducationalQa } from "./EducationalQa";
 import { CourtPrepWorkspace } from "./CourtPrepWorkspace";
-import { renderReportSectionsHtml } from "../utils/reportSectionsHtml";
+import { buildSectionedReport } from "../../shared/reportSections";
+import { renderExpandedReportSections, renderReportSectionsHtml } from "../utils/reportSectionsHtml";
 import { REDACTED_COPY_NOTICE, redactForExport } from "../../shared/exportRedaction";
 import { isScored, renderForensicReportHtml } from "../utils/forensicPdfRenderer";
 import { evidenceLabel } from "../utils/parentReportView";
@@ -3252,6 +3253,10 @@ export default function DocumentAnalyzerTab() {
             </div>
           ` : ""}
         </div>
+        <section aria-label="Expanded analysis record">
+          <h2>Expanded analysis record</h2>
+          ${renderExpandedReportSections(buildSectionedReport(reportForExport), "professional")}
+        </section>
       `;
     } else {
       title = "Case File Index & Organized Cabinet Repository";
