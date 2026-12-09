@@ -30,7 +30,8 @@ export const E2E_OTHER_UID = "e2e-synthetic-other";
 export const E2E_OTHER_SESSION = "33333333-3333-4333-8333-333333333333";
 
 const ENV: AssessmentEnv & CaseEnv = {
-  ANALYZER_ENABLED: "true", STAGING_SUPABASE_URL: "https://e2e-db.test", STAGING_SUPABASE_SERVICE_ROLE_KEY: "e2e-synthetic",
+  ANALYZER_ENABLED: "true", CASE_ASSESSMENT_BROWSER_ENABLED: "true", CASE_ASSESSMENT_BROWSER_RETENTION_CONFIRMED: "true",
+  STAGING_SUPABASE_URL: "https://e2e-db.test", STAGING_SUPABASE_SERVICE_ROLE_KEY: "e2e-synthetic",
 };
 
 const SEEDED_TEXT = "[Page 1]\nThe applicant states the parent missed visits in March.\n\nNo warrant was produced to the respondent.\n";
@@ -164,6 +165,17 @@ export class E2EBackend {
     const url = new URL(String(input));
     const path = url.pathname.replace("/rest/v1/", "");
     const method = init?.method ?? "GET";
+    const recovery = /^\/storage\/v1\/object\/(?:authenticated\/)?analysis_jobs\/(caseassess_[0-9a-f]{32}\.json)$/.exec(url.pathname);
+    if (recovery) {
+      const key = recovery[1];
+      if (method === "POST") {
+        if (this.objects.has(key) || !(init?.body instanceof Uint8Array)) return new Response(null, { status: 400 });
+        this.objects.set(key, { bytes: init.body, mimeType: "application/octet-stream" });
+        return new Response(null, { status: 201 });
+      }
+      const obj = this.objects.get(key);
+      return new Response(obj?.bytes, { status: obj ? 200 : 404 });
+    }
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const prefer = String((init?.headers as Record<string, string> | undefined)?.Prefer ?? "");
     const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
@@ -300,7 +312,11 @@ export class E2EBackend {
         if (this.modelMode === "down") throw new Error("e2e: model unavailable");
         const first = params?.messages?.[0]?.content;
         const prompt = typeof first === "string" ? first : (first ?? []).map((c) => c.text ?? "").join("\n");
-        const text = this.modelMode === "invalid" ? "not json" : goodAssessment(prompt);
+        const sources = [...prompt.matchAll(/^\[(S[0-9]+)\] (?:synthetic-binder-a|synthetic-binder-b)\.txt,/gm)].map(m => m[1]);
+        const binder = JSON.stringify({ contradictions: [{
+          text: "The fictional accounts disagree about the March visit.", basis: "disputed", sources,
+        }] });
+        const text = this.modelMode === "invalid" ? "not json" : sources.length ? binder : goodAssessment(prompt);
         return { text, model: "e2e-scripted", durationMs: 1 };
       },
     };

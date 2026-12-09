@@ -1,113 +1,110 @@
 /**
- * Case Workspace document path in the browser, at desktop and phone widths: a saved original and its points,
- * download, and two-step delete. The real route handlers answer every /api call (see backend.ts); the signed-in
- * owner is the synthetic E2E stub. Synthetic text only.
+ * Default customer document path at desktop and phone sizes. The analyzer is mocked through the real harness.
+ * Originals and reports are written to browser IndexedDB and no workspace files are sent to the mock server.
  */
-import { mkdirSync } from "node:fs";
-import { expect, test, type Page } from "@playwright/test";
-import { E2EBackend, E2E_MATTER, E2E_SESSION, E2E_UID } from "./backend";
-import { documentKeyFor } from "../src/utils/caseWorkspace/syncClient";
+import { readFileSync } from "node:fs";
+import { expect, test } from "@playwright/test";
+import { E2EBackend, E2E_OTHER_UID, E2E_SESSION, E2E_UID } from "./backend";
 
 const backend = new E2EBackend();
-const TEXT = "Synthetic record for testing. Child A was moved on 5 March 2026 according to the synthetic summary.";
-const FILE = "synthetic-record.txt";
-const VIEWPORTS = [
-  { name: "desktop", width: 1280, height: 900 },
-  { name: "phone", width: 390, height: 844 },
-];
+const TEXT = "Synthetic record for testing. No warrant was produced to the Respondent.";
+const FILE = "synthetic-affidavit.txt";
 
-function call(method: string, path: string, body?: unknown) {
-  return backend.dispatch(new Request(`https://e2e.test${path}`, {
-    method,
-    headers: { authorization: `Bearer e2e:${E2E_UID}`, "content-type": "application/json" },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  }));
-}
-
-/** Uploads one original, then syncs one analysis of the same extracted text through the real sync handler. */
-async function seedCaseWithPoints(): Promise<void> {
-  const up = await call("POST", `/api/workspace/cases/${E2E_MATTER}/documents`, {
-    filename: FILE, mimeType: "text/plain", contentBase64: Buffer.from(TEXT).toString("base64"), extractedText: TEXT,
-  });
-  expect(up.status).toBe(201);
-  const sync = await call("POST", `/api/workspace/cases/${E2E_MATTER}/analysis-sync`, {
-    analysisId: "basic-e2e-1", mode: "basic", documentId: documentKeyFor(TEXT),
-    items: [{
-      kind: "EVENT", title: "5 March 2026", description: "Synthetic event date.", quote: "Child A was moved on 5 March 2026",
-      verification: "VERBATIM_IN_DOCUMENT", date: "5 March 2026", location: { page: 1, paragraph: 1 },
-    }],
-  });
-  expect(sync.status).toBe(200);
-}
-
-async function wireApi(page: Page) {
-  await page.route("**/api/**", async route => {
-    const req = route.request();
-    const reply = await backend.dispatch(new Request(req.url(), {
-      method: req.method(), headers: req.headers(), body: req.postData() ?? undefined,
-    }));
-    await route.fulfill({
-      status: reply.status,
-      headers: Object.fromEntries(reply.headers),
-      body: Buffer.from(await reply.arrayBuffer()),
-    });
-  });
-}
-
-test.beforeEach(async ({ page }) => {
-  backend.reset();
-  // The harness seeds a document with a non-UUID id that the real handlers cannot delete. Start from an empty case.
-  backend.tables.navigator_case_documents = [];
-  await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [`ps_session_token_${E2E_UID}`, E2E_SESSION]);
-  await wireApi(page);
-});
-
-for (const viewport of VIEWPORTS) {
-  test(`${viewport.name}: saved original and its points show without overflow; download and delete work`, async ({ page }, testInfo) => {
+for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "phone", width: 390, height: 844 }]) {
+  test(`${viewport.name}: analyzer files a report locally; refresh reopens it and downloads the original`, async ({ page }) => {
+    backend.reset();
+    backend.tables.navigator_case_documents = [];
+    const privateWrites: string[] = [];
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
-    await seedCaseWithPoints();
+    await page.addInitScript(([key, value]) => localStorage.setItem(key, value), [`ps_session_token_${E2E_UID}`, E2E_SESSION]);
+    await page.route("**/api/**", async route => {
+      const req = route.request();
+      const pathname = new URL(req.url()).pathname;
+      if (req.method() === "POST" && /\/api\/workspace\/cases\/[^/]+\/(documents|analysis-sync|analysis-reports)$/.test(pathname)) {
+        privateWrites.push(pathname);
+      }
+      const reply = await backend.dispatch(new Request(req.url(), {
+        method: req.method(), headers: req.headers(), body: req.postData() ?? undefined,
+      }));
+      await route.fulfill({ status: reply.status, headers: Object.fromEntries(reply.headers), body: Buffer.from(await reply.arrayBuffer()) });
+    });
 
     await page.goto("/case-workspace");
-    const docs = page.getByRole("region", { name: "Saved documents" });
-    await expect(docs).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => page.evaluate(uid => localStorage.getItem("CYFSA_LOCAL_CASE_SELECTED_" + uid), E2E_UID)).toBeTruthy();
+    await page.evaluate(uid => new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open("cyfsa-case-queue", 1);
+      req.onupgradeneeded = () => req.result.createObjectStore("jobs", { keyPath: "key" });
+      req.onerror = () => reject(req.error);
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction("jobs", "readwrite");
+        tx.objectStore("jobs").put({
+          key: uid + "~old-cloud-job", kind: "attachment", status: "pending", attempts: 0, nextAttemptAt: 0,
+          lastError: null, savedAt: null, createdAt: 1, owner: uid,
+          caseId: localStorage.getItem("CYFSA_LOCAL_CASE_SELECTED_" + uid),
+          input: { filename: "legacy-pending-copy.txt", mimeType: "text/plain", originalContent: "Synthetic legacy pending content.", extractedText: "" },
+        });
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => { db.close(); reject(tx.error); };
+      };
+    }), E2E_UID);
+    await page.goto("/document-analyzer");
+    const picker = page.locator('input[type="file"][accept*=".txt"]');
+    await picker.setInputFiles({
+      name: FILE, mimeType: "text/plain", buffer: Buffer.from(TEXT),
+    });
+    // A second independent picker submission is not the same as uploading a single batch.
+    const rapidSecond = viewport.name === "desktop";
+    const secondName = "synthetic-second-record.txt";
+    if (rapidSecond) await picker.setInputFiles({
+      name: secondName, mimeType: "text/plain", buffer: Buffer.from("Synthetic second record, separate selection."),
+    });
+    const analyzedCount = rapidSecond ? 2 : 1;
+    await expect.poll(() => backend.analyzeCalls).toBe(analyzedCount);
+    await expect.poll(() => page.evaluate(async () => {
+      if (!(await indexedDB.databases()).some(db => db.name === "cyfsa-local-case-workspace")) return 0;
+      return await new Promise<number>((resolve, reject) => {
+        const open = indexedDB.open("cyfsa-local-case-workspace", 1);
+        open.onsuccess = () => {
+          const db = open.result;
+          const tx = db.transaction("documents", "readonly");
+          const all = tx.objectStore("documents").getAll();
+          all.onsuccess = () => { resolve(all.result.filter(row => row.reports?.basic).length); db.close(); };
+          all.onerror = () => { reject(all.error); db.close(); };
+        };
+        open.onerror = () => reject(open.error);
+      });
+    })).toBe(analyzedCount);
+
+    await page.goto("/case-workspace");
+    const docs = page.getByRole("region", { name: "Files saved in this browser" });
     await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Key dates and events" })).toBeVisible();
+    if (rapidSecond) await expect(docs.getByText(secondName, { exact: true })).toBeVisible();
+    await expect(docs.getByRole("heading", { name: "Parent Case Binder" })).toBeVisible();
+    await expect(docs.getByText(/Oldest upload first/)).toBeVisible();
+    const findFile = docs.getByRole("searchbox", { name: "Find a file in this binder" });
+    await findFile.fill("not a matching filename");
+    await expect(docs.getByText("No files match that filename.")).toBeVisible();
+    await expect(docs.getByText(FILE, { exact: true })).toHaveCount(0);
+    await findFile.fill("affidavit");
+    await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
+    if (rapidSecond) await expect(docs.getByText(secondName, { exact: true })).toHaveCount(0);
+    await page.reload();
+    await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
+    const docRow = docs.getByRole("listitem").filter({ has: page.getByText(FILE, { exact: true }) });
+    await docRow.getByText("Quick Review", { exact: true }).click();
+    await expect(docRow.getByRole("button", { name: "Download report data" })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 
-    // The floating Educational Case Advisor button sits bottom-right. On phones the document actions must stay
-    // clear of its column, so they never sit under it when the page scrolls.
-    const bubble = await page.locator("#parent-coaching-floating-btn").boundingBox();
-    expect(bubble).not.toBeNull();
-    // On phones the actions take a full row, left-aligned, so they stay clear of the bubble's column.
-    for (const name of viewport.name === "phone" ? ["Download original", "Delete"] : []) {
-      const box = await docs.getByRole("button", { name, exact: true }).boundingBox();
-      expect(box).not.toBeNull();
-      expect(box!.x + box!.width <= bubble!.x || box!.x >= bubble!.x + bubble!.width).toBe(true);
-    }
-
-    // No horizontal scrolling at this width.
-    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
-    expect(overflow).toBeLessThanOrEqual(1);
-
-    mkdirSync("test-results", { recursive: true });
-    await docs.scrollIntoViewIfNeeded();
-    await docs.screenshot({ path: `test-results/case-workspace-saved-${viewport.name}.png` });
-
-    const [download] = await Promise.all([
-      page.waitForEvent("download"),
-      docs.getByRole("button", { name: "Download original" }).click(),
-    ]);
+    const [download] = await Promise.all([page.waitForEvent("download"), docRow.getByRole("button", { name: "Download original" }).click()]);
     expect(download.suggestedFilename()).toBe(FILE);
-
-    // Delete asks first; nothing is removed until the second press.
-    await docs.getByRole("button", { name: "Delete" }).click();
-    await expect(docs.getByRole("button", { name: "Yes, delete" })).toBeVisible();
-    expect(backend.tables.navigator_case_documents.filter(r => !r.deleted_at)).toHaveLength(1);
-    await docs.getByRole("button", { name: "Yes, delete" }).click();
-
-    await expect(page.getByText(/were removed from this case/)).toBeVisible();
-    expect(backend.tables.navigator_case_documents.filter(r => !r.deleted_at)).toHaveLength(0);
-    expect(backend.tables.navigator_case_items).toHaveLength(0);
-    expect([...backend.objects.keys()].filter(k => k.includes(E2E_MATTER))).toHaveLength(0);
-    await expect(page.getByRole("heading", { name: "Key dates and events" })).toHaveCount(0);
+    expect(readFileSync(await download.path(), "utf8")).toBe(TEXT);
+    await page.evaluate(uid => localStorage.setItem("e2e_identity", JSON.stringify({ uid, email: "other.e2e@example.test" })), E2E_OTHER_UID);
+    await page.reload();
+    await expect(docs.getByText("No files saved in this browser for this case yet.", { exact: false })).toBeVisible();
+    await expect(docs.getByText(FILE, { exact: true })).toHaveCount(0);
+    expect(privateWrites).toEqual([]);
+    expect(backend.tables.navigator_case_documents).toHaveLength(0);
+    expect(backend.analyzeCalls).toBe(analyzedCount);
   });
 }

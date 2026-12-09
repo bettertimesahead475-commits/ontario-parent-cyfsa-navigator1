@@ -38,6 +38,7 @@ export const NATIVE_API_ROUTES: Record<string, readonly string[]> = {
   '/api/transcribe': ['POST'],
   '/api/v2/legal-chat': ['ALL'],
   '/api/v2/legal-chat-history': ['ALL'],
+  '/api/v2/legal-chat-document-review': ['ALL'],
   '/api/document-reanalysis': ['ALL'],
   '/api/trust-interac-confirm': ['POST'],
   '/api/workspace/cases': ['GET', 'POST'],
