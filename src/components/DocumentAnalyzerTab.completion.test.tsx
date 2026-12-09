@@ -21,8 +21,6 @@ vi.mock("../utils/api", async () => {
 });
 
 const { default: DocumentAnalyzerTab } = await import("./DocumentAnalyzerTab");
-const { setQueueOwnerProvider } = await import("../utils/caseWorkspace/durableQueue");
-const { listBrowserWorkspaceDocuments, writeLocalSelectedCase } = await import("../utils/caseWorkspace/localWorkspace");
 
 function jsonResponse(status: number, body: unknown) {
   return {
@@ -75,94 +73,6 @@ beforeEach(() => {
   mockApiFetch.mockReset();
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
-});
-
-it("automatically files every batch upload and report in the initially selected case in this browser only", async () => {
-  mockAuth.currentUser = { uid: "synthetic-bulk-owner" };
-  setQueueOwnerProvider(() => mockAuth.currentUser?.uid ?? null);
-  writeLocalSelectedCase("synthetic-bulk-owner", "selected-synthetic-case");
-  try {
-    mockApiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (url === "/api/analyze") {
-        const { textContent } = JSON.parse(String(init?.body));
-        // A change of selection while the first request is in flight must not move this upload.
-        writeLocalSelectedCase("synthetic-bulk-owner", "later-selection");
-        return jsonResponse(200, { ...REPORT, documentTitle: textContent });
-      }
-      return jsonResponse(200, {});
-    });
-    const { container } = render(<DocumentAnalyzerTab />);
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
-    fireEvent.change(input, { target: { files: [
-      new File(["Synthetic note dated March 11."], "first-synthetic.txt", { type: "text/plain" }),
-      new File(["Synthetic note dated April 4."], "second-synthetic.txt", { type: "text/plain" }),
-    ] } });
-    const saved = await waitFor(async () => {
-      const rows = await listBrowserWorkspaceDocuments("synthetic-bulk-owner", "selected-synthetic-case");
-      expect(rows.filter(r => r.reports.basic)).toHaveLength(2);
-      return rows;
-    });
-    expect(analyzeCalls()).toHaveLength(2);
-    expect(saved.map(r => r.filename).sort()).toEqual(["first-synthetic.txt", "second-synthetic.txt"]);
-    expect(saved.every(r => r.originalContent && r.reports.basic)).toBe(true);
-    expect(mockApiFetch.mock.calls.some(([url]) => String(url).startsWith("/api/workspace/cases"))).toBe(false);
-  } finally {
-    setQueueOwnerProvider(() => null);
-  }
-});
-
-it("serializes rapid separate picker selections without duplicate requests and preserves each selected case", async () => {
-  const uid = "synthetic-queued-owner";
-  mockAuth.currentUser = { uid };
-  setQueueOwnerProvider(() => mockAuth.currentUser?.uid ?? null);
-  writeLocalSelectedCase(uid, "first-case");
-  let finishFirst!: (value: ReturnType<typeof jsonResponse>) => void;
-  const first = new Promise<ReturnType<typeof jsonResponse>>(resolve => { finishFirst = resolve; });
-  mockApiFetch.mockImplementation(async (url: string, init?: RequestInit) => {
-    if (url === "/api/analyze") {
-      const payload = JSON.parse(String(init?.body));
-      if (payload.textContent.includes("first")) return first;
-      return jsonResponse(200, { ...REPORT, documentTitle: "Queued second" });
-    }
-    return jsonResponse(200, {});
-  });
-  try {
-    const { container } = render(<DocumentAnalyzerTab />);
-    const input = container.querySelector('input[type="file"]') as HTMLInputElement;
-    const pick = (name: string) => fireEvent.change(input, { target: { files: [new File([`Synthetic ${name} material.`], `${name}.txt`, { type: "text/plain" })] } });
-    pick("first");
-    await waitFor(() => expect(analyzeCalls()).toHaveLength(1));
-    writeLocalSelectedCase(uid, "second-case");
-    pick("second");
-    expect(analyzeCalls()).toHaveLength(1);
-    await act(async () => finishFirst(jsonResponse(200, { ...REPORT, documentTitle: "Queued first" })));
-    await waitFor(async () => {
-      expect((await listBrowserWorkspaceDocuments(uid, "first-case")).map(d => d.reports.basic?.documentTitle)).toEqual(["Queued first"]);
-      expect((await listBrowserWorkspaceDocuments(uid, "second-case")).map(d => d.reports.basic?.documentTitle)).toEqual(["Queued second"]);
-    });
-    expect(analyzeCalls()).toHaveLength(2);
-    const requestIds = analyzeCalls().map(([, init]) => new Headers(init?.headers).get("X-Analysis-Id"));
-    expect(new Set(requestIds).size).toBe(2);
-    expect(mockApiFetch.mock.calls.some(([url]) => String(url).startsWith("/api/workspace/cases"))).toBe(false);
-  } finally { setQueueOwnerProvider(() => null); }
-});
-
-it("discards a waiting picker selection when the signed-in owner changes", async () => {
-  mockAuth.currentUser = { uid: "old-queued-owner" };
-  setQueueOwnerProvider(() => mockAuth.currentUser?.uid ?? null);
-  let finishFirst!: (value: ReturnType<typeof jsonResponse>) => void;
-  const first = new Promise<ReturnType<typeof jsonResponse>>(resolve => { finishFirst = resolve; });
-  mockApiFetch.mockImplementation(async (url: string) => url === "/api/analyze" ? first : jsonResponse(200, {}));
-  try {
-    const view = render(<DocumentAnalyzerTab />);
-    await uploadTextFile(view.container, "first-active.txt");
-    await waitFor(() => expect(analyzeCalls()).toHaveLength(1));
-    await uploadTextFile(view.container, "second-pending.txt");
-    mockAuth.currentUser = { uid: "new-queued-owner" };
-    await act(async () => finishFirst(jsonResponse(200, REPORT)));
-    expect(analyzeCalls()).toHaveLength(1);
-    expect(await listBrowserWorkspaceDocuments("new-queued-owner", null)).toEqual([]);
-  } finally { setQueueOwnerProvider(() => null); }
 });
 
 describe("Document Analyzer Deep Scan recovery", () => {

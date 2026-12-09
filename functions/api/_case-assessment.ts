@@ -10,15 +10,11 @@
  *    finalized on the next request, never regenerated;
  *  - a completed report for the same source set is returned without a new charge.
  *
- * The owner supplies selected, readable Binder files or uses existing server documents, never both implicitly.
+ * Sources come only from live documents of this matter and this account.
  */
 import { verifyFirebaseRequest } from './_auth-check';
-import { CaseError, createRest, resolveActiveAccount, type Rest } from './_parent-cases';
+import { CaseError, createRest, resolveActiveAccount, type CaseEnv, type Rest } from './_parent-cases';
 import { requireOwnedMatter } from './_case-items';
-import {
-  boundedAssessmentBody, browserSources, loadBrowserReport, recoveryKey, saveBrowserReport,
-  type BrowserAssessmentEnv, type BrowserReportPointer,
-} from './_case-assessment-browser';
 import { supabaseObjectStore, type ObjectStore } from './_case-documents';
 import { readVerifiedPaidSession } from './_supabase-paid-session';
 import { reserveVerifiedPaidCredit, type CreditRpc } from './_paid-credit-reservation';
@@ -34,7 +30,7 @@ import {
   validateCaseAssessment, type CaseAssessmentSections,
 } from '../../src/utils/caseWorkspace/caseAssessment';
 
-export type AssessmentEnv = BrowserAssessmentEnv & ModelAdapterEnv & { ANALYZER_ENABLED?: string };
+export type AssessmentEnv = CaseEnv & ModelAdapterEnv & { ANALYZER_ENABLED?: string };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,128}$/;
@@ -95,7 +91,7 @@ interface Row {
   request_id: string | null;
   session_id: string | null;
   reservation_id: string | null;
-  report: StoredReport | BrowserReportPointer | null;
+  report: StoredReport | null;
   updated_at: string;
   attempts?: number | null;
   failure_class?: FailureClass | null;
@@ -152,9 +148,8 @@ async function accountCooldownSeconds(rest: Rest, accountId: string): Promise<nu
 }
 
 /** SHA-256 of the exact source set, so a changed document, page, paragraph or name is a new assessment. */
-export async function packetDigest(packet: SourcePacket, browser = false): Promise<string> {
-  const refs = packet.sources.map(s => [s.documentId, s.document, s.page, s.paragraph, s.text]);
-  const payload = JSON.stringify(browser ? ['binder-v1', refs] : refs);
+export async function packetDigest(packet: SourcePacket): Promise<string> {
+  const payload = JSON.stringify(packet.sources.map(s => [s.documentId, s.document, s.page, s.paragraph, s.text]));
   const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
   return [...new Uint8Array(hash)].map(b => b.toString(16).padStart(2, '0')).join('');
 }
@@ -292,24 +287,15 @@ async function claimAttempt(
   return latest.id;
 }
 
-function views(report: StoredReport, snippetsOnly = false) {
+function views(report: StoredReport) {
   return {
     createdAt: report.createdAt,
     parent: buildParentView(report.sections, report.packet),
-    professional: buildProfessionalView(report.sections, report.packet, snippetsOnly ? 450 : undefined),
+    professional: buildProfessionalView(report.sections, report.packet),
     sourceCount: report.packet.sources.length,
     documentsWithoutText: report.documentsWithoutText,
     unpaginated: report.packet.unpaginated,
   };
-}
-
-async function savedView(
-  report: StoredReport | BrowserReportPointer, request: Request, env: AssessmentEnv,
-  fetcher: typeof fetch, accountId: string, matterId: string,
-) {
-  return 'kind' in report
-    ? loadBrowserReport(env, fetcher, accountId, matterId, recoveryKey(request), report)
-    : views(report);
 }
 
 function stripFence(text: string): string {
@@ -348,7 +334,7 @@ export async function handleRequestCaseAssessment(
       throw new CaseError(403, 'ENTITLEMENT_REQUIRED', 'An assessment needs an active plan.');
     }
 
-    const body = await boundedAssessmentBody(request);
+    const body = await request.json().catch(() => null) as { requestId?: unknown } | null;
     if (!body || typeof body.requestId !== 'string' || !REQUEST_ID.test(body.requestId)) {
       throw new CaseError(400, 'INVALID_REQUEST', 'A request identifier is required.');
     }
@@ -359,36 +345,22 @@ export async function handleRequestCaseAssessment(
     accountId = account.id;
     await requireOwnedMatter(rest, accountId, matterId);
 
-    const browser = 'browserDocuments' in body;
-    const secret = browser ? recoveryKey(request) : null;
-    if (browser && (env.CASE_ASSESSMENT_BROWSER_ENABLED !== 'true' ||
-        env.CASE_ASSESSMENT_BROWSER_RETENTION_CONFIRMED !== 'true')) {
-      throw new CaseError(503, 'BROWSER_ASSESSMENT_DISABLED', 'Assessments using Binder files are not available right now. Nothing was charged.');
-    }
-    if (browser && (body.shareBrowserText !== true || !secret)) {
-      throw new CaseError(400, 'BROWSER_ASSESSMENT_CONSENT_REQUIRED', 'Confirm which Binder files to share. Nothing was charged.');
-    }
-    const { docs, withoutText } = browser
-      ? { docs: browserSources(body.browserDocuments), withoutText: [] }
-      : await loadSources(rest, deps.store || supabaseObjectStore(env, fetcher), accountId, matterId);
+    const store = deps.store || supabaseObjectStore(env, fetcher);
+    const { docs, withoutText } = await loadSources(rest, store, accountId, matterId);
     const packet = buildSourcePacket(docs);
-    const sourceDocumentIds = new Set(packet.sources.map(source => source.documentId));
-    if (!packet.sources.length || (browser && sourceDocumentIds.size !== docs.length)) {
-      throw new CaseError(422, 'NO_SOURCE_TEXT', 'One or more selected files have no readable text. Check the Binder before trying again.');
-    }
-    const digest = await packetDigest(packet, browser);
+    if (packet.sources.length === 0) throw new CaseError(422, 'NO_SOURCE_TEXT', 'Add a document with readable text to the case first.');
+    const digest = await packetDigest(packet);
     const latest = await readRow(rest, accountId, matterId, digest);
 
     // Finished for this exact source set: return it. No new charge.
     if (latest?.status === 'completed' && latest.report) {
-      return reply({ reused: true, ...await savedView(latest.report, request, env, fetcher, accountId, matterId) });
+      return reply({ reused: true, ...views(latest.report) });
     }
     // Saved but not yet settled: settle it. Never regenerate.
     if (latest?.status === 'generated' && latest.report) {
-      const view = await savedView(latest.report, request, env, fetcher, accountId, matterId);
       rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
-      const state = await settleGenerated(rest, accountId, matterId, latest, rpc);
-      return reply({ reused: true, pendingSettlement: state === 'pending', ...view });
+      const state = await settleGenerated(rest, accountId, matterId, latest as { id: string; session_id?: string; request_id?: string }, rpc);
+      return reply({ reused: true, pendingSettlement: state === 'pending', ...views(latest.report) });
     }
     // Another request is working on this now, and its claim has not gone stale.
     if (latest?.status === 'running' && Date.now() - Date.parse(latest.updated_at) < STALE_CLAIM_MS) throw inProgress();
@@ -448,7 +420,7 @@ export async function handleRequestCaseAssessment(
     modelCalled = true;
     try {
       result = await generate({
-        system: prompt.system + (browser ? '\nCover every supplied document: cite at least one source from each, including documents that qualify or contradict another. Use no more than eight citations per point.' : ''),
+        system: prompt.system,
         messages: [{ role: 'user', content: [{ type: 'text', text: prompt.user }] }],
         max_tokens: 8000, timeoutMs: GENERATION_TIMEOUT_MS, retries: 0, allowTruncated: true,
         requestId, stage: 'case_assessment', mode: 'full',
@@ -466,13 +438,6 @@ export async function handleRequestCaseAssessment(
     let sections: CaseAssessmentSections;
     try {
       sections = validateCaseAssessment(JSON.parse(stripFence(result.text)), packet);
-      if (browser) {
-        const points = Object.values(sections).flat();
-        if (points.some(point => point.sources.length > 8)) throw new AssessmentRejected('too-many-citations');
-        const cited = new Set(points.flatMap(point => point.sources));
-        const covered = new Set(packet.sources.filter(source => cited.has(source.id)).map(source => source.documentId));
-        if (covered.size !== docs.length) throw new AssessmentRejected('missing-document');
-      }
     } catch (error) {
       // Anything that goes wrong with the model's answer is a model-output failure, including a validator fault on an
       // odd answer, so it is limited per source set and per account rather than only by the system breaker.
@@ -485,13 +450,10 @@ export async function handleRequestCaseAssessment(
 
     // 5. Save, then settle the credit. A saved report is never regenerated if settlement fails.
     const report: StoredReport = { matterId, createdAt: new Date().toISOString(), sections, packet, documentsWithoutText: withoutText };
-    const view = views(report, browser);
-    const saved = secret ? await saveBrowserReport(env, fetcher, accountId, matterId, secret, view) : report;
-    // The ledger stores only expiry/object metadata for Binder files, never their text or report.
-    await setRow(rest, accountId, rowId, { status: 'generated', report: saved });
+    await setRow(rest, accountId, rowId, { status: 'generated', report });
     generated = true;
     const state = await settleGenerated(rest, accountId, matterId, { id: rowId, session_id: sessionId, request_id: requestId }, rpc);
-    return reply({ reused: false, pendingSettlement: state === 'pending', ...view });
+    return reply({ reused: false, pendingSettlement: state === 'pending', ...views(report) });
   } catch (error) {
     if (claim && rest && !generated) {
       if (reservationId && rpc) {
@@ -531,15 +493,14 @@ export async function handleGetCaseAssessment(
     const rows = await rest('GET',
       `navigator_case_assessments?select=*&matter_id=eq.${matterId}&account_id=eq.${account.id}&status=in.(completed,generated)&order=updated_at.desc&limit=1`);
     if (!Array.isArray(rows)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
-    const row = rows[0] as Row | undefined;
+    const row = rows[0] as (Row & { report?: StoredReport; status: string }) | undefined;
     if (!row?.report) return reply({ report: null });
-    const view = await savedView(row.report, request, env, fetcher, account.id, matterId);
     if (row.status === 'generated') {
       const rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
-      const state = await settleGenerated(rest, account.id, matterId, row, rpc);
-      return reply({ reused: true, pendingSettlement: state !== 'completed', ...view });
+      const state = await settleGenerated(rest, account.id, matterId, row as { id: string; session_id?: string; request_id?: string }, rpc);
+      return reply({ reused: true, pendingSettlement: state !== 'completed', ...views(row.report) });
     }
-    return reply({ reused: true, ...view });
+    return reply({ reused: true, ...views(row.report) });
   } catch (error) {
     return fail(error);
   }

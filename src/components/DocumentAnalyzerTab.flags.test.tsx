@@ -7,8 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 
-const { mockAuth } = vi.hoisted(() => ({ mockAuth: { currentUser: null as { uid: string } | null } }));
-vi.mock("../utils/firebase", () => ({ auth: mockAuth, db: {}, googleProvider: {} }));
+vi.mock("../utils/firebase", () => ({ auth: { currentUser: null }, db: {}, googleProvider: {} }));
 vi.mock("../utils/api", async () => {
   const actual = await vi.importActual<typeof import("../utils/api")>("../utils/api");
   return { ...actual, apiFetch: vi.fn(async () => ({ ok: false, status: 503, headers: { get: () => null }, json: async () => ({}), text: async () => "" })) };
@@ -31,7 +30,6 @@ const REPORT = {
 };
 
 beforeEach(() => {
-  mockAuth.currentUser = null;
   localStorage.clear();
   localStorage.setItem(
     "OPA_DOC_ANALYZER_PROGRESS",
@@ -93,30 +91,4 @@ describe("parent report flag in the analyzer", () => {
     await renderAnalyzer();
     expect(screen.queryByRole("heading", { name: "Parent report" })).toBeNull();
   });
-
-  it.each(["saved-file", "quick-snapshot", "deep-cache"] as const)(
-    "opens a signed-in %s when the transient selected report is null",
-    async source => {
-      vi.stubEnv("VITE_PARENT_REPORT_UI", "true");
-      const uid = "synthetic-report-owner";
-      mockAuth.currentUser = { uid };
-      const baseKey = "OPA_DOC_ANALYZER_PROGRESS";
-      const progress = JSON.parse(localStorage.getItem(baseKey)!);
-      localStorage.removeItem(baseKey);
-      progress.selectedReport = null;
-      progress.organizedFiles[0].analysisReport = source === "saved-file" ? REPORT : null;
-      localStorage.setItem(`${baseKey}_${uid}`, JSON.stringify(progress));
-      if (source === "quick-snapshot") {
-        localStorage.setItem(`OPA_QUICK_REVIEW_SNAPSHOTS_${uid}`, JSON.stringify({ "file-1": REPORT }));
-      }
-      if (source === "deep-cache") {
-        const report = { ...REPORT, timing: { mode: "full", durationMs: 1200 } };
-        localStorage.setItem(`OPA_DEEPSCAN_REPORTS_${uid}`, JSON.stringify({ "file-1": report }));
-      }
-
-      await renderAnalyzer();
-      expect(await screen.findByRole("heading", { name: "Parent report" })).toBeTruthy();
-      expect(screen.getAllByText(REPORT.fileSummary).length).toBeGreaterThan(0);
-    },
-  );
 });

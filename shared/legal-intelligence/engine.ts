@@ -4,7 +4,7 @@
 // from the Python engine with the date patched.
 
 import { classifyDocumentStatements, sanitizeUntrustedText, type ClassifiedFact } from "./evidence";
-import { checkCitations, eligibleSections, searchSections, verifySections, type LegalCitationResult, type SectionRow } from "./retrieval";
+import { checkCitations, searchSections, verifySections, type LegalCitationResult, type SectionRow } from "./retrieval";
 
 export const OperatingMode = {
   ASK_LEGAL_QUESTION: "mode_1_ask_legal_question",
@@ -367,7 +367,7 @@ export function analyze(req: ChatRequest, inputs: ReasoningInputs): ChatResponse
   const retrieved = searchSections(inputs.rows, searchText, eventDate, 5);
   const citations = verifySections(inputs.rows, retrieved, eventDate);
 
-  const { unverified } = checkCitations(`${cleanQuery} ${cleanDoc}`, eligibleSections(inputs.rows, eventDate), inputs.authorityCitations);
+  const { unverified } = checkCitations(`${cleanQuery} ${cleanDoc}`, inputs.rows, inputs.authorityCitations);
 
   let evidence = classifyDocumentStatements(cleanDoc, "User/Case Document");
   if (evidence.length === 0 && Array.from(cleanQuery).length > 80) {
@@ -375,12 +375,9 @@ export function analyze(req: ChatRequest, inputs: ReasoningInputs): ChatResponse
   }
 
   const missing: string[] = [];
-  if (eventDate && citations.length === 0) missing.push("Historical applicability could not be verified from the available sources for the supplied date.");
   if (!eventDate) {
     missing.push(
-      inputs.rows.some(row => row.provenance)
-        ? "Exact event date not provided; using the most recent reviewed Ontario sources. Check for later amendments."
-        : "Exact event date not provided; defaulting to current Ontario law (2026). Provide pre-2018 dates if historical CFSA applies.",
+      "Exact event date not provided; defaulting to current Ontario law (2026). Provide pre-2018 dates if historical CFSA applies.",
     );
   }
   const counselModes: OperatingMode[] = [
@@ -406,7 +403,6 @@ export function analyze(req: ChatRequest, inputs: ReasoningInputs): ChatResponse
       title: c.title,
       effective_date: c.effective_date,
       historical_note: c.historical_note,
-      ...(c.source_provenance ? { source_provenance: c.source_provenance } : {}),
       source_url: c.source_url,
     })),
   };

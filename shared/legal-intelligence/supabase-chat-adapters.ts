@@ -73,14 +73,6 @@ export function createSupabaseChatbotStore(rest: RestCall): ChatbotStore {
       return rows.length === 1 ? sessionFrom(rows[0]) : null;
     },
 
-    async getLatestGeneralAssistantContent(sessionId, userId) {
-      if (!UUID.test(sessionId) || !userId) return null;
-      const rows = requireRows(await rest('GET',
-        `chatbot_messages?select=role,content&session_id=eq.${encodeURIComponent(sessionId)}&user_id=eq.${encodeURIComponent(userId)}&order=created_at.desc,id.desc&limit=1`));
-      const row = rows[0];
-      return row?.role === 'assistant' && typeof row.content === 'string' ? row.content : null;
-    },
-
     async createSession({ userId, caseId, title }) {
       const rows = requireRows(
         await rest('POST', 'chatbot_sessions?select=id,user_id,case_id', [{ user_id: userId, case_id: caseId, title }], 'return=representation'),

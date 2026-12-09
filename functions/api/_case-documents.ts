@@ -46,13 +46,13 @@ export function supabaseObjectStore(env: CaseEnv, fetcher: typeof fetch): Object
   return {
     async put(objectKey, bytes, mimeType) {
       const res = await fetcher(url(objectKey), {
-        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000),
+        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
         headers: { ...headers, 'Content-Type': mimeType, 'x-upsert': 'false' }, body: bytes,
       });
       if (!res.ok) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');
     },
     async get(objectKey) {
-      const res = await fetcher(url(objectKey), { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(20000), headers });
+      const res = await fetcher(url(objectKey), { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000), headers });
       if (res.status === 404) return null;
       if (!res.ok) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');
       return res;
@@ -60,7 +60,7 @@ export function supabaseObjectStore(env: CaseEnv, fetcher: typeof fetch): Object
     async remove(keys) {
       if (keys.length === 0) return;
       const res = await fetcher(`${base.replace(/\/$/, '')}/storage/v1/object/${CASE_DOCUMENT_BUCKET}`, {
-        method: 'DELETE', redirect: 'manual', signal: AbortSignal.timeout(20000),
+        method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(20000),
         headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: keys }),
       });
       if (!res.ok) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');

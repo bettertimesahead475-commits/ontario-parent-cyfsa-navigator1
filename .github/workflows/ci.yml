@@ -111,8 +111,3 @@ jobs:
 
       - name: Customer-journey browser harness (synthetic data, mocked AI)
         run: npm run test:e2e
-
-      - name: Binder Final Case Assessment (synthetic data, mocked AI)
-        env:
-          VITE_CASE_ASSESSMENT_BROWSER_ENABLED: 'true'
-        run: npm run test:e2e -- e2e/binder-final-assessment.spec.ts

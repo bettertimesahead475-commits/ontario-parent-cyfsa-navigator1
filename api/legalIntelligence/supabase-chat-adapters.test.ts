@@ -39,19 +39,6 @@ describe('createSupabaseChatbotStore', () => {
     await expect(createSupabaseChatbotStore(rest).getSession(SESSION)).rejects.toThrow('UNEXPECTED_DATABASE_RESPONSE');
   });
 
-  it('reads only the latest message for the verified user and does not reuse context after an interrupted turn', async () => {
-    const { rest, calls } = fakeRest([
-      [{ role: 'assistant', content: '{"reviewed_general":{"version":1,"topic":"88"}}' }],
-      [{ role: 'user', content: 'private text never used as a topic' }],
-    ]);
-    const store = createSupabaseChatbotStore(rest);
-    expect(await store.getLatestGeneralAssistantContent!(SESSION, 'uid+owner')).toContain('"topic":"88"');
-    expect(await store.getLatestGeneralAssistantContent!(SESSION, 'uid+owner')).toBeNull();
-    expect(await store.getLatestGeneralAssistantContent!('unknown', 'uid+owner')).toBeNull();
-    expect(calls).toHaveLength(2);
-    expect(calls[0].path).toBe(`chatbot_messages?select=role,content&session_id=eq.${SESSION}&user_id=eq.uid%2Bowner&order=created_at.desc,id.desc&limit=1`);
-  });
-
   it('creates a session with a representation return and the verified user id', async () => {
     const { rest, calls } = fakeRest([[{ id: SESSION, user_id: 'uid-a', case_id: null }]]);
     const s = await createSupabaseChatbotStore(rest).createSession({ userId: 'uid-a', caseId: null, title: 'Hi' });

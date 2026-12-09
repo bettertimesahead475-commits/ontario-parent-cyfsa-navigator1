@@ -33,19 +33,6 @@ describe('owner scoping (shared chat history)', () => {
     expect(await getSessionWithMessages(rest, 'uid-other', SESSION)).toBeNull();
   });
 
-  it('drops professional-only fields from an older stored assistant turn', async () => {
-    const { rest } = fakeRest({
-      'chatbot_sessions?select=id,title': [{ id: SESSION, title: 'Saved' }],
-      'chatbot_messages?select=': [{ id: 'm', role: 'assistant', content: JSON.stringify({
-        analysis: { parent_friendly_view: { key_points: ['Public summary'] }, professional_legal_view: { private: 'withhold' } },
-      }) }],
-    });
-    const found = await getSessionWithMessages(rest, 'uid-owner', SESSION);
-    expect(found?.messages[0].content).toContain('Public summary');
-    expect(found?.messages[0].content).not.toContain('professional_legal_view');
-    expect(found?.messages[0].content).not.toContain('withhold');
-  });
-
   it('returns null for a malformed session id without querying', async () => {
     const { rest, calls } = fakeRest();
     expect(await getSessionWithMessages(rest, 'uid-owner', 'not-a-uuid')).toBeNull();

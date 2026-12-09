@@ -85,9 +85,7 @@ export function createRest(env: CaseEnv, fetcher: typeof fetch) {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      // Workers reject redirect:'error' on this upstream. Manual never follows a redirect,
-      // and non-2xx responses below are still rejected without forwarding any credentials.
-      redirect: 'manual',
+      redirect: 'error',
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');

@@ -13,7 +13,7 @@ jobs:
     environment: cloudflare-staging
     timeout-minutes: 25
     env:
-      VITE_STAGING_FIREBASE_CONFIG: ${{ vars.VITE_STAGING_FIREBASE_CONFIG || secrets.VITE_STAGING_FIREBASE_CONFIG }}
+      STAGING_FIREBASE_CONFIG_INPUT: ${{ vars.VITE_STAGING_FIREBASE_CONFIG || secrets.VITE_STAGING_FIREBASE_CONFIG }}
       VITE_LEGAL_CHAT_ENABLED: ${{ vars.VITE_LEGAL_CHAT_ENABLED }}
     steps:
       - uses: actions/checkout@v4
@@ -33,7 +33,7 @@ jobs:
             return response.text();
           }
           try {
-            let raw = process.env.VITE_STAGING_FIREBASE_CONFIG;
+            let raw = process.env.STAGING_FIREBASE_CONFIG_INPUT;
             if (!raw) {
               const html = await read('/');
               const path = html.match(/src="(\/assets\/index-[\w-]+\.js)"/)?.[1];
@@ -49,7 +49,7 @@ jobs:
             const config = { apiKey: c.apiKey, appId: c.appId, projectId: c.projectId, authDomain: c.authDomain };
             if (c.storageBucket === project + '.firebasestorage.app') config.storageBucket = c.storageBucket;
             if (/^\d+$/.test(c.messagingSenderId)) config.messagingSenderId = c.messagingSenderId;
-            appendFileSync(process.env.GITHUB_ENV, 'VITE_STAGING_FIREBASE_CONFIG=' + JSON.stringify(config) + '\n');
+            appendFileSync(process.env.GITHUB_ENV, 'QA_FIREBASE_BUILD_CONFIG=' + JSON.stringify(config) + '\n');
             console.log('Validated isolated Firebase web configuration for ' + project);
           } catch {
             console.error('Could not validate the isolated Firebase web configuration.');
@@ -68,6 +68,8 @@ jobs:
       - run: npx --no-install playwright install chromium
       - run: npm run test:e2e
       - name: Build static assets and Pages Functions
+        env:
+          VITE_STAGING_FIREBASE_CONFIG: ${{ env.QA_FIREBASE_BUILD_CONFIG }}
         run: |
           npx --no-install vite build
           node scripts/prerender.mjs
@@ -77,6 +79,23 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: '6dea4d69ac820b3b1736b302971190df'
         run: |
+          node --input-type=module <<'JS'
+          const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + account + '/pages/projects/cyfsa-navigator-staging', { headers: { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN } });
+          if (!response.ok) throw new Error('Could not verify Cloudflare isolated QA project');
+          const { result } = await response.json();
+          const config = result?.deployment_configs?.production;
+          if (!result?.domains?.includes('cyfsa-navigator-staging.pages.dev') ||
+              result.domains.includes('cyfsanavigator.com') ||
+              result.production_branch !== 'migration/cloudflare-staging-20261029' ||
+              config?.queue_producers?.ANALYZER_JOBS_QUEUE?.name !== 'cyfsa-isolated-staging-analyzer-jobs' ||
+              config?.env_vars?.FIREBASE_PROJECT_ID?.value !== 'cyfsa-navigator-e2e-20261108' ||
+              new URL(config?.env_vars?.STAGING_SUPABASE_URL?.value || 'https://unconfigured.invalid').hostname !== 'ebdnxzcvcyogjaiqydkt.supabase.co' ||
+              config?.services?.ANALYZER_PROVIDER_EXECUTOR) {
+            throw new Error('Cloudflare Pages QA runtime isolation could not be verified');
+          }
+          console.log('Cloudflare Pages QA runtime isolation verified');
+          JS
           release_directory="$(mktemp -d)"
           cp -a dist/. "$release_directory"
           cd "$release_directory"

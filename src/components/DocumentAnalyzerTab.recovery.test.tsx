@@ -8,15 +8,14 @@ import React from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 
-const { mockApiFetch, mockPoll, mockSignIn, mockAuth } = vi.hoisted(() => ({
+const { mockApiFetch, mockPoll, mockSignIn } = vi.hoisted(() => ({
   mockApiFetch: vi.fn(),
   mockPoll: vi.fn(),
   mockSignIn: vi.fn(),
-  mockAuth: { currentUser: null as { uid: string } | null },
 }));
 
 vi.mock("../utils/firebase", () => ({
-  auth: mockAuth,
+  auth: { currentUser: null },
   db: {},
   googleProvider: {},
   signInMinimal: mockSignIn,
@@ -28,9 +27,6 @@ vi.mock("../utils/api", async () => {
 
 const { default: DocumentAnalyzerTab } = await import("./DocumentAnalyzerTab");
 const { ApiResponseError } = await import("../utils/api");
-const { setQueueOwnerProvider } = await import("../utils/caseWorkspace/durableQueue");
-const { saveAnalysisRecoveryTarget, verifiedDocumentKey } = await import("../utils/caseWorkspace/analysisRecoveryTarget");
-const { listBrowserWorkspaceDocuments, localDocumentIdentity, writeLocalSelectedCase } = await import("../utils/caseWorkspace/localWorkspace");
 
 const JOB = "req_1700000000000_abcd1234";
 const POINTER = "OPA_ACTIVE_ANALYZER_JOB_ID";
@@ -68,7 +64,6 @@ async function renderWithSavedJob(pollOutcome: () => Promise<unknown>) {
 }
 
 beforeEach(() => {
-  mockAuth.currentUser = null;
   localStorage.clear();
   mockApiFetch.mockReset();
   mockPoll.mockReset();
@@ -78,46 +73,8 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 afterEach(() => {
-  setQueueOwnerProvider(() => null);
   cleanup();
   vi.restoreAllMocks();
-});
-
-it("files a resumed report only against its matching analyzed document and starting case", async () => {
-  const uid = "synthetic-recovery-account";
-  const progressKey = `OPA_DOC_ANALYZER_PROGRESS_${uid}`;
-  const content = "Synthetic evidence linked to this job.";
-  mockAuth.currentUser = { uid };
-  setQueueOwnerProvider(() => mockAuth.currentUser?.uid ?? null);
-  writeLocalSelectedCase(uid, "different-current-case");
-  const file = (id: string, analysisId: string, fileContent: string) => ({
-    id, analysisId, content: fileContent, name: id + ".txt", mimeType: "text/plain",
-    category: "Court Filings", uploadedAt: "Today", analysisStatus: "analyzing",
-  });
-  localStorage.setItem(progressKey, JSON.stringify({
-    organizedFiles: [file("right-file", JOB, content), file("other-file", "different-job", "Unrelated document.")],
-    selectedFileId: "other-file",
-  }));
-  saveAnalysisRecoveryTarget({
-    owner: uid, caseId: "original-case", jobId: JOB, fileId: "right-file", mode: "basic", documentId: verifiedDocumentKey(content),
-    localDocumentId: localDocumentIdentity({ filename: "right-file.txt", mimeType: "text/plain", originalContent: content }),
-  });
-  mockApiFetch.mockImplementation(async () => jsonResponse(200, {}));
-  await renderWithSavedJob(async () => ({ status: "completed", report: { documentTitle: "Resumed synthetic report", fileSummary: "Summary.", redFlags: [] } }));
-  const docs = await waitFor(async () => {
-    const rows = await listBrowserWorkspaceDocuments(uid, "original-case");
-    expect(rows.find(r => r.reports.basic)).toBeDefined();
-    return rows;
-  });
-  expect(docs[0].filename).toBe("right-file.txt");
-  expect(docs[0].originalContent).toBe(content);
-  expect(mockApiFetch.mock.calls.some(([url]) => String(url).startsWith("/api/workspace/cases"))).toBe(false);
-  await waitFor(() => {
-    const saved = JSON.parse(localStorage.getItem(progressKey) || "{}").organizedFiles;
-    expect(saved.map((f: { analysisStatus: string }) => f.analysisStatus)).toEqual(["completed", "analyzing"]);
-  });
-  expect(analyzeCalls()).toHaveLength(0);
-  expect(localStorage.getItem(POINTER)).toBeNull();
 });
 
 describe("saved analysis after a sign-in problem", () => {

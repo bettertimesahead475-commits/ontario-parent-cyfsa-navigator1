@@ -58,15 +58,8 @@ describe("legal intelligence retrieval: lookup and citations", () => {
     }
   });
 
-  it("agrees with reviewed golden citations while rejecting an invented subsection", () => {
+  it("verifies and flags citations the same way Python does", () => {
     for (const c of fixture.citations) {
-      if (c.text.includes("CYFSA s. 88(1)")) {
-        expect(checkCitations(c.text, fixture.rows, fixture.authority_citations)).toEqual({
-          verified: [],
-          unverified: ["CYFSA s. 88(1) [UNVERIFIED — not in current verified corpus]"],
-        });
-        continue;
-      }
       expect(checkCitations(c.text, fixture.rows, fixture.authority_citations), c.text).toEqual({
         verified: c.verified,
         unverified: c.unverified,

@@ -2,8 +2,6 @@
  * Complete customer journey through the real UI, in one serial run that shares one in-memory backend. Only the
  * external edges are replaced (see backend.ts): Firebase identity (stub), the database and object store (in-memory),
  * the paid-session lookup (synthetic), and the AI (mocked reports). Synthetic documents only (e2e/fixtures).
- * This legacy backend journey opts into the dev-only cloud filing fixture. The customer default browser-local
- * upload and restoration path is covered separately in case-workspace.spec.ts.
  */
 import { expect, test, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
@@ -36,7 +34,6 @@ async function startTab(page: Page, opts: { signedOut?: boolean; identity?: stri
   await page.addInitScript(([signedOut, identity, key, value]) => {
     if (sessionStorage.getItem("e2e_seeded")) return;
     sessionStorage.setItem("e2e_seeded", "1");
-    localStorage.setItem("e2e_legacy_workspace_fixture", "1");
     if (identity) localStorage.setItem("e2e_identity", identity);
     if (signedOut) localStorage.setItem("e2e_signed_out", "1");
     localStorage.setItem(key, value);
@@ -72,11 +69,9 @@ test.describe.serial("customer journey", () => {
     await page.locator('input[type="file"][accept*=".txt"]').setInputFiles(AFFIDAVIT);
     await expect(page.getByText("synthetic-affidavit.txt").first()).toBeVisible({ timeout: 30_000 });
     await expect.poll(() => backend.analyzeCalls, { timeout: 60_000 }).toBeGreaterThan(0);
-    await expect.poll(
-      () => backend.tables.navigator_case_documents.find(d => d.filename === "synthetic-affidavit.txt")?.matter_id,
-      { timeout: 60_000 },
-    ).toBe(matterId(CASE_TITLE));
+    await expect.poll(() => backend.tables.navigator_case_documents.length, { timeout: 60_000 }).toBeGreaterThan(0);
     await expect.poll(() => backend.tables.navigator_case_items.length, { timeout: 60_000 }).toBeGreaterThan(0);
+    expect(backend.tables.navigator_case_documents.find(d => d.filename === "synthetic-affidavit.txt")?.matter_id).toBe(matterId(CASE_TITLE));
   });
 
   test("the workspace populates from the attached analysis", async ({ page }) => {

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import LegalChatPanel, { CHAT_MODES } from "./LegalChatPanel";
 import * as apiModule from "../utils/api";
 import { MODE_LABELS, OperatingMode } from "../../shared/legal-intelligence/engine";
@@ -51,78 +51,7 @@ describe("LegalChatPanel", () => {
   beforeEach(() => {
     vi.mocked(apiModule.apiFetch).mockReset();
   });
-  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
-
-  it("keeps the composer after the transcript and supports explicit keyboard send", async () => {
-    routeApi(answer());
-    render(<LegalChatPanel />);
-    const transcript = screen.getByRole("region", { name: "Conversation" });
-    const composer = screen.getByRole("form", { name: "Ask a question" });
-    expect(transcript.compareDocumentPosition(composer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    const input = screen.getByRole("textbox", { name: "Your question" });
-    fireEvent.change(input, { target: { value: "A question" } });
-    fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
-    fireEvent.keyDown(input, { key: "Enter", isComposing: true });
-    expect(chatCalls()).toHaveLength(0);
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(await screen.findByText("Detailed written answer.")).toBeTruthy();
-    expect(chatCalls()).toHaveLength(1);
-  });
-
-  it("dictates only on opt-in, appends final speech to an editable draft, and requests no answer until sent", async () => {
-    let current: { onresult?: (event: unknown) => void; onerror?: (event: { error: string }) => void } = {};
-    const start = vi.fn();
-    const stop = vi.fn();
-    const abort = vi.fn();
-    class FakeSpeechRecognition {
-      constructor() { current = this; }
-      onresult?: (event: unknown) => void;
-      onerror?: (event: { error: string }) => void;
-      onstart?: () => void;
-      onend?: () => void;
-      start() { start(); this.onstart?.(); }
-      stop() { stop(); this.onend?.(); }
-      abort() { abort(); }
-    }
-    vi.stubGlobal("SpeechRecognition", FakeSpeechRecognition);
-    routeApi(answer());
-    const { unmount } = render(<LegalChatPanel />);
-    const input = screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement;
-    fireEvent.change(input, { target: { value: "Existing draft" } });
-    expect(start).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
-    expect(start).toHaveBeenCalledTimes(1);
-    expect(screen.getByText("Listening…")).toBeTruthy();
-    act(() => current.onresult?.({ resultIndex: 0, results: [
-      { 0: { transcript: "interim noise" }, isFinal: false },
-      { 0: { transcript: "spoken question?" }, isFinal: true },
-    ] }));
-    expect(input.value).toBe("Existing draft spoken question?");
-    expect(chatCalls()).toHaveLength(0);
-    expect((screen.getByRole("button", { name: /^ask$/i }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
-    expect(stop).toHaveBeenCalledOnce();
-    fireEvent.change(input, { target: { value: "Edited question?" } });
-    fireEvent.click(screen.getByRole("button", { name: /^ask$/i }));
-    await screen.findByText("Detailed written answer.");
-    expect(JSON.parse(String(chatCalls()[0][1]?.body)).query).toBe("Edited question?");
-    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
-    act(() => current.onerror?.({ error: "not-allowed" }));
-    expect(screen.getByText(/microphone permission wasn’t granted/i)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Start dictation" }));
-    unmount();
-    expect(abort).toHaveBeenCalledTimes(2);
-  });
-
-  it("keeps the typed composer available when browser dictation is unsupported", () => {
-    vi.stubGlobal("SpeechRecognition", undefined);
-    vi.stubGlobal("webkitSpeechRecognition", undefined);
-    routeApi(answer());
-    render(<LegalChatPanel />);
-    expect(screen.getByText("Dictation unavailable in this browser.")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Start dictation" })).toBeNull();
-    expect((screen.getByRole("textbox", { name: "Your question" }) as HTMLTextAreaElement).disabled).toBe(false);
-  });
+  afterEach(() => cleanup());
 
   it("uses the same mode values and labels as the server engine", () => {
     expect(CHAT_MODES.map((m) => m.value)).toEqual(Object.values(OperatingMode));
@@ -152,8 +81,6 @@ describe("LegalChatPanel", () => {
     await screen.findByText("Detailed written answer.");
     ask("Follow-up");
     await waitFor(() => expect(chatCalls().length).toBe(2));
-    expect(screen.getByText("First question")).toBeTruthy();
-    expect(screen.getByText("Follow-up")).toBeTruthy();
     expect(JSON.parse(String(chatCalls()[1][1]?.body)).session_id).toBe(SESSION);
     fireEvent.click(screen.getByRole("button", { name: /new conversation/i }));
     ask("Fresh start");
@@ -220,10 +147,6 @@ describe("LegalChatPanel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "CAS visit" }));
     expect(await screen.findByText("A stored answer.")).toBeTruthy();
     expect(screen.getByText(/saved transcript/i)).toBeTruthy();
-    ask("A new question on the same saved conversation");
-    await waitFor(() => expect(chatCalls()).toHaveLength(1));
-    expect(JSON.parse(String(chatCalls()[0][1]?.body))).toMatchObject({ session_id: SESSION, query: "A new question on the same saved conversation" });
-    expect(screen.getByText("A stored answer.")).toBeTruthy();
   });
 
   it("renames a conversation through the owner route and reloads the list", async () => {

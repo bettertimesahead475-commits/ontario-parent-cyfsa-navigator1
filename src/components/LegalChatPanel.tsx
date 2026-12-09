@@ -7,10 +7,9 @@
  * decision. Each answer shows its verified citations, the authorities that could not be verified, and what is missing.
  */
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { AlertTriangle, Loader2, XCircle } from "lucide-react";
+import { AlertTriangle, Loader2, Send, XCircle } from "lucide-react";
 import { apiFetch } from "../utils/api";
 import LegalChatHistory, { type HistorySession } from "./LegalChatHistory";
-import LegalChatComposer, { appendLegalDictation, MAX_LEGAL_CHAT_CHARS } from "./LegalChatComposer";
 
 // Mirrors OperatingMode and MODE_LABELS in shared/legal-intelligence/engine.ts. Kept local so the chat screen does not
 // pull the server engine into the browser bundle. A test checks these values against the engine.
@@ -24,12 +23,13 @@ export const CHAT_MODES: Array<{ value: string; label: string }> = [
   { value: "mode_7_explain_documents", label: "Explain my documents" },
 ];
 
+const MAX_QUERY_CHARS = 4000;
+
 interface Citation {
   section_number: string;
   authority_name: string;
   title: string;
   source_url: string;
-  verified?: boolean;
 }
 
 interface ChatAnalysis {
@@ -65,7 +65,6 @@ const ERROR_MESSAGES: Record<string, string> = {
   NOT_FOUND: "This assistant is not available right now.",
   SIGN_IN_REQUIRED: "Please sign in to use the assistant.",
   INVALID_REQUEST: "Your question could not be sent. Check it and try again.",
-  GENERAL_QUESTIONS_ONLY: "This version answers general questions only. Keep case documents in your workspace.",
   CASE_SOURCE_UNAVAILABLE: "Your case documents could not be loaded. Try again in a moment.",
   CHATBOT_STORE_NOT_CONFIGURED: "The assistant is not set up yet.",
   CHATBOT_STORE_UNAVAILABLE: "The assistant could not save this conversation. Try again in a moment.",
@@ -78,23 +77,19 @@ const FALLBACK_ERROR = "Something went wrong. Please try again.";
 
 type Phase =
   | { kind: "idle" }
-  | { kind: "loading"; question: string }
-  | { kind: "error"; message: string; question: string };
+  | { kind: "loading" }
+  | { kind: "answered"; response: ChatResponse; question: string }
+  | { kind: "error"; message: string; question: string }
+  | { kind: "transcript"; title: string | null; messages: StoredMessage[] };
 
 interface StoredMessage { id: string; role: string; mode: string | null; content: string; createdAt: string }
 
 export default function LegalChatPanel() {
-  const reviewedStarter = import.meta.env.VITE_LEGAL_CHAT_REVIEWED_STARTER === "true";
   const [mode, setMode] = useState<string>(CHAT_MODES[0].value);
   const [query, setQuery] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
   const controllerRef = useRef<AbortController | null>(null);
-  const historyRequest = useRef<AbortController | null>(null);
-  const transcriptRef = useRef<HTMLDivElement>(null);
-  const [saved, setSaved] = useState<{ title: string | null; messages: StoredMessage[] } | null>(null);
-  const [turns, setTurns] = useState<Array<{ response: ChatResponse; question: string }>>([]);
-  const [composerEpoch, setComposerEpoch] = useState(0);
   const [caseId, setCaseId] = useState<string>("");
   const [professional, setProfessional] = useState(false);
   const [cases, setCases] = useState<Array<{ id: string; title: string }>>([]);
@@ -118,7 +113,6 @@ export default function LegalChatPanel() {
 
   useEffect(() => {
     void loadSessions();
-    if (reviewedStarter) return;
     void (async () => {
       try {
         const res = await apiFetch("/api/workspace/cases");
@@ -132,56 +126,28 @@ export default function LegalChatPanel() {
     })();
   }, []);
 
-  useEffect(() => () => {
+  const chooseCase = (value: string) => {
+    // A conversation belongs to one case, so changing the case starts a new conversation.
     controllerRef.current?.abort();
-    historyRequest.current?.abort();
-  }, []);
-
-  useEffect(() => {
-    if (transcriptRef.current) transcriptRef.current.scrollTop = transcriptRef.current.scrollHeight;
-  }, [phase, saved, turns]);
-
-  const clearConversation = () => {
-    controllerRef.current?.abort();
-    controllerRef.current = null;
-    historyRequest.current?.abort();
-    historyRequest.current = null;
-    setQuery("");
-    setComposerEpoch(epoch => epoch + 1);
+    setCaseId(value);
+    // Professional view needs a case, so clearing the case turns it off.
+    if (!value) setProfessional(false);
     setSessionId(null);
-    setSaved(null);
-    setTurns([]);
     setPhase({ kind: "idle" });
   };
 
-  const chooseCase = (value: string) => {
-    clearConversation();
-    setCaseId(value);
-    setProfessional(false);
-  };
-
   const openSession = async (id: string) => {
-    if (id === sessionId) return;
-    historyRequest.current?.abort();
-    const controller = new AbortController();
-    historyRequest.current = controller;
     try {
-      const res = await apiFetch(`/api/v2/legal-chat-history?session=${encodeURIComponent(id)}`, { signal: controller.signal });
+      const res = await apiFetch(`/api/v2/legal-chat-history?session=${encodeURIComponent(id)}`);
       const body = await res.json().catch(() => null);
-      if (controller.signal.aborted) return;
       if (res.ok && body?.session && Array.isArray(body.messages)) {
-        clearConversation();
-        setCaseId(typeof body.session.caseId === "string" ? body.session.caseId : "");
-        setProfessional(false);
         setSessionId(id);
-        setSaved({ title: body.session.title ?? null, messages: body.messages });
+        setPhase({ kind: "transcript", title: body.session.title ?? null, messages: body.messages });
         return;
       }
       setHistoryError("That conversation could not be opened.");
     } catch {
-      if (!controller.signal.aborted) setHistoryError("That conversation could not be opened.");
-    } finally {
-      if (historyRequest.current === controller) historyRequest.current = null;
+      setHistoryError("That conversation could not be opened.");
     }
   };
 
@@ -195,7 +161,10 @@ export default function LegalChatPanel() {
 
   const deleteSession = async (id: string) => {
     const res = await apiFetch(`/api/v2/legal-chat-history?session=${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (id === sessionId && res.ok) clearConversation();
+    if (id === sessionId && res.ok) {
+      setSessionId(null);
+      setPhase({ kind: "idle" });
+    }
     await loadSessions();
     if (!res.ok) setHistoryError("The conversation could not be deleted.");
   };
@@ -204,33 +173,34 @@ export default function LegalChatPanel() {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    setPhase({ kind: "loading", question });
+    setPhase({ kind: "loading" });
     try {
       const res = await apiFetch("/api/v2/legal-chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           query: question,
-          ...(reviewedStarter ? {} : { mode }),
+          mode,
           ...(session ? { session_id: session } : {}),
-          ...(!reviewedStarter && caseId ? { case_id: caseId } : {}),
-          ...(!reviewedStarter && caseId && professional ? { audience: "professional" } : {}),
+          ...(caseId ? { case_id: caseId } : {}),
+          ...(caseId && professional ? { audience: "professional" } : {}),
         }),
         signal: controller.signal,
       });
       const body = await res.json().catch(() => null);
-      if (controllerRef.current !== controller || controller.signal.aborted) return;
       if (res.ok && body && typeof body.session_id === "string" && body.analysis) {
         setSessionId(body.session_id);
-        setTurns(previous => [...previous, { response: body as ChatResponse, question }]);
-        setPhase({ kind: "idle" });
+        setPhase({ kind: "answered", response: body as ChatResponse, question });
         void loadSessions();
         return;
       }
       const code = typeof body?.error === "string" ? body.error : "";
       setPhase({ kind: "error", message: ERROR_MESSAGES[code] ?? FALLBACK_ERROR, question });
     } catch (error) {
-      if (controllerRef.current !== controller || (error as { name?: string })?.name === "AbortError") return;
+      if ((error as { name?: string })?.name === "AbortError") {
+        setPhase({ kind: "idle" });
+        return;
+      }
       setPhase({ kind: "error", message: FALLBACK_ERROR, question });
     } finally {
       if (controllerRef.current === controller) controllerRef.current = null;
@@ -240,28 +210,27 @@ export default function LegalChatPanel() {
   const submit = (event: FormEvent) => {
     event.preventDefault();
     const question = query.trim();
-    if (!question || Array.from(question).length > MAX_LEGAL_CHAT_CHARS || controllerRef.current) return;
+    if (!question || phase.kind === "loading") return;
     void send(question, sessionId);
     setQuery("");
   };
 
-  const cancel = () => {
-    const question = phase.kind === "loading" ? phase.question : "";
+  const cancel = () => controllerRef.current?.abort();
+
+  const newConversation = () => {
     controllerRef.current?.abort();
-    controllerRef.current = null;
-    setQuery(draft => draft || question);
+    setSessionId(null);
     setPhase({ kind: "idle" });
   };
 
-  const busy = phase.kind === "loading";
-  const hasMessages = Boolean(saved || turns.length || phase.kind !== "idle");
+  const remaining = MAX_QUERY_CHARS - Array.from(query).length;
 
   return (
-    <section className="mx-auto flex min-h-[calc(100dvh-8rem)] w-full max-w-4xl flex-col px-3 py-4 font-sans text-slate-800 sm:px-6" aria-labelledby="legal-chat-title">
+    <main className="mx-auto max-w-3xl px-4 py-8 font-sans text-slate-800" aria-labelledby="legal-chat-title">
       <header className="flex flex-wrap items-center justify-between gap-3">
         <h1 id="legal-chat-title" className="text-2xl font-semibold text-slate-900">Legal assistant</h1>
-        {hasMessages && (
-          <button type="button" onClick={clearConversation}
+        {sessionId && (
+          <button type="button" onClick={newConversation}
             className="min-h-11 rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
             New conversation
           </button>
@@ -273,7 +242,7 @@ export default function LegalChatPanel() {
         and not a court decision. Confirm anything important with a lawyer.
       </p>
 
-      <div className="mt-4">
+      <div className="mt-6">
         <LegalChatHistory
           sessions={sessions}
           activeId={sessionId}
@@ -284,14 +253,7 @@ export default function LegalChatPanel() {
         />
       </div>
 
-      <div className="mt-4 space-y-3">
-        {reviewedStarter && (
-          <p className="rounded-md bg-slate-50 p-3 text-sm text-slate-700">
-            This starter version answers general questions about selected Ontario child-protection procedures.
-            Questions and answers are saved to your Navigator account. Do not paste case documents or personal details here.
-          </p>
-        )}
-        {!reviewedStarter && <div className="grid gap-3 sm:grid-cols-2">
+      <form onSubmit={submit} className="mt-6 space-y-3" aria-label="Ask a question">
         <div>
           <label htmlFor="legal-chat-case" className="block text-sm font-medium text-slate-700">Case</label>
           <select id="legal-chat-case" value={caseId} onChange={(e) => chooseCase(e.target.value)}
@@ -321,41 +283,34 @@ export default function LegalChatPanel() {
             {CHAT_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
           </select>
         </div>
-        </div>}
-      </div>
+        <div>
+          <label htmlFor="legal-chat-query" className="block text-sm font-medium text-slate-700">Your question</label>
+          <textarea id="legal-chat-query" value={query} onChange={(e) => setQuery(e.target.value)} rows={4} maxLength={MAX_QUERY_CHARS}
+            aria-describedby="legal-chat-count"
+            className="mt-1 w-full rounded-md border border-slate-300 px-3 py-2" placeholder="For example: What must CAS prove before a child can be removed?" />
+          <p id="legal-chat-count" className="mt-1 text-xs text-slate-500">{remaining} characters left</p>
+        </div>
+        <div className="flex gap-3">
+          <button type="submit" disabled={!query.trim() || phase.kind === "loading"}
+            className="inline-flex min-h-11 items-center gap-2 rounded-md bg-brand-600 px-5 py-2 font-medium text-white hover:bg-brand-700 disabled:opacity-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+            <Send className="h-4 w-4" aria-hidden="true" /> Ask
+          </button>
+          {phase.kind === "loading" && (
+            <button type="button" onClick={cancel}
+              className="min-h-11 rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500">
+              Cancel
+            </button>
+          )}
+        </div>
+      </form>
 
-      <div ref={transcriptRef} className="mt-4 min-h-28 max-h-[57dvh] flex-1 space-y-4 overflow-y-auto overscroll-contain rounded-xl px-1 py-2 sm:px-2"
-        role="region" tabIndex={0} aria-label="Conversation">
-        {!hasMessages && (
-          <div className="mx-auto max-w-md rounded-2xl bg-slate-50 p-5 text-center">
-            <p className="text-lg font-semibold text-slate-900">What can I help you understand?</p>
-            <p className="mt-1 text-sm text-slate-600">Ask about an Ontario child-protection process or court term.</p>
-          </div>
-        )}
-        {saved && (
-          <article className="space-y-4 rounded-xl border border-slate-200 bg-white p-4" aria-labelledby="legal-chat-transcript">
-            <h2 id="legal-chat-transcript" className="text-base font-semibold text-slate-900">{saved.title || "Saved conversation"}</h2>
-            <p className="text-xs text-slate-600">This is the saved transcript, including the source summaries from each answer.</p>
-            {saved.messages.map(m => m.role === "user" ? <div key={m.id}><UserMessage question={m.content} /></div> : (
-              <div key={m.id} className="min-w-0 whitespace-pre-line break-words text-slate-800">
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-600">Assistant</p>
-                <SavedAssistantMessage content={m.content} />
-              </div>
-            ))}
-          </article>
-        )}
-        {turns.map((turn, index) => (
-          <div key={index} className="space-y-3">
-            <UserMessage question={turn.question} />
-            <Answer response={turn.response} />
-          </div>
-        ))}
-        {phase.kind !== "idle" && <UserMessage question={phase.question} />}
+      <section aria-live="polite" className="mt-8 space-y-4">
         {phase.kind === "loading" && (
-          <p className="flex items-center gap-2 px-2 text-slate-700" role="status">
-            <Loader2 className="h-5 w-5 animate-spin motion-reduce:animate-none" aria-hidden="true" /> Checking the legal sources and drafting an answer…
+          <p className="flex items-center gap-2 text-slate-700" role="status">
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" /> Checking the legal sources and drafting an answer...
           </p>
         )}
+
         {phase.kind === "error" && (
           <div className="space-y-3 rounded-md border border-red-200 bg-red-50 p-4" role="alert">
             <p className="flex items-start gap-2 text-red-800">
@@ -367,81 +322,29 @@ export default function LegalChatPanel() {
             </button>
           </div>
         )}
-        <p className="sr-only" aria-live="polite">{phase.kind === "idle" && turns.length > 0 ? "Assistant answer added to the conversation." : ""}</p>
-      </div>
 
-      <form onSubmit={submit} aria-label="Ask a question"
-        className="sticky bottom-0 z-10 mt-auto bg-white/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
-        <div key={composerEpoch}><LegalChatComposer id="legal-chat-query" value={query} onChange={setQuery}
-          onTranscript={text => setQuery(previous => appendLegalDictation(previous, text))}
-          busy={busy} canSubmit={Boolean(query.trim()) && Array.from(query).length <= MAX_LEGAL_CHAT_CHARS} onCancel={cancel}>
-          {Array.from(query).length > MAX_LEGAL_CHAT_CHARS && <p role="alert" className="px-2 text-xs text-red-700">Shorten your question to 4,000 characters before sending.</p>}
-        </LegalChatComposer></div>
-      </form>
-    </section>
+        {phase.kind === "answered" && <Answer response={phase.response} question={phase.question} />}
+
+        {phase.kind === "transcript" && (
+          <article className="space-y-4 rounded-md border border-slate-200 bg-white p-5" aria-labelledby="legal-chat-transcript">
+            <h2 id="legal-chat-transcript" className="text-base font-semibold text-slate-900">{phase.title || "Saved conversation"}</h2>
+            <p className="text-xs text-slate-600">
+              This is the saved transcript. The full analysis, sources and next steps were shown when each answer was first given.
+            </p>
+            {phase.messages.map((m) => (
+              <div key={m.id} className={m.role === "user" ? "text-slate-900" : "whitespace-pre-line text-slate-800"}>
+                <p className="text-xs uppercase tracking-wide text-slate-500">{m.role === "user" ? "You" : "Assistant"}</p>
+                <p className="mt-1">{m.content}</p>
+              </div>
+            ))}
+          </article>
+        )}
+      </section>
+    </main>
   );
 }
 
-function UserMessage({ question }: { question: string }) {
-  return (
-    <div className="ml-auto max-w-[90%] rounded-2xl rounded-br-sm bg-slate-100 px-4 py-3 text-slate-900 sm:max-w-[80%]">
-      <p className="text-xs font-semibold text-slate-600">You</p>
-      <p className="mt-1 whitespace-pre-wrap break-words">{question}</p>
-    </div>
-  );
-}
-
-function SavedAssistantMessage({ content }: { content: string }) {
-  try {
-    const saved = JSON.parse(content) as Partial<ChatResponse>;
-    const view = saved.analysis?.parent_friendly_view;
-    if (view) {
-      const points = Array.isArray(view.key_points) ? view.key_points.filter((text) => typeof text === "string") : [];
-      const narrative = saved.narrative?.status === "ok" ? saved.narrative.text : null;
-      const steps = Array.isArray(view.practical_next_steps) ? view.practical_next_steps.filter((text) => typeof text === "string") : [];
-      const questions = Array.isArray(saved.analysis?.missing_information)
-        ? saved.analysis.missing_information.filter((text) => typeof text === "string") : [];
-      const citations = Array.isArray(saved.analysis?.citations) ? saved.analysis.citations.filter(c =>
-        c?.verified === true && typeof c.authority_name === "string" && typeof c.title === "string" &&
-        typeof c.section_number === "string" &&
-        (c.source_url === "https://www.ontario.ca/laws/statute/17c14" || c.source_url === "https://www.ontario.ca/laws/regulation/990114")
-      ) : [];
-      return (
-        <div className="mt-1 space-y-2">
-          {typeof view.what_this_means_for_you === "string" && <p>{view.what_this_means_for_you}</p>}
-          {typeof narrative === "string" && <p>{narrative}</p>}
-          {points.length > 0 && <ul className="list-disc space-y-1 pl-5">{points.map((point, i) => <li key={i}>{point}</li>)}</ul>}
-          <VerifiedLegalSources citations={citations} />
-          {steps.length > 0 && <ul aria-label="Practical next steps" className="list-disc space-y-1 pl-5">{steps.map((step, i) => <li key={i}>{step}</li>)}</ul>}
-          {questions.length > 0 && <ul aria-label="Information that would help" className="list-disc space-y-1 pl-5">{questions.map((question, i) => <li key={i}>{question}</li>)}</ul>}
-          {typeof saved.disclaimer === "string" && <p className="text-xs text-slate-600">{saved.disclaimer}</p>}
-        </div>
-      );
-    }
-  } catch { /* History from older versions can be plain text. */ }
-  return <p className="mt-1">{content}</p>;
-}
-
-function VerifiedLegalSources({ citations }: { citations: Citation[] }) {
-  if (!citations.length) return null;
-  return (
-    <section aria-label="Verified legal sources">
-      <h3 className="font-semibold text-slate-900">Verified legal sources</h3>
-      <ul className="mt-2 space-y-2">
-        {citations.map((c, i) => (
-          <li key={i} className="text-sm text-slate-800">
-            <span className="font-medium">{c.authority_name}, {c.section_number}</span> ({c.title})
-            {c.source_url.startsWith("https://") && (
-              <> — <a className="text-brand-700 underline" href={c.source_url} target="_blank" rel="noopener noreferrer">official text</a></>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function Answer({ response }: { response: ChatResponse }) {
+function Answer({ response, question }: { response: ChatResponse; question: string }) {
   const view = response.analysis.parent_friendly_view ?? {};
   const narrative = response.narrative;
   const unverified = response.analysis.unverified_authorities ?? [];
@@ -449,10 +352,10 @@ function Answer({ response }: { response: ChatResponse }) {
   const citations = response.analysis.citations ?? [];
 
   return (
-    <article className="space-y-5 rounded-md border border-slate-200 bg-white p-5" aria-label="Assistant answer">
+    <article className="space-y-5 rounded-md border border-slate-200 bg-white p-5" aria-labelledby="legal-chat-answer">
       <div>
         <p className="text-xs uppercase tracking-wide text-slate-500">{response.analysis.active_mode_label}</p>
-        <p className="mt-1 text-base font-semibold text-slate-900">Assistant</p>
+        <h2 id="legal-chat-answer" className="mt-1 text-base font-semibold text-slate-900">You asked: {question}</h2>
       </div>
 
       {view.what_this_means_for_you && <p className="text-slate-800">{view.what_this_means_for_you}</p>}
@@ -481,7 +384,21 @@ function Answer({ response }: { response: ChatResponse }) {
         </section>
       )}
 
-      <VerifiedLegalSources citations={citations} />
+      {citations.length > 0 && (
+        <section aria-labelledby="legal-chat-citations">
+          <h3 id="legal-chat-citations" className="font-semibold text-slate-900">Verified legal sources</h3>
+          <ul className="mt-2 space-y-2">
+            {citations.map((c, i) => (
+              <li key={i} className="text-sm text-slate-800">
+                <span className="font-medium">{c.authority_name}, {c.section_number}</span> ({c.title})
+                {c.source_url.startsWith("https://") && (
+                  <> — <a className="text-brand-700 underline" href={c.source_url} target="_blank" rel="noopener noreferrer">official text</a></>
+                )}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {unverified.length > 0 && (
         <section aria-labelledby="legal-chat-unverified" className="rounded-md bg-amber-50 p-3">

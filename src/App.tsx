@@ -45,7 +45,7 @@ const PrivacyNoticeTab = lazy(() => import("./components/PrivacyNoticeTab"));
 const DataDeletionPage = lazy(() => import("./components/DataDeletionPage"));
 const CaseActionWorkspace = lazy(() => import("./components/CaseActionWorkspace"));
 const RequireAuth = lazy(() => import("./components/RequireAuth"));
-const LegalAssistantPage = lazy(() => import("./components/LegalAssistantPage"));
+const LegalChatPanel = lazy(() => import("./components/LegalChatPanel"));
 const MigrationNotice = lazy(() => import("./components/MigrationNotice"));
 import { onAuthStateChanged, User as FirebaseUser } from "firebase/auth";
 import { setQueueOwnerProvider } from "./utils/caseWorkspace/durableQueue";
@@ -159,14 +159,22 @@ export default function App() {
       setMobileMenuOpen(false);
       setMobileGroup(null);
     };
+    // Only a width change (rotation, breakpoint, window resize) resets the menus. Mobile browsers fire height-only
+    // resizes when the address bar collapses during scrolling or the keyboard opens; those must not close the drawer.
+    let lastWidth = window.innerWidth;
+    const dismissOnWidthChange = () => {
+      if (window.innerWidth === lastWidth) return;
+      lastWidth = window.innerWidth;
+      dismissMenus();
+    };
     document.addEventListener("pointerdown", dismissOutside);
     document.addEventListener("keydown", dismissEscape);
-    window.addEventListener("resize", dismissMenus);
+    window.addEventListener("resize", dismissOnWidthChange);
     window.addEventListener("popstate", dismissMenus);
     return () => {
       document.removeEventListener("pointerdown", dismissOutside);
       document.removeEventListener("keydown", dismissEscape);
-      window.removeEventListener("resize", dismissMenus);
+      window.removeEventListener("resize", dismissOnWidthChange);
       window.removeEventListener("popstate", dismissMenus);
     };
   }, [desktopGroup, mobileMenuOpen]);
@@ -586,7 +594,7 @@ export default function App() {
           </Route>
 
           <Route path="/legal-chat">
-            {legalEnabled ? <RequireAuth><LegalAssistantPage /></RequireAuth> : <LegalAssistantUnavailable />}
+            {legalEnabled ? <RequireAuth><LegalChatPanel /></RequireAuth> : <LegalAssistantUnavailable />}
           </Route>
 
           <Route path="/privacy">

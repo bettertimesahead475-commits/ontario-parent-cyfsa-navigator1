@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createRest, handleCreateCase, handleListCases, handleRenameCase } from '../functions/api/_parent-cases';
+import { handleCreateCase, handleListCases, handleRenameCase } from '../functions/api/_parent-cases';
 import { NATIVE_API_ROUTES } from '../functions/api/_native-api-routes';
 import { onRequestPost as createRoute } from '../functions/api/workspace/cases';
 import { onRequestPatch as renameRoute } from '../functions/api/workspace/cases/[matterId]';
@@ -8,20 +8,6 @@ import { onRequestGet as listRoute } from '../functions/api/review-matters';
 // Offline double of the staging PostgREST surface used by the native case routes. It is NOT a
 // database test: it proves the request shapes, filters and ownership rules, not live RLS or SQL.
 const env = { FIREBASE_PROJECT_ID: 'fixture', STAGING_SUPABASE_URL: 'https://fixture.supabase.co', STAGING_SUPABASE_SERVICE_ROLE_KEY: 'synthetic' };
-
-it('never follows a redirect when reading or writing a private case', async () => {
-  const upstream = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(Response.json([]))
-    .mockResolvedValueOnce(new Response(null, { status: 307, headers: { Location: 'https://redirect.invalid' } }));
-  const rest = createRest(env, upstream);
-  await expect(rest('GET', 'accounts?select=id')).resolves.toEqual([]);
-  await expect(rest('POST', 'chatbot_sessions', [{}])).rejects.toMatchObject({ code: 'CASE_DATABASE_UNAVAILABLE' });
-  expect(upstream).toHaveBeenCalledTimes(2);
-  for (const [url, init] of upstream.mock.calls) {
-    expect(String(url)).toMatch(/^https:\/\/fixture\.supabase\.co\/rest\/v1\//);
-    expect(init?.redirect).toBe('manual');
-  }
-});
 
 function fakeSupabase(options: { failTable?: string; accounts?: any[] } = {}) {
   const tables: Record<string, any[]> = {
