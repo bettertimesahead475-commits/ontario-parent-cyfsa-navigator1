@@ -9,7 +9,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   staging:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment: cloudflare-staging
     timeout-minutes: 25
     env:
