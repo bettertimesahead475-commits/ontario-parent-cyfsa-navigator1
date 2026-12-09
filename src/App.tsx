@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { lazy, Suspense, useState, useEffect } from "react";
+import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from "react";
 import { Link, Route, Switch, useLocation, Redirect } from "wouter";
 import { PUBLISHED_LEARN_ARTICLES } from "./data/learnArticles";
 import AnalyticsConsentBanner from "./components/AnalyticsConsentBanner";
@@ -102,6 +102,82 @@ export default function App() {
   useEffect(() => { setQueueOwnerProvider(() => auth.currentUser?.uid ?? null); }, []);
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
+  const [desktopGroup, setDesktopGroup] = useState<string | null>(null);
+  const [mobileGroup, setMobileGroup] = useState<string | null>(null);
+  const desktopNavRef = useRef<HTMLElement>(null);
+  const desktopPanelRef = useRef<HTMLDivElement>(null);
+  const mobilePanelRef = useRef<HTMLElement>(null);
+  const mobileToggleRef = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    setDesktopGroup(null);
+    setMobileMenuOpen(false);
+    setMobileGroup(null);
+  }, [location]);
+
+  useLayoutEffect(() => {
+    const panel = desktopPanelRef.current;
+    if (!panel) return;
+
+    const bounds = panel.getBoundingClientRect();
+    const overflow = Math.max(0, bounds.right + 8 - document.documentElement.clientWidth);
+    panel.style.marginLeft = `-${overflow}px`;
+    panel.style.maxHeight = `${Math.max(0, window.innerHeight - bounds.top - 8)}px`;
+  }, [desktopGroup]);
+
+  useEffect(() => {
+    if (desktopGroup === null && !mobileMenuOpen) return;
+
+    const dismissOutside = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node)) return;
+      const group = desktopPanelRef.current?.parentElement;
+      if (!group?.contains(target)) setDesktopGroup(null);
+      if (!mobilePanelRef.current?.contains(target) && !mobileToggleRef.current?.contains(target)) {
+        setMobileMenuOpen(false);
+        setMobileGroup(null);
+      }
+    };
+    const dismissEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (mobileMenuOpen) {
+        setMobileMenuOpen(false);
+        setMobileGroup(null);
+        mobileToggleRef.current?.focus();
+      } else if (desktopGroup !== null) {
+        const buttons = desktopNavRef.current?.querySelectorAll("button[data-nav-group]");
+        const trigger = Array.from(buttons ?? []).find(
+          (button): button is HTMLButtonElement =>
+            button instanceof HTMLButtonElement && button.dataset.navGroup === desktopGroup
+        );
+        setDesktopGroup(null);
+        trigger?.focus();
+      }
+    };
+    const dismissMenus = () => {
+      setDesktopGroup(null);
+      setMobileMenuOpen(false);
+      setMobileGroup(null);
+    };
+    // Only a width change (rotation, breakpoint, window resize) resets the menus. Mobile browsers fire height-only
+    // resizes when the address bar collapses during scrolling or the keyboard opens; those must not close the drawer.
+    let lastWidth = window.innerWidth;
+    const dismissOnWidthChange = () => {
+      if (window.innerWidth === lastWidth) return;
+      lastWidth = window.innerWidth;
+      dismissMenus();
+    };
+    document.addEventListener("pointerdown", dismissOutside);
+    document.addEventListener("keydown", dismissEscape);
+    window.addEventListener("resize", dismissOnWidthChange);
+    window.addEventListener("popstate", dismissMenus);
+    return () => {
+      document.removeEventListener("pointerdown", dismissOutside);
+      document.removeEventListener("keydown", dismissEscape);
+      window.removeEventListener("resize", dismissOnWidthChange);
+      window.removeEventListener("popstate", dismissMenus);
+    };
+  }, [desktopGroup, mobileMenuOpen]);
   const [signingOut, setSigningOut] = useState(false);
   const handleSignOut = async () => {
     if (signingOut) return;
@@ -146,7 +222,7 @@ export default function App() {
     };
   }, []);
 
-  // Six primary destinations; keep existing URLs intact for bookmarks and deep links.
+  // Keep existing URLs intact for bookmarks and deep links.
   const legalEnabled = isLegalAssistantEnabled();
   const navGroups = [
     { name: "Start Here", path: "/", icon: <Heart className="w-4 h-4" />, children: [] },
@@ -162,7 +238,7 @@ export default function App() {
       { name: "45-Day Plan", path: "/45-day-roadmap" },
       { name: "Defense Strategies", path: "/defense-strategies" },
       { name: "Detailed CYFSA Guide", path: "/cyfsa-guide" },
-      { name: "Forms & Case Brief", path: "/templates" },
+      { name: "Official Court Forms", path: "/family-court" },
     ] },
     { name: "Document Analyzer", path: "/document-analyzer", icon: <Sparkles className="w-4 h-4" />, children: [
       { name: "Document Analyzer", path: "/document-analyzer" },
@@ -202,7 +278,7 @@ export default function App() {
                   <span className="text-brand-600">CYFSA</span> NAVIGATOR
                 </div>
                 <div className="text-[9px] text-slate-500 font-semibold font-sans tracking-widest uppercase mt-1 block">
-                  KNOWLEDGE IS POWER
+                  Know Your Rights.
                 </div>
               </div>
             </div>
@@ -230,7 +306,7 @@ export default function App() {
                 <Link href="/signup">
                   <div className="px-3 py-1.5 text-[10.5px] font-sans font-bold tracking-wider border border-dashed border-slate-200 text-slate-500 hover:bg-slate-50 uppercase rounded-full flex items-center gap-1.5 shadow-xs cursor-pointer transition-all">
                     <User className="w-3 h-3 text-slate-400" />
-                    <span>Get Passport (Sign Up)</span>
+                    <span>Sign In / Create Account</span>
                   </div>
                 </Link>
               )}
@@ -274,8 +350,10 @@ export default function App() {
             {/* Mobile Hamburger menu */}
             <div className="md:hidden flex items-center">
               <button
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="p-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition-colors focus:outline-none"
+                ref={mobileToggleRef}
+                onClick={() => { setMobileMenuOpen(!mobileMenuOpen); setMobileGroup(null); }}
+                aria-controls="mobile-nav-panel"
+                className="p-2 border border-slate-200 rounded-lg text-slate-600 hover:bg-slate-50 transition-colors focus-visible:ring-2 focus-visible:ring-brand-600"
                 aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
                 aria-expanded={mobileMenuOpen}
               >
@@ -288,29 +366,36 @@ export default function App() {
 
         {/* Mobile Navigation Drawer Dropdown */}
         {mobileMenuOpen && (
-          <div className="md:hidden bg-white border-t border-slate-200 py-3 px-4 space-y-1.5 shadow-md" id="mobile-nav-panel">
+          <nav ref={mobilePanelRef} aria-label="Mobile navigation" className="md:hidden bg-white border-t border-slate-200 py-3 px-4 space-y-1.5 shadow-md max-h-[calc(100dvh-5rem)] overflow-y-auto" id="mobile-nav-panel">
             {navGroups.map(group => {
               const active = location === group.path || group.children.some(child => child.path === location);
               return group.children.length === 0 ? (
-                <Link key={group.name} href={group.path} onClick={() => setMobileMenuOpen(false)} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold ${active ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50 border border-slate-100"}`}>
+                <Link key={group.name} href={group.path} aria-current={location === group.path ? "page" : undefined} onClick={() => { setMobileMenuOpen(false); setMobileGroup(null); }} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold ${active ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50 border border-slate-100"}`}>
                   {group.icon}<span>{group.name}</span>
                 </Link>
               ) : (
-                <details key={group.name} className="rounded-xl border border-slate-200 bg-white" open={active}>
-                  <summary className="cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800">{group.name}</summary>
-                  <div className="px-2 pb-2 space-y-1">
+                <div key={group.name} className="rounded-xl border border-slate-200 bg-white">
+                  <button type="button" aria-expanded={mobileGroup === group.name} onClick={() => setMobileGroup(mobileGroup === group.name ? null : group.name)} className="w-full text-left cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-brand-600">{group.name}</button>
+                  {mobileGroup === group.name && <div className="px-2 pb-2 space-y-1">
                     {group.children.map(child => (
-                      <Link key={child.path} href={child.path} onClick={() => setMobileMenuOpen(false)} className={`block rounded-lg px-3 py-2 text-xs ${location === child.path ? "bg-brand-100 text-brand-900 font-bold" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</Link>
+                      <Link key={child.path} href={child.path} aria-current={location === child.path ? "page" : undefined} onClick={() => { setMobileMenuOpen(false); setMobileGroup(null); }} className={`block rounded-lg px-3 py-2 text-xs ${location === child.path ? "bg-brand-100 text-brand-900 font-bold" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</Link>
                     ))}
-                  </div>
-                </details>
+                  </div>}
+                </div>
               );
             })}
 
+            <Link href="/signup" aria-current={location === "/signup" ? "page" : undefined} onClick={() => { setMobileMenuOpen(false); setMobileGroup(null); }} className="flex min-h-11 items-center gap-3 rounded-xl px-3 text-xs font-semibold text-slate-700 focus-visible:ring-2 focus-visible:ring-brand-600">
+              <User className="w-4 h-4 shrink-0" aria-hidden="true" />
+              {firebaseUser ? "My Account" : "Sign In / Create Account"}
+            </Link>
+
             {/* Legal Glossary option */}
-            <div
+            <button type="button"
               onClick={() => {
+                mobileToggleRef.current?.focus();
                 setMobileMenuOpen(false);
+                setMobileGroup(null);
                 setTerminologyOpen(true);
               }}
               className="flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer text-xs font-semibold text-brand-700 bg-brand-50 hover:bg-brand-100 border border-brand-100"
@@ -318,7 +403,7 @@ export default function App() {
             >
               <BookOpen className="w-4 h-4 text-brand-600 shrink-0" />
               <span>📚 CYFSA Legal Glossary</span>
-            </div>
+            </button>
 
             {firebaseUser && (
               <button
@@ -331,7 +416,7 @@ export default function App() {
                 <span>{signingOut ? "Signing out..." : `Sign Out${firebaseUser.email ? ` (${firebaseUser.email})` : ""}`}</span>
               </button>
             )}
-          </div>
+          </nav>
         )}
       </header>
 
@@ -343,26 +428,26 @@ export default function App() {
       </Suspense>
 
       {/* Main Secondary Sub-header: Navigation Rail (Desktop) */}
-      <nav className="bg-white border-b border-slate-200/80 no-print py-1.5 hidden md:block" id="desktop-routing-rail">
+      <nav ref={desktopNavRef} aria-label="Main navigation" className="bg-white border-b border-slate-200/80 no-print py-1.5 hidden md:block" id="desktop-routing-rail">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex gap-2 flex-wrap py-1">
             {navGroups.map(group => {
               const active = location === group.path || group.children.some(child => child.path === location);
               return group.children.length === 0 ? (
-                <Link key={group.name} href={group.path}>
+                <Link key={group.name} href={group.path} aria-current={location === group.path ? "page" : undefined} onClick={() => setDesktopGroup(null)}>
                   <div className={`px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name}</div>
                 </Link>
               ) : (
-                <details key={group.name} className="relative group rounded-lg">
-                  <summary className={`list-none cursor-pointer select-none px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name} <span aria-hidden="true">⌄</span></summary>
-                  <div className="absolute top-full left-0 z-[60] mt-1 min-w-56 rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+                <div key={group.name} className="relative group rounded-lg">
+                  <button type="button" data-nav-group={group.name} aria-expanded={desktopGroup === group.name} onClick={() => setDesktopGroup(desktopGroup === group.name ? null : group.name)} className={`list-none cursor-pointer select-none px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name} <span aria-hidden="true">⌄</span></button>
+                  {desktopGroup === group.name && <div ref={desktopPanelRef} className="absolute top-full left-0 z-[60] mt-1 w-56 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
                     {group.children.map(child => (
-                      <Link key={child.path} href={child.path}>
+                      <Link key={child.path} href={child.path} onClick={() => setDesktopGroup(null)} aria-current={location === child.path ? "page" : undefined}>
                         <div className={`rounded-lg px-3 py-2 text-xs font-semibold ${location === child.path ? "bg-brand-100 text-brand-900" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</div>
                       </Link>
                     ))}
-                  </div>
-                </details>
+                  </div>}
+                </div>
               );
             })}
           </div>
@@ -509,9 +594,7 @@ export default function App() {
           </Route>
 
           <Route path="/legal-chat">
-            <RequireAuth>
-              {legalEnabled ? <LegalChatPanel /> : <LegalAssistantUnavailable />}
-            </RequireAuth>
+            {legalEnabled ? <RequireAuth><LegalChatPanel /></RequireAuth> : <LegalAssistantUnavailable />}
           </Route>
 
           <Route path="/privacy">
@@ -638,14 +721,14 @@ export default function App() {
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs text-slate-500 gap-4 pt-4 border-t border-slate-100 pb-2">
             <div className="space-y-1">
-              <span className="font-semibold text-slate-900 block">Ontario Parent CYFSA Navigator • Assistance & Document Analysis System</span>
+              <span className="font-semibold text-slate-900 block">CYFSA Navigator · Built for parents, by a parent.</span>
               <span className="block text-slate-500">Educational information only, not legal advice. Verify current legislation, court rules and orders with qualified counsel.</span>
             </div>
 
             <div className="space-y-1 text-center sm:text-right font-sans text-xs">
               <span className="block text-slate-600 font-bold">Ontario child protection law · Court jurisdiction depends on the proceeding</span>
               <span className="block text-slate-500 mt-0.5">
-                Check the current version of legal sources · <Link href="/privacy" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Privacy Policy</Link> · <Link href="/data-deletion" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Data Deletion</Link>
+                <a href="mailto:chris@cyfsanavigator.com" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Contact support</a> · <Link href="/privacy" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Privacy Policy</Link> · <Link href="/data-deletion" className="text-brand-600 underline hover:text-brand-800 font-sans font-semibold">Data Deletion</Link>
               </span>
             </div>
           </div>
