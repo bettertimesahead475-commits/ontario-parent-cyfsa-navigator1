@@ -214,6 +214,19 @@ describe('persistence, ownership and case access', () => {
     expect(item.supportingDocumentIds.length).toBeGreaterThan(0);
   });
 
+  it('a saved analysis note alone is not document support, and shared documents make the turn a case question', async () => {
+    const memory = createInMemoryMemoryStore();
+    const cases = caseProvider({ id: CASE_ID, ownerId: UID, documentText: null, analyzerFindings: [] });
+    const notesOnly = [{ name: 'Notes.txt', text: 'Visit notes.', analysisNotes: ['Hearing date shown in the document: March 21, 2027'] }];
+    await run({ message: 'My next court date is March 21, 2027.', case_id: CASE_ID, case_documents: notesOnly }, baseDeps({ '*': scriptedModel(['Noted.']) }, { cases, memory }));
+    const [item] = await memory.list(UID, CASE_ID);
+    expect(item).toMatchObject({ value: '2027-03-21', supportingDocumentIds: [] });
+    expect(item.verification).not.toBe('document_supported');
+
+    const r = await run({ message: 'Please compare these.', case_id: CASE_ID, case_documents: [{ name: 'A.txt', text: 'one' }, { name: 'B.txt', text: 'two' }] }, baseDeps({ '*': scriptedModel(['ok']) }, { cases }));
+    expect(r.of('meta')[0].route).toMatchObject({ domain: 'case' });
+  });
+
   it('regenerate supersedes the last answer and does not repeat the question', async () => {
     const calls: StreamRequest[] = [];
     const m = memoryStore([{ id: 'u1', role: 'user', mode: 'navigator:user', content: 'first q' }, { id: 'a1', role: 'assistant', mode: 'navigator:general', content: '{"navigator":1,"text":"old"}' }], [{ id: SESSION_ID, userId: UID, caseId: null }]);

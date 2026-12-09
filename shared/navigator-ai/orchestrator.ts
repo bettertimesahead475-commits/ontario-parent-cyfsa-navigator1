@@ -251,7 +251,7 @@ export async function prepareNavigatorTurn(auth: AuthContext | null, raw: unknow
     }
   }
 
-  const route = classifyTurn({ text: message, previousDomain, caseSelected: Boolean(caseSnapshot) });
+  const route = classifyTurn({ text: message, previousDomain, caseSelected: Boolean(caseSnapshot), documentsShared: request.caseDocuments.length > 0 });
 
   let memories: MemoryItem[] = [];
   let memoryChecks: string[] = [];

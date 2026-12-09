@@ -47,6 +47,8 @@ export function classifyTurn(input: {
   text: string;
   previousDomain?: TurnDomain | null;
   caseSelected: boolean;
+  /** The parent shared case documents with this message: it is about the case. */
+  documentsShared?: boolean;
 }): TurnClassification {
   const text = input.text.trim();
   const reasons: string[] = [];
@@ -60,6 +62,7 @@ export function classifyTurn(input: {
     reasons.push('follow_up');
   }
   if (domain === 'legal' && input.caseSelected && /\b(?:my|me|i|our)\b/i.test(text)) { domain = 'case'; reasons.push('personal_with_case'); }
+  if (domain === 'general' && input.caseSelected && input.documentsShared) { domain = 'case'; reasons.push('shared_documents'); }
 
   const complexHits = (text.match(COMPLEX_TERMS) ?? []).length;
   const questions = (text.match(/\?/g) ?? []).length;
