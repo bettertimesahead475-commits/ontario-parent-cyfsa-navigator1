@@ -461,58 +461,58 @@ export default function App() {
           <Switch>
           <Route path="/cloudflare-auth-diagnostic"><CloudflareAuthDiagnostic /></Route>
           <Route path="/"><ParentJourney page="home" /></Route>
-          <Route path="/rights"><ParentJourney page="rights" /></Route>
-          <Route path="/cas-powers-rights"><CASRightsLimitsTab /></Route>
-          <Route path="/cyfsa-procedure"><ParentJourney page="procedure" /></Route>
-          <Route path="/five-day-rule"><ParentJourney page="five-day" /></Route>
-          <Route path="/45-day-roadmap"><ParentJourney page="roadmap" /></Route>
-          <Route path="/cyfsa-guide">
+          <Route path="/rights"><RequireAuth><ParentJourney page="rights" /></RequireAuth></Route>
+          <Route path="/cas-powers-rights"><RequireAuth><CASRightsLimitsTab /></RequireAuth></Route>
+          <Route path="/cyfsa-procedure"><RequireAuth><ParentJourney page="procedure" /></RequireAuth></Route>
+          <Route path="/five-day-rule"><RequireAuth><ParentJourney page="five-day" /></RequireAuth></Route>
+          <Route path="/45-day-roadmap"><RequireAuth><ParentJourney page="roadmap" /></RequireAuth></Route>
+          <Route path="/cyfsa-guide"><RequireAuth>
             <CYFSAGuideTab />
-          </Route>
+          </RequireAuth></Route>
 
-          <Route path="/charter-rights">
+          <Route path="/charter-rights"><RequireAuth>
             <CharterRightsTab />
-          </Route>
+          </RequireAuth></Route>
 
-          <Route path="/investigation">
+          <Route path="/investigation"><RequireAuth>
             <InvestigationTab />
-          </Route>
+          </RequireAuth></Route>
 
-          <Route path="/defense-strategies">
+          <Route path="/defense-strategies"><RequireAuth>
             <DefenseStrategiesTab />
-          </Route>
+          </RequireAuth></Route>
 
-          <Route path="/pricing">
+          <Route path="/pricing"><RequireAuth>
             <PricingTab currentTier={currentTier} onChangeTier={setCurrentTier} userEmail={firebaseUser?.email || userProfile?.email || ""} firebaseSignedIn={Boolean(firebaseUser?.email)} />
-          </Route>
+          </RequireAuth></Route>
 
           <Route path="/upgrade">
             <Redirect to="/pricing" />
           </Route>
 
-          <Route path="/family-court">
+          <Route path="/family-court"><RequireAuth>
             <FamilyCourtTab />
-          </Route>
+          </RequireAuth></Route>
 
-          <Route path="/child-development">
+          <Route path="/child-development"><RequireAuth>
             <ChildDevelopmentTab />
-          </Route>
+          </RequireAuth></Route>
 
-          <Route path="/learn">
+          <Route path="/learn"><RequireAuth>
             <LearnIndexView />
-          </Route>
+          </RequireAuth></Route>
 
           {PUBLISHED_LEARN_ARTICLES.map((a) => (
             <React.Fragment key={a.slug}>
               <Route path={`/learn/${a.slug}`}>
-                <LearnArticleView article={a} />
+                <RequireAuth><LearnArticleView article={a} /></RequireAuth>
               </Route>
             </React.Fragment>
           ))}
 
-          <Route path="/analysis-example">
+          <Route path="/analysis-example"><RequireAuth>
             <AnalysisExample />
-          </Route>
+          </RequireAuth></Route>
 
           <Route path="/document-analyzer">
             <RequireAuth>
@@ -526,17 +526,17 @@ export default function App() {
             </RequireAuth>
           </Route>
 
-          <Route path="/voice-assistant">
+          <Route path="/voice-assistant"><RequireAuth>
             <VoiceAssistantTab />
-          </Route>
+          </RequireAuth></Route>
 
-          <Route path="/lawyers">
+          <Route path="/lawyers"><RequireAuth>
             <LawyerDirectoryTab />
-          </Route>
+          </RequireAuth></Route>
 
-          <Route path="/lawyers/:id">
+          <Route path="/lawyers/:id"><RequireAuth>
             <PublicProfileTab />
-          </Route>
+          </RequireAuth></Route>
 
           {/* Administrator console: Firebase-verified administrators only (enforced by /api/admin on the server). */}
           <Route path="/admin/payments">
@@ -594,7 +594,7 @@ export default function App() {
           </Route>
 
           <Route path="/legal-chat">
-            {legalEnabled ? <RequireAuth><LegalAssistantPage /></RequireAuth> : <LegalAssistantUnavailable />}
+            <RequireAuth>{legalEnabled ? <LegalAssistantPage /> : <LegalAssistantUnavailable />}</RequireAuth>
           </Route>
 
           <Route path="/privacy">
