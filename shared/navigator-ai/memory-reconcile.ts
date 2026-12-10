@@ -29,6 +29,7 @@ export interface ReconcileResult {
 }
 
 const norm = (s: string) => s.toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, ' ').trim();
+const cancelledSlot = (slot: string | null) => `cancelled:${slot ?? 'court_date'}`;
 const labelOf = (item: Pick<MemoryItem, 'content'>) => (item.content.includes(':') ? item.content.slice(0, item.content.indexOf(':')) : item.content);
 
 function sameValue(a: string | null, b: string | null): boolean {
@@ -165,10 +166,11 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     const next = onDay.filter((i) => i.slot === 'court_date:next');
     const targets = gone.slot ? onDay.filter((i) => i.slot === gone.slot) : next.length ? next : onDay.length === 1 ? onDay : [];
     for (const item of targets) {
+      // A document that mentions the date does not show it was cancelled, so the note is the parent's report only.
       const note = recordFrom({
-        category: 'event', content: `Cancelled: ${item.content}`, slot: null, value: item.value, assertion: 'stated', attributedTo: null,
+        category: 'event', content: `Cancelled: ${item.content}`, slot: cancelledSlot(item.slot), value: item.value, assertion: 'stated', attributedTo: null,
         confidence: 0.85, quote: gone.quote, correction: false, explicit: false, needsConfirmation: false, replaces: null, contextual: null,
-      }, ctx, { supersedes: pending.has(item.id) ? null : item.id });
+      }, { ...ctx, caseSnapshot: null }, { supersedes: pending.has(item.id) ? null : item.id });
       insert(note);
       retire(item, 'supersede', note.id);
     }
@@ -246,6 +248,13 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     }
     for (const q of answeredQuestions) retire(q, 'supersede', record.id);
     if (!replacing) room--;
+  }
+  // A court date stated again ("the April 4 trial is still on") replaces the note that it was cancelled.
+  for (const record of [...saved]) {
+    if (record.category !== 'court_date' || record.assertion === 'question' || !pending.has(record.id)) continue;
+    for (const note of live()) {
+      if (note.category === 'event' && note.slot === cancelledSlot(record.slot) && sameDate(note.value, record.value)) retire(note, 'supersede', record.id);
+    }
   }
   // Inserts first: a supersede may point at a note created later in this message (the limit is checked after the batch).
   return { ops: [...ops.filter((o) => o.op === 'insert'), ...ops.filter((o) => o.op !== 'insert')], saved, clarify, forgotten };
