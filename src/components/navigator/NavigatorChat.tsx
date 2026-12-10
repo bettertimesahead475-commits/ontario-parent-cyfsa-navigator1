@@ -35,6 +35,8 @@ export interface ChatMessage {
   verification?: Extract<NavigatorEvent, { type: "verification" }>["status"];
   route?: Extract<NavigatorEvent, { type: "meta" }>["route"];
   remembered?: string[];
+  /** Saved notes waiting for the parent's confirmation, such as a proposed change to a court date. */
+  awaiting?: string[];
   unchecked?: boolean;
   error?: string;
 }
@@ -297,7 +299,11 @@ export default function NavigatorChat() {
               patch(reply.id, (m) => ({ ...m, sources: e.sources }));
               break;
             case "memory":
-              patch(reply.id, (m) => ({ ...m, remembered: e.saved.map((s) => s.content) }));
+              patch(reply.id, (m) => ({
+                ...m,
+                remembered: e.saved.filter((s) => s.verification !== "needs_confirmation").map((s) => s.content),
+                awaiting: e.saved.filter((s) => s.verification === "needs_confirmation").map((s) => s.content),
+              }));
               setMemoryKey((k) => k + 1);
               break;
             case "done":
@@ -439,6 +445,7 @@ export default function NavigatorChat() {
             {m.verification && VERIFICATION_NOTE[m.verification] && <p className="mt-2 text-xs text-slate-500">{VERIFICATION_NOTE[m.verification]}</p>}
             {m.sources && <SourceList messageId={m.id} sources={m.sources} open={openSource?.message === m.id ? openSource.label : null} onToggle={(label) => setOpenSource(label ? { message: m.id, label } : null)} />}
             {m.remembered?.length ? <p className="mt-2 text-xs text-slate-500">Remembered: {m.remembered.join("; ")}. <button type="button" className="underline" onClick={() => setShowMemory(true)}>Review</button></p> : null}
+            {m.awaiting?.length ? <p className="mt-2 text-xs text-amber-800">Needs your confirmation: {m.awaiting.join("; ")}. <button type="button" className="underline" onClick={() => setShowMemory(true)}>Review</button></p> : null}
             {m.status !== "streaming" && m.text && <div className="mt-2 flex gap-1 text-slate-500">
               <button type="button" onClick={() => copy(m)} aria-label="Copy answer" className="rounded p-1 hover:bg-slate-100">{copied === m.id ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}</button>
               {voice.supported.synthesis && <button type="button" onClick={() => voice.state === "speaking" ? voice.stopSpeaking() : voice.speak(m.text)} aria-label={voice.state === "speaking" ? "Stop reading" : "Read aloud"} className="rounded p-1 hover:bg-slate-100">{voice.state === "speaking" ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}</button>}

@@ -60,8 +60,11 @@ export default function NavigatorMemoryPanel({ caseId, refreshKey, onClose }: { 
   const byId = useMemo(() => new Map((items ?? []).map((m) => [m.id, m])), [items]);
   const earlierVersions = (m: MemoryNote) => {
     const out: MemoryNote[] = [];
-    let cur = m.supersedes ? byId.get(m.supersedes) : undefined;
-    while (cur && out.length < 10) { out.push(cur); cur = cur.supersedes ? byId.get(cur.supersedes) : undefined; }
+    // A confirmed court-date change does not name the date it replaced; the replaced date names it instead.
+    const previous = (n: MemoryNote) => (n.supersedes ? byId.get(n.supersedes) : undefined)
+      ?? (items ?? []).find((x) => x.supersededBy === n.id && x.id !== n.id);
+    let cur = previous(m);
+    while (cur && out.length < 10 && cur.id !== m.id && !out.includes(cur)) { out.push(cur); cur = previous(cur); }
     return out;
   };
 
