@@ -1,6 +1,7 @@
 /**
- * Free-trial entitlements (owner policy 2026-11-27): every eligible verified account gets ONE free Quick Document
- * Review and ONE free Forensic Deep Scan, lifetime, never replenished. Final Case Assessment and audio transcription
+ * Free-trial entitlements (owner policy 2026-11-27, narrowed by owner directive #272 on 2026-12-10): every eligible
+ * verified account gets ONE free Quick Document Review and ONE free Forensic Deep Scan, lifetime, never replenished,
+ * both of the same single demonstration document (`fdd:<h>` below). Final Case Assessment and audio transcription
  * are paid only. Engineering record: engineering/FREE_TRIAL_POLICY_20261127.md.
  *
  * Enforcement reuses the live, qualified free_reserve_scan / free_finalize_scan / free_release_scan functions
@@ -10,6 +11,7 @@
  *   (not the uid) means deleting and re-creating an account, or a Gmail dot/+tag alias, never gets a second trial.
  * - the legacy uid counter: an account that started under the earlier 3-free-Quick-Reviews offer keeps what it was
  *   granted (3 minus what it used), reserved on that same counter.
+ * - `fdd:<h>`: the demonstration document; its one reservation's request id is `doc_<canonical document id>`.
  * - `fox:<h>`: lifetime OCR extractions for an account without a paid session (OCR is only for entitled processing).
  * - `fip:<h>:<yyyymmdd>` / `fim:<h>:<yyyymm>`: trials started per client IP per day / month (abuse detection).
  * - `plat:<lane>:<yyyymmdd>`: platform-wide daily caps checked before any provider call (lanes: paid, fq, ff, ocr).
@@ -47,6 +49,15 @@ export const FREE_TRIAL_MAX_ATTEMPTS = 3;
 export function freeAttemptKey(reservationId: string | null | undefined, uid: string): string {
   return `fat:${freeCounterKey(reservationId, uid)}`;
 }
+
+/**
+ * Free demonstration document (owner directive #272, 2026-12-10): the free Quick Review and the free Forensic Deep Scan
+ * cover ONE document per verified email, lifetime. The binding is the free_usage counter `fdd:<h>` (limit 1) whose
+ * reservation request id is the canonical document id, so the existing reserve function decides it atomically:
+ * reserved (first document; finalized at once), joined/consumed (the same document again), limit (another document).
+ * Accounts on the earlier 3-Quick offer keep those Quick Reviews on any document.
+ */
+export const FREE_DEMO_DOCUMENTS = 1;
 
 export interface FreeTrialEnv extends SupabaseTargetEnv {
   STAGING_SUPABASE_URL?: string;
@@ -108,6 +119,12 @@ export function normalizeEmail(email: string | null | undefined): string | null 
 }
 
 export const freeTrialKey = async (kind: FreeTrialKind, normalizedEmail: string) => `${kind === 'quick' ? 'fq' : 'ff'}:${await hex(normalizedEmail, 40)}`;
+export const freeDemoKey = async (normalizedEmail: string) => `fdd:${await hex(normalizedEmail, 40)}`;
+/** Same id for the same document however it was extracted: case, spacing, punctuation and Unicode form are ignored. */
+export async function canonicalDocumentId(text: string): Promise<string> {
+  const letters = text.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  return hex(letters || text.trim(), 64);
+}
 export const freeOcrKey = async (normalizedEmail: string) => `fox:${await hex(normalizedEmail, 40)}`;
 const utcDay = (now: Date) => now.toISOString().slice(0, 10).replace(/-/g, '');
 export const ipDayKey = async (ip: string, now: Date) => `fip:${await hex(ip, 32)}:${utcDay(now)}`;
@@ -214,7 +231,7 @@ export async function readFreeTrialBalance(env: FreeTrialEnv, uid: string, email
 
 export type FreeTrialReservation =
   | { status: 'reserved'; reservationId: string }
-  | { status: 'joined' | 'consumed' | 'limit' | 'email_unverified' | 'captcha_failed' | 'ip_limit' | 'attempt_limit' | 'paused' | 'unavailable' };
+  | { status: 'joined' | 'consumed' | 'limit' | 'other_document' | 'email_unverified' | 'captcha_failed' | 'ip_limit' | 'attempt_limit' | 'paused' | 'unavailable' };
 
 export interface FreeTrialRequest {
   kind: FreeTrialKind;
@@ -224,10 +241,26 @@ export interface FreeTrialRequest {
   ip: string | null;
   captchaToken: string | null;
   requestId: string;
+  /** canonicalDocumentId of the text to analyse. Required for every entitlement bound to the demonstration document. */
+  documentId: string | null;
   rpc: CreditRpc;
   env: FreeTrialEnv;
   fetcher?: typeof fetch;
   now?: Date;
+}
+
+/** Binds the account's demonstration document, or says it is already bound to this one ('same') or another ('other'). */
+async function bindFreeDemoDocument(key: string, documentId: string, rpc: CreditRpc): Promise<'same' | 'other' | 'unavailable'> {
+  if (!/^[0-9a-f]{64}$/.test(documentId)) return 'unavailable';
+  const requestId = `doc_${documentId}`;
+  const r = await reserveFreeScan(key, requestId, rpc, FREE_DEMO_DOCUMENTS).catch(() => ({ status: 'unavailable' } as { status: string; reservation_id?: string | null }));
+  if (r.status === 'consumed' || r.status === 'joined') return 'same';
+  if (r.status === 'limit') return 'other';
+  if (r.status !== 'reserved') return 'unavailable';
+  const settled = await finalizeFreeScan(key, requestId, rpc).catch(() => ({ status: 'unavailable' }));
+  if (settled.status === 'consumed') return 'same';
+  if (r.reservation_id) await releaseFreeScan(key, requestId, r.reservation_id, rpc).catch(() => undefined);
+  return 'unavailable';
 }
 
 /**
@@ -262,6 +295,13 @@ export async function reserveFreeTrial(req: FreeTrialRequest): Promise<FreeTrial
     await releaseFreeScan(key, requestId, reservationId, rpc).catch(() => undefined);
     return { status } as FreeTrialReservation;
   };
+
+  // One demonstration document: the legacy 3-Quick allowance (keyed on the uid) is the only entitlement not bound to it.
+  if (key !== req.uid) {
+    if (!req.documentId) return refuse('unavailable');
+    const bound = await bindFreeDemoDocument(await freeDemoKey(email), req.documentId, rpc);
+    if (bound !== 'same') return refuse(bound === 'other' ? 'other_document' : 'unavailable');
+  }
 
   if (captchaRequired(env)) {
     const secret = normalizeApiKey(env.TURNSTILE_SECRET_KEY);

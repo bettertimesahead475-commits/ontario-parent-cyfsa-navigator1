@@ -1,3 +1,4 @@
+import { withDemoDocument } from './testSupport/freeDemoDocument';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { SPEND_CAPS_OFF, freeIdentity, withFreeUsage } from './helpers/freeTrialTestEnv';
 import { handleAnalyzeRequest } from '../functions/api/analyze';
@@ -248,7 +249,7 @@ describe('Cloudflare Analyzer Intelligent Truncation Recovery Pipeline', () => {
     });
 
     const response = await handleAnalyzeRequest(request, env, {
-      rpc: mockRpc,
+      rpc: withDemoDocument(mockRpc),
       generate: mockGenerate as any,
       fetcher: withFreeUsage(vi.fn(async () => new Response('{}', { status: 200 })) as typeof fetch),
     });
@@ -298,7 +299,7 @@ describe('credit finalization after the report is saved', () => {
     const response = await handleAnalyzeRequest(new Request('https://staging.example/api/analyze', {
       method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer t', 'X-Analysis-Id': 'req_finalize_' + finalizeAnswers.join('_') },
       body: JSON.stringify({ documentText: SAMPLE_DOC, mode: 'fast', stream: false }),
-    }), env, { rpc: rpc as any, generate: generate as any, fetcher: withFreeUsage((fetcher as any) as typeof fetch) });
+    }), env, { rpc: withDemoDocument(rpc) as any, generate: generate as any, fetcher: withFreeUsage((fetcher as any) as typeof fetch) });
     return { response, calls, writes };
   }
 

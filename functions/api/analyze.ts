@@ -16,7 +16,7 @@ import { RATE_LIMITS, rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse
 import { readVerifiedPaidSession } from './_supabase-paid-session';
 import { reserveVerifiedPaidCredit, type CreditRpc } from './_paid-credit-reservation';
 import { finalizePaidReservation, releasePaidReservation } from './_paid-credit-lifecycle';
-import { FREE_TRIAL_MAX_CHARS, finalizeFreeReservation, platformDailyKey, releaseFreeReservation, reserveFreeTrial, spendLimit, takeCapUnit, type FreeTrialEnv } from './_free-trial';
+import { FREE_TRIAL_MAX_CHARS, canonicalDocumentId, finalizeFreeReservation, platformDailyKey, releaseFreeReservation, reserveFreeTrial, spendLimit, takeCapUnit, type FreeTrialEnv } from './_free-trial';
 import { claimJobRecord, saveCompletedJob, saveJobState } from './_analysis-jobs';
 import { createDurableJob, DurableJobStorageError, jobOwnership, nextAttemptId, type JobOwnership, readDurableJob, saveDurableInput, updateDurableJob, type AnalyzerQueueBinding, type DurableJobRecord } from './_durable-analysis-jobs';
 import { createAnalyzerQueueMessage } from './_analyzer-queue-contract';
@@ -485,7 +485,7 @@ export async function handleAnalyzeRequest(
     }
     reservationId = reservation.reservation_id;
   } else {
-    // Free trial (./_free-trial.ts): one lifetime Quick Review and one lifetime Forensic Deep Scan per verified email.
+    // Free trial (./_free-trial.ts): one lifetime Quick Review and one lifetime Forensic Deep Scan per verified email, both of one demonstration document.
     const kind = isForensic ? 'forensic' : 'quick';
     const label = isForensic ? 'Forensic Deep Scan' : 'Quick Document Review';
     if (documentText.length > FREE_TRIAL_MAX_CHARS[kind]) {
@@ -497,8 +497,14 @@ export async function handleAnalyzeRequest(
     const trial = await reserveFreeTrial({
       kind, uid, email: identity.email ?? null, emailVerified: identity.emailVerified,
       ip: request.headers.get('cf-connecting-ip'), captchaToken: request.headers.get('x-turnstile-token'),
-      requestId, rpc, env, fetcher: authFetcher,
+      requestId, documentId: await canonicalDocumentId(documentText), rpc, env, fetcher: authFetcher,
     });
+    if (trial.status === 'other_document') {
+      return Response.json(
+        { error: 'Your free demonstration covers one document, and it was used on a different document. Purchase a plan to analyze more documents. Nothing was charged.', code: 'FREE_DEMO_OTHER_DOCUMENT', kind },
+        { status: 402, headers: DEFAULT_HEADERS }
+      );
+    }
     if (trial.status === 'limit') {
       return Response.json(
         { error: `You've used your free ${label}. Purchase a plan to continue.`, code: 'FREE_LIMIT_REACHED', kind },
