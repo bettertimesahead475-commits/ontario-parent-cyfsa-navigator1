@@ -147,12 +147,12 @@ export function createSupabaseCaseProvider(rest: RestCall, objects?: ObjectReade
   return {
     async getCase(caseId: string, auth: AuthContext): Promise<CaseSnapshot | null> {
       if (!UUID.test(caseId) || !auth.uid) return null;
-      // Embedded join to accounts, filtered by the verified uid in the same query.
+      // Embedded join to accounts, filtered by the verified uid and an active account in the same query.
       let matters = requireRows(
         await rest(
           'GET',
           `navigator_matters?select=id,account_id,accounts!inner(firebase_uid)&id=eq.${encodeURIComponent(caseId)}` +
-            `&accounts.firebase_uid=eq.${encodeURIComponent(auth.uid)}&limit=1`,
+            `&accounts.firebase_uid=eq.${encodeURIComponent(auth.uid)}&accounts.status=eq.active&limit=1`,
         ),
       );
       let accessedAs: 'OWNER' | 'INVITED_REVIEWER' = 'OWNER';
