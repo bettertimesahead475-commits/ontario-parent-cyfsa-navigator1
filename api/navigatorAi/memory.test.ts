@@ -1169,6 +1169,7 @@ describe('court-date confirmation: review round on a6f252d0', () => {
     const r = await sayM(s, 'June 21, 2027.');
     expect(r.clarify.join(' ')).toMatch(/for example "My (?:case conference|settlement conference) is now June 21, 2027\."/);
     expect(r.clarify.join(' ')).not.toMatch(/trial/);
+    expect(r.clarify.join(' ')).not.toMatch(/"My [^"]*May/);
   });
 
   it('confirming the new date in the panel also closes the "new date not given" note', async () => {
