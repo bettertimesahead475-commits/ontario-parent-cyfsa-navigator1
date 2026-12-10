@@ -198,7 +198,7 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
         : [];
       // "My June 7 trial is still on" keeps the year the belief already had.
       const fuller = (duplicate.value?.length ?? 0) > (c.value?.length ?? 0);
-      const next = { ...recordFrom(c, ctx, { supersedes: duplicate.id }), ...(fuller ? { value: duplicate.value, content: duplicate.content } : {}) };
+      const next = recordFrom(fuller ? { ...c, value: duplicate.value, content: duplicate.content } : c, ctx, { supersedes: duplicate.id });
       insert(next);
       retire(duplicate, 'supersede', next.id);
       // "Actually it is June 7, not June 14": the rejected date goes too.
