@@ -157,13 +157,20 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     }
   }
 
-  // A cancelled court date is retired; deadlines and other dates on the same day are left alone.
+  // A cancelled court date is superseded by a note of the cancellation, so editing that message brings the date back.
+  // "My hearing" names the next court date, or the only court event that day; a trial on the same day stays.
+  // Deadlines and other dates on the same day are left alone.
   for (const gone of understanding.cancelled ?? []) {
-    for (const item of live()) {
-      if (item.category === 'court_date' && item.assertion !== 'question' && (gone.slot === null || item.slot === gone.slot) && sameDate(item.value, gone.value)) {
-        retire(item, 'retract');
-        forgotten.push(item);
-      }
+    const onDay = live().filter((i) => i.category === 'court_date' && i.assertion !== 'question' && sameDate(i.value, gone.value));
+    const next = onDay.filter((i) => i.slot === 'court_date:next');
+    const targets = gone.slot ? onDay.filter((i) => i.slot === gone.slot) : next.length ? next : onDay.length === 1 ? onDay : [];
+    for (const item of targets) {
+      const note = recordFrom({
+        category: 'event', content: `Cancelled: ${item.content}`, slot: null, value: item.value, assertion: 'stated', attributedTo: null,
+        confidence: 0.85, quote: gone.quote, correction: false, explicit: false, needsConfirmation: false, replaces: null, contextual: null,
+      }, ctx, { supersedes: pending.has(item.id) ? null : item.id });
+      insert(note);
+      retire(item, 'supersede', note.id);
     }
   }
 
