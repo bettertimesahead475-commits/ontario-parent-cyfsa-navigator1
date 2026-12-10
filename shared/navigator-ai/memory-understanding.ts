@@ -62,6 +62,8 @@ export interface Understanding {
   undated?: Array<{ slot: string | null; kind: 'cancelled' | 'moved'; quote: string }>;
   /** A bare "yes" or "no", which may answer a confirmation question about a court date. */
   answer?: 'yes' | 'no' | null;
+  /** The message is only a date ("June 21.", "It's now June 21 at 2 pm"): an answer to "What is the new date?". */
+  dateOnly?: { value: string; text: string; quote: string } | null;
   /** The message contained instruction-like text aimed at the assistant; nothing from it is remembered. */
   blocked: boolean;
 }
@@ -386,9 +388,9 @@ const CANCELLED = /\b(?:cancell?ed|vacated|called off|struck)\b/i;
 /** These say the date no longer holds unless only the venue or time changes ("not going ahead in person"). */
 const NOT_GOING_AHEAD = /\b(?:is off|no longer (?:on|happening|going ahead|proceeding|scheduled)|(?:not|n['’]t)(?: be)? (?:going ahead|happening|proceeding|go ahead))\b/i;
 /** "moved online, not cancelled": the cancellation is denied. */
-const NOT_CANCELLED = /\b(?:not|never|n['’]t)(?: been| being| be)? (?:cancell?ed|vacated|called off)\b/gi;
+const NOT_CANCELLED = /(?:\b(?:not|never)|n['’]t)(?: been| being| be)? (?:cancell?ed|vacated|called off)\b/gi;
 /** A new time on the same day ("rescheduled to 2 pm") keeps the date. */
-const TIME_CHANGE = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)\s*(?:now|instead)\b|\b(?:to|until|for|at|in|on)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|noon|(?:the\s+)?(?:(?:late|early|mid)[- ]?)?(?:morning|afternoon|evening))|\blater (?:that|the same|in the) day\b/i;
+const TIME_CHANGE = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)\s*(?:now|instead)\b|\b(?:to|until|for|at|in|on)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|noon|(?:the\s+)?(?:(?:late|early|mid)[- ]?)?(?:morning|afternoon|evening)(?!\s+of\b))|\blater (?:that|the same|in the) day\b/i;
 /** These say the date no longer holds unless the change is only of venue ("moved online"). */
 const RESCHEDULED = /\b(?:adjourned|postponed|rescheduled|moved|changed)\b/i;
 const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|in[- ]person|courtroom|courthouse|room \d+)\b/i;
@@ -430,6 +432,19 @@ export function bareAnswer(text: string): 'yes' | 'no' | null {
   const t = text.trim().replace(/[’]/g, "'");
   if (t.length > 60) return null;
   return YES.test(t) ? 'yes' : NO.test(t) ? 'no' : null;
+}
+
+const DATE_ONLY_FILLER = /^(?:it'?s|its|it|is|was|now|on|the|at|to|moved|new|date|yes|ok|okay|thanks|thank|you)$/;
+
+/** A message that is only a firm, unambiguous date, with at most a time and a few filler words. */
+export function bareDate(text: string): { value: string; text: string; quote: string } | null {
+  const t = text.trim().replace(/[’]/g, "'");
+  if (t.length > 80 || EVENTS.some(([re]) => re.test(t))) return null;
+  const found = dateMentions(t);
+  if (found.length !== 1 || !found[0].value || found[0].ambiguous || found[0].relative) return null;
+  const rest = `${t.slice(0, found[0].index)} ${t.slice(found[0].index + found[0].length)}`.replace(/\b\d{1,2}(?::\d{2})?\s*[ap]\.?\s*m\b\.?/gi, ' ');
+  const words = rest.toLowerCase().match(/[a-z']+/g) ?? [];
+  return words.every((w) => DATE_ONLY_FILLER.test(w)) ? { value: found[0].value, text: found[0].text, quote: t.slice(0, MAX_QUOTE_CHARS) } : null;
 }
 
 interface FrameContext { voice: boolean }
@@ -569,7 +584,7 @@ export function understandMessage(text: string, options: { voice?: boolean } = {
   // A later cancellation drops any earlier mention of that event, firm or tentative.
   const kept = candidates.filter((c) => !cancelledAt.some((g) => sameEvent(c, g) && g.at > (clauseOf.get(c) ?? -1)));
   const undated = clauses.map(undatedCourtChange).filter((u): u is NonNullable<typeof u> => u !== null);
-  return { clauses, candidates: kept.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, cancelled, undated, answer: bareAnswer(text), blocked };
+  return { clauses, candidates: kept.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, cancelled, undated, answer: bareAnswer(text), dateOnly: kept.length || cancelled.length || undated.length ? null : bareDate(text), blocked };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
