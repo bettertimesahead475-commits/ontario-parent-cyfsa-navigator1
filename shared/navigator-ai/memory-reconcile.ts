@@ -157,6 +157,16 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     }
   }
 
+  // A cancelled court date is retired; deadlines and other dates on the same day are left alone.
+  for (const gone of understanding.cancelled ?? []) {
+    for (const item of live()) {
+      if (item.category === 'court_date' && item.assertion !== 'question' && (gone.slot === null || item.slot === gone.slot) && sameDate(item.value, gone.value)) {
+        retire(item, 'retract');
+        forgotten.push(item);
+      }
+    }
+  }
+
   let room = MAX_MEMORY_ITEMS - active.length;
   for (const raw of understanding.candidates) {
     const c = raw.contextual ? resolveContextual(raw, live(), ctx.sessionId) : raw;

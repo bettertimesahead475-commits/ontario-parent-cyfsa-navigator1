@@ -56,6 +56,8 @@ export interface Understanding {
   candidates: MemoryCandidate[];
   /** Phrases the parent asked to forget ("forget that my lawyer is Dana"). */
   forget: string[];
+  /** Court dates the parent said no longer hold, with no new date ("my March 14 hearing was cancelled"). A null slot is any court date. */
+  cancelled?: Array<{ slot: string | null; value: string }>;
   /** The message contained instruction-like text aimed at the assistant; nothing from it is remembered. */
   blocked: boolean;
 }
@@ -342,10 +344,17 @@ function movedFromAnotherDate(after: string, value: string | null): boolean {
 }
 
 function pickDate(text: string): { date: ParsedDate; replaces: string | null } | null {
+  const read = readDates(text);
+  return read?.chosen ? { date: parseDate(read.chosen[0]), replaces: read.replaces } : null;
+}
+
+/** Every date in the text, split into the one it now holds (if any) and the ones the parent ruled out. */
+function readDates(text: string): { chosen: RegExpMatchArray | null; replaces: string | null; ruledOut: string[] } | null {
   const all = [...text.matchAll(DATE_RE())];
   if (!all.length) return null;
   let chosen: RegExpMatchArray | null = null;
   let replaces: string | null = null;
+  const ruledOut: string[] = [];
   const ruled = all.map((m) => {
     const at = m.index ?? 0;
     const before = text.slice(Math.max(0, at - 140), at).toLowerCase();
@@ -362,10 +371,21 @@ function pickDate(text: string): { date: ParsedDate; replaces: string | null } |
     if (ruled[i + 1].cancelledAfter || ruled[i].negated) ruled[i].out = ruled[i + 1].out = true;
   }
   all.forEach((m, i) => {
-    if (ruled[i].out) replaces = parseDate(m[0]).value ?? replaces;
+    const value = parseDate(m[0]).value;
+    if (ruled[i].out) { replaces = value ?? replaces; if (value) ruledOut.push(value); }
     else chosen ??= m;
   });
-  return chosen ? { date: parseDate(chosen[0]), replaces } : null;
+  return { chosen, replaces, ruledOut };
+}
+
+/** "My March 14 hearing was cancelled" with no new date: the court date(s) on those days no longer hold. */
+function cancelledCourtDates(clause: Clause): Array<{ slot: string | null; value: string }> {
+  if (clause.act !== 'statement' || clause.reportedBy || clause.belief || DEADLINE.test(clause.text)) return [];
+  const read = readDates(clause.text);
+  const event = EVENTS.find(([re]) => re.test(clause.text));
+  if (!read || read.chosen || !event) return [];
+  const slot = event[1] === 'next' ? null : `court_date:${event[1]}`;
+  return read.ruledOut.map((value) => ({ slot, value }));
 }
 
 interface FrameContext { voice: boolean }
@@ -475,9 +495,10 @@ export function understandMessage(text: string, options: { voice?: boolean } = {
   const clauses = analyzeMessage(text);
   const blocked = sanitizeUntrustedText(text).detected;
   const forget = clauses.filter((c) => c.act === 'forget').map((c) => c.text);
-  if (blocked) return { clauses, candidates: [], forget: [], blocked };
+  if (blocked) return { clauses, candidates: [], forget: [], cancelled: [], blocked };
   const ctx = { voice: options.voice === true };
   const candidates: MemoryCandidate[] = [];
+  const cancelled = clauses.flatMap(cancelledCourtDates);
   for (const clause of clauses) {
     if (clause.act !== 'statement' && clause.act !== 'question') continue;
     const found = frameCandidates(clause, ctx);
@@ -488,7 +509,7 @@ export function understandMessage(text: string, options: { voice?: boolean } = {
     }
     for (const c of fromFrames) if (!candidates.some((o) => o.content.toLowerCase() === c.content.toLowerCase())) candidates.push(c);
   }
-  return { clauses, candidates: candidates.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, blocked };
+  return { clauses, candidates: candidates.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, cancelled, blocked };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
