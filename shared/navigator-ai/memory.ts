@@ -107,10 +107,14 @@ export const isMemoryVerification = isOneOf(MEMORY_VERIFICATIONS);
 
 export const isConsequential = (item: Pick<MemoryItem, 'category'>) => CONSEQUENTIAL_CATEGORIES.has(item.category);
 
-/** Conflicts point only at records that are still active, so deleting or correcting one clears the warning. */
+/**
+ * Conflicts of active records point only at records that are still active, so deleting or correcting one clears the
+ * warning. Retired records keep theirs: restoring one after an edit brings its open question back with it.
+ */
 export function withLiveConflicts(items: readonly MemoryItem[]): MemoryItem[] {
   const active = new Set(items.filter((i) => i.status === 'active').map((i) => i.id));
   return items.map((i) => {
+    if (i.status !== 'active') return i;
     const live = i.conflictsWith.filter((id) => active.has(id) && id !== i.id);
     return live.length === i.conflictsWith.length ? i : { ...i, conflictsWith: live };
   });

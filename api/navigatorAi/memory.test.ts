@@ -1127,3 +1127,44 @@ describe('court-date confirmation: review round on 5e92da28', () => {
     }
   });
 });
+
+describe('court-date confirmation: review round on a6f252d0', () => {
+  const dates = async (s: ReturnType<typeof createInMemoryMemoryStore>) => (await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value).sort();
+  let n = 0;
+  const sayM = (s: ReturnType<typeof createInMemoryMemoryStore>, text: string, opts: Parameters<typeof say>[2] = {}) => say(s, text, { messageId: `r${++n}`, ...opts });
+
+  it('editing the "yes" to "no" in one step (as the chat does) withdraws the proposed date', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My trial is on June 7, 2027.');
+    await sayM(s, 'My June 7 trial was moved to June 21, 2027.', { messageId: 'e-move' });
+    await sayM(s, 'Yes.', { messageId: 'e-yes' });
+    const all = await s.list(UID, null, { includeHistory: true });
+    const retract = retractForMessages(all, ['e-yes']);
+    const result = reconcile(previewOps(all, retract), understandMessage('No.'), { sessionId: SESSION_ID, messageId: 'e-yes-2' });
+    await s.apply(UID, null, [...retract, ...result.ops]);
+    expect(await dates(s)).toEqual(['2027-06-07']);
+  });
+
+  it('a lone date after two postponements in one message asks which hearing it is for', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My trial is on June 7, 2027.');
+    await sayM(s, 'My case conference is on May 3, 2027.');
+    await sayM(s, 'My trial was postponed. My case conference was postponed too.');
+    const waiting = (await active(s)).filter((i) => i.slot?.startsWith('moved:'));
+    expect(waiting).toHaveLength(2);
+    const r = await sayM(s, 'June 21, 2027.');
+    expect(r.clarify.join(' ')).toMatch(/Ask which court date June 21, 2027 is for/);
+    expect(await dates(s)).toEqual(['2027-05-03', '2027-06-07']);
+  });
+
+  it('confirming the new date in the panel also closes the "new date not given" note', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My trial is on June 7, 2027.');
+    await sayM(s, 'My trial was postponed.');
+    await sayM(s, 'June 21, 2027.');
+    const proposal = (await active(s)).find((i) => i.value === '2027-06-21')!;
+    await s.apply(UID, null, confirmOps(await s.list(UID, null, { includeHistory: true }), proposal.id)!);
+    expect(await dates(s)).toEqual(['2027-06-21']);
+    expect((await active(s)).map((i) => i.content)).not.toContainEqual(expect.stringMatching(/^Moved, new date not given/));
+  });
+});
