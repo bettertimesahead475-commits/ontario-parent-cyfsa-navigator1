@@ -1,4 +1,4 @@
-import manifest from '../../d1/legal-kb/parent-launch-reviewed-manifest.json';
+import manifest from '../../d1/legal-kb/parent-launch-reviewed-manifest.json' with { type: 'json' };
 import { sha256Hex, type KnowledgeBase } from './d1-kb';
 
 export const REVIEWED_CORPUS_VERSION = 'on-cyfsa-part-v-starter-2026-12-06';
