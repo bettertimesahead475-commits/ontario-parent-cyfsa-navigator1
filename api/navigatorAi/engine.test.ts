@@ -19,7 +19,7 @@ describe('classifyTurn', () => {
   });
 
   it('routes Ontario child protection questions to the legal domain with verification', () => {
-    for (const q of ['What can CAS do if they come to my house?', 'How long do I have to file an answer to a protection application?', 'What does section 74 of the CYFSA say?', 'What is the five-day rule?', 'Explain the 5 day rule to me']) {
+    for (const q of ['What can CAS do if they come to my house?', 'How long do I have to file an answer to a protection application?', 'What does section 74 of the CYFSA say?', 'What is the five-day rule?', 'Explain the 5 day rule to me', 'Does the five-day limit include weekends?']) {
       expect(c(q)).toMatchObject({ domain: 'legal', verify: true });
     }
   });
