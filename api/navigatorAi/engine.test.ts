@@ -13,15 +13,21 @@ describe('classifyTurn', () => {
   const c = (text: string, extra: Partial<Parameters<typeof classifyTurn>[0]> = {}) => classifyTurn({ text, caseSelected: false, ...extra });
 
   it('keeps everyday questions general and on the fast tier', () => {
-    for (const q of ['What is a good recipe for banana bread?', 'Help me plan a five-day trip', 'Help me plan my five-day window in Montréal', 'Make me a 5-day meal plan', 'Suggest activities for the five-day window before school starts', 'When does the five-day window for my trip start?', 'Explain photosynthesis simply', 'Help me write a birthday message for my mom', 'hi']) {
+    for (const q of ['What is a good recipe for banana bread?', 'Help me plan a five-day trip', 'Help me plan my five-day window in Montréal', 'Make me a 5-day meal plan', 'Suggest activities for the five-day window before school starts', 'When does the five-day window for my trip start?', 'Do holidays affect the five-day window for my return shipment?', 'Is there a five-day window to return this jacket to the store?', 'Explain photosynthesis simply', 'Help me write a birthday message for my mom', 'hi']) {
       expect(c(q)).toMatchObject({ domain: 'general', verify: false, tier: 'fast' });
     }
   });
 
   it('routes Ontario child protection questions to the legal domain with verification', () => {
-    for (const q of ['What can CAS do if they come to my house?', 'How long do I have to file an answer to a protection application?', 'What does section 74 of the CYFSA say?', 'What is the five-day rule?', 'Explain the 5 day rule to me', 'Does the five-day limit include weekends?', 'Does the five-day window include weekends?', 'Does the five-day window start when they took my son?', 'When does the five-day window end?', 'How are weekends counted in the five-day window?']) {
+    for (const q of ['What can CAS do if they come to my house?', 'How long do I have to file an answer to a protection application?', 'What does section 74 of the CYFSA say?', 'What is the five-day rule?', 'Explain the 5 day rule to me', 'Does the five-day limit include weekends?', 'Does the five-day window include weekends?', 'Does the five-day window start when they took my son?', 'When does the five-day window end?', 'What is the five-day window?', 'When will the five-day window after they took my son close?', 'How are weekends counted in the five-day window?']) {
       expect(c(q)).toMatchObject({ domain: 'legal', verify: true });
     }
+  });
+
+  it('a bare five-day window gets the legal safeguards and a question about what it refers to; a return shipment does not', () => {
+    expect(c('What is the five-day window?', { caseSelected: true })).toMatchObject({ verify: true });
+    expect(c('Do holidays affect the five-day window for my return shipment?', { caseSelected: true })).toMatchObject({ domain: 'general', verify: false });
+    expect(systemPromptFor({ domain: 'legal' }, { hasMemory: false })).toContain('"five-day window" (or a similar short window) without saying what it refers to, ask what it refers to before giving any deadline');
   });
 
   it('routes case references to the case domain only when a case is selected', () => {
