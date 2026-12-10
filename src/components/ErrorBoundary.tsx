@@ -3,6 +3,8 @@ import { AlertTriangle, RefreshCw } from "lucide-react";
 
 interface Props {
   children: ReactNode;
+  /** The current route. Navigating elsewhere clears an error shown for the previous page. */
+  resetKey?: string;
 }
 
 interface State {
@@ -24,6 +26,10 @@ export class ErrorBoundary extends ComponentClass {
 
   public static getDerivedStateFromError(error: Error): State {
     return { hasError: true, error };
+  }
+
+  public componentDidUpdate(prev: Props) {
+    if (this.state.hasError && prev.resetKey !== this.props.resetKey) this.setState({ hasError: false, error: null });
   }
 
   public componentDidCatch(error: Error, errorInfo: any) {
