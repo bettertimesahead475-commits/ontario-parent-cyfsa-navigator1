@@ -1,4 +1,5 @@
 import { saveBrowserWorkspaceDocument, type LocalWorkspaceRecord } from './localWorkspace';
+import { BINDER_LIMIT_CHARS } from '../../../shared/browserAssessmentLimits';
 
 /** Same identity as the server's canonicalDocumentId: page markers, case, spacing and punctuation do not matter. */
 const letters = (text: string) => text.replace(/\[Page \d+\]/gi, ' ').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
@@ -27,7 +28,16 @@ export function missingSources(records: readonly LocalWorkspaceRecord[]): Missin
 }
 
 export const ATTACHABLE_TEXT = '.txt,.md,text/plain,text/markdown';
-const MAX_ATTACHED_CHARS = 400_000;
+
+/** UTF-8, or UTF-16 with a byte-order mark (Windows "Unicode" text). Anything else is refused rather than guessed. */
+async function readText(file: File): Promise<string> {
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  const encoding = bytes[0] === 0xff && bytes[1] === 0xfe ? 'utf-16le' : bytes[0] === 0xfe && bytes[1] === 0xff ? 'utf-16be' : 'utf-8';
+  let text: string;
+  try { text = new TextDecoder(encoding, { fatal: true }).decode(bytes); } catch { text = '\u0000'; }
+  if (text.includes('\u0000')) throw new Error(`${file.name} is not plain text that can be read. Save it as a UTF-8 text file (.txt) and attach it again. Nothing was sent or charged.`);
+  return text;
+}
 
 /**
  * Adds the readable text of a file to a Binder record that has none, in this browser only. The record keeps its saved
@@ -36,8 +46,8 @@ const MAX_ATTACHED_CHARS = 400_000;
 export async function attachBinderText(record: LocalWorkspaceRecord, file: File): Promise<void> {
   const textual = /^text\/(plain|markdown)$/.test(file.type) || /\.(txt|md)$/i.test(file.name);
   if (!textual) throw new Error(`Attach a text copy (.txt) of ${record.filename}. Nothing was sent or charged.`);
-  const text = (await file.text()).replace(/\r\n?/g, '\n');
+  const text = (await readText(file)).replace(/\r\n?/g, '\n');
   if (!text.trim()) throw new Error(`${file.name} has no readable text. Nothing was sent or charged.`);
-  if (text.length > MAX_ATTACHED_CHARS) throw new Error(`${file.name} is too long to attach here. Nothing was sent or charged.`);
+  if (text.length > BINDER_LIMIT_CHARS) throw new Error(`${file.name} is longer than a Final Report can read (${BINDER_LIMIT_CHARS.toLocaleString('en-CA')} characters). Attach a shorter text copy. Nothing was sent or charged.`);
   await saveBrowserWorkspaceDocument({ owner: record.owner, caseId: record.caseId }, record.documentId, undefined, text);
 }
