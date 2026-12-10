@@ -9,6 +9,7 @@ import {
   type AssessmentEnv, type CaseAssessmentDeps, type StoredReport,
 } from "../functions/api/_case-assessment";
 import type { CreditRpc } from "../functions/api/_paid-credit-reservation";
+import { canonicalDocumentId, freeDemoKey, freeFinalReportKey } from "../functions/api/_free-trial";
 import type { ObjectStore } from "../functions/api/_case-documents";
 import type { GenerateFn } from "./services/analyzerSections";
 import { buildSourcePacket, type CaseDocumentText } from "../src/utils/caseWorkspace/caseSourcePacket";
@@ -107,35 +108,66 @@ function fakeStore(files: Record<string, string>): ObjectStore {
   } as unknown as ObjectStore;
 }
 
+/** An in-memory free-scan ledger: one row per (key, request), counted against p_limit, like free_reserve_scan. */
+function freeLedger() {
+  const books = new Map<string, Map<string, { status: "reserved" | "consumed"; id: string }>>();
+  const book = (key: string) => { if (!books.has(key)) books.set(key, new Map()); return books.get(key)!; };
+  const handle = (name: string, a: Record<string, any>) => {
+    const b = book(a.p_uid);
+    const entry = b.get(a.p_request);
+    if (name === "free_reserve_scan") {
+      if (entry) return { status: entry.status === "consumed" ? "consumed" : "joined", reservation_id: null };
+      if (b.size >= a.p_limit) return { status: "limit", reservation_id: null };
+      const id = `free_res_${a.p_uid}_${crypto.randomUUID().replace(/-/g, "")}`;
+      b.set(a.p_request, { status: "reserved", id });
+      return { status: "reserved", reservation_id: id, used: b.size };
+    }
+    if (name === "free_finalize_scan") {
+      if (!entry) return { status: "missing" };
+      entry.status = "consumed";
+      return { status: "consumed" };
+    }
+    if (entry?.status === "reserved" && entry.id === a.p_reservation_id) { b.delete(a.p_request); return { status: "released" }; }
+    return { status: "noop" };
+  };
+  const seed = (key: string, request: string) => book(key).set(request, { status: "consumed", id: "seeded" });
+  return { handle, books, book, seed };
+}
+
 function fakeRpc(
   reserve: Record<string, unknown> = { status: "reserved", reservation_id: "res-1" },
   opts: { finalize?: Record<string, unknown>[]; release?: Record<string, unknown> } = {},
 ) {
   const calls: string[] = [];
   const finalize = [...(opts.finalize ?? [])];
-  const rpc = vi.fn(async (name: string) => {
+  const free = freeLedger();
+  const rpc = vi.fn(async (name: string, args: Record<string, unknown> = {}) => {
+    if (name.startsWith("free_")) {
+      if (!String(args.p_uid).startsWith("plat:") && !String(args.p_uid).startsWith("fip:") && !String(args.p_uid).startsWith("fim:")) calls.push(name);
+      return free.handle(name, args);
+    }
     calls.push(name);
     if (name === "paid_reserve_credit") return reserve;
     if (name === "paid_finalize_credit") return finalize.length ? finalize.shift()! : { status: "consumed" };
     if (name === "paid_release_credit") return opts.release ?? { status: "released" };
     throw new Error("unexpected rpc " + name);
   });
-  return { rpc, calls };
+  return { rpc, calls, free };
 }
 
 function setup(o: {
   tier?: string; reserve?: Record<string, unknown>; generate?: () => Promise<unknown>;
   members?: Row[]; auth?: "verified" | "denied"; paid?: "verified" | "unavailable";
-  finalize?: Record<string, unknown>[]; release?: Record<string, unknown>;
+  finalize?: Record<string, unknown>[]; release?: Record<string, unknown>; emailVerified?: boolean;
 } = {}) {
   const rest = fakeRest({ members: o.members });
-  const { rpc, calls } = fakeRpc(o.reserve, { finalize: o.finalize, release: o.release });
+  const { rpc, calls, free } = fakeRpc(o.reserve, { finalize: o.finalize, release: o.release });
   const generate = vi.fn(o.generate ?? (async () => ({ text: GOOD, model: "test", durationMs: 1 })));
   const deps: CaseAssessmentDeps = {
     fetcher: rest.fetcher as unknown as typeof fetch,
     authenticate: async () => (o.auth === "denied"
       ? { status: "denied" as const }
-      : { status: "verified" as const, uid: OWNER_UID, email: "owner@example.test", emailVerified: true }),
+      : { status: "verified" as const, uid: OWNER_UID, email: "owner@example.test", emailVerified: o.emailVerified ?? true }),
     readPaidSession: async () => (o.paid === "unavailable"
       ? { status: "unavailable" as const }
       : { status: "verified" as const, session: {
@@ -146,7 +178,7 @@ function setup(o: {
     rpc: rpc as unknown as CreditRpc,
     generate: generate as unknown as GenerateFn,
   };
-  return { deps, rest, calls, generate, rpc };
+  return { deps, rest, calls, generate, rpc, free };
 }
 
 function req(body: unknown = { requestId: "req-00000001" }, session: string | null = SESSION) {
@@ -184,11 +216,12 @@ describe("case assessment route", () => {
     expect(s.generate).toHaveBeenCalledTimes(1);
   });
 
-  it("refuses a request that is not from a Pro session, before any charge", async () => {
+  it("treats a request that is not from a Pro session as the free demonstration, and never touches paid credit", async () => {
     const s = setup({ tier: "Basic" });
     const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
     expect(res.status).toBe(403);
-    expect(s.calls).toEqual([]);
+    expect((await res.json()).code).toBe("FREE_DEMO_NOT_STARTED");
+    expect(s.calls.filter(c => c.startsWith("paid_"))).toEqual([]);
     expect(s.generate).not.toHaveBeenCalled();
   });
 
@@ -302,11 +335,12 @@ describe("case assessment route", () => {
     expect(denied.calls).toEqual([]);
   });
 
-  it("refuses without a session header, before any lookup", async () => {
+  it("without a session header, offers only the free demonstration and never touches paid credit", async () => {
     const s = setup();
     const res = await handleRequestCaseAssessment(req({ requestId: "req-00000006" }, null), ENV, MATTER, s.deps);
     expect(res.status).toBe(403);
-    expect(s.calls).toEqual([]);
+    expect(s.calls.filter(c => c.startsWith("paid_"))).toEqual([]);
+    expect(s.generate).not.toHaveBeenCalled();
   });
 
   it("returns no report from GET until one has completed", async () => {
@@ -742,3 +776,115 @@ describe("assessment from selected Binder files", () => {
     expect(s.rest.tables.navigator_case_assessments[0].report).toBeNull();
   });
 });
+
+describe("free demonstration: single-document Final Report", () => {
+  const EMAIL = "owner@example.test";
+  const bindDemo = async (s: ReturnType<typeof setup>, text = DOC_TEXT) =>
+    s.free.seed(await freeDemoKey(EMAIL), `doc_${await canonicalDocumentId(text)}`);
+  const finalBook = async (s: ReturnType<typeof setup>) => [...s.free.book(await freeFinalReportKey(EMAIL)).values()];
+  const addSecondDocument = (s: ReturnType<typeof setup>) => {
+    s.rest.tables.navigator_case_documents.push({
+      id: "doc-2", matter_id: MATTER, account_id: ACCOUNT, filename: "Synthetic notes.txt",
+      text_storage_path: "text/doc-2.txt", deleted_at: null, created_at: "2026-11-02T00:00:00Z",
+    });
+    s.deps.store = fakeStore({ "text/doc-1.txt": DOC_TEXT, "text/doc-2.txt": "[Page 1]\nA second synthetic document.\n" });
+  };
+
+  it("a new customer gets one Final Report of the demonstration document, with no paid credit", async () => {
+    const s = setup();
+    await bindDemo(s);
+    const res = await handleRequestCaseAssessment(req({ requestId: "req-free-0001" }, null), ENV, MATTER, s.deps);
+    expect(res.status).toBe(200);
+    expect((await res.json()).reused).toBe(false);
+    expect(s.calls.filter(c => c.startsWith("paid_"))).toEqual([]);
+    expect(await finalBook(s)).toEqual([expect.objectContaining({ status: "consumed" })]);
+    expect(s.rest.tables.navigator_case_assessments[0]).toMatchObject({ status: "completed", session_id: "free-demo" });
+    // Reopening it is free and does not generate again.
+    const again = await handleRequestCaseAssessment(req({ requestId: "req-free-0002" }, null), ENV, MATTER, s.deps);
+    expect((await again.json()).reused).toBe(true);
+    expect(s.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("the free Final Report is used once: a changed source set needs a plan", async () => {
+    const s = setup();
+    await bindDemo(s);
+    await handleRequestCaseAssessment(req({ requestId: "req-free-0003" }, null), ENV, MATTER, s.deps);
+    s.deps.store = fakeStore({ "text/doc-1.txt": DOC_TEXT + "\nAn added synthetic paragraph.\n" });
+    const res = await handleRequestCaseAssessment(req({ requestId: "req-free-0004" }, null), ENV, MATTER, s.deps);
+    expect(res.status).toBe(402);
+    expect((await res.json()).code).toBe("FREE_FINAL_REPORT_USED");
+    expect(s.generate).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses a document other than the demonstration document and releases the reservation", async () => {
+    const s = setup();
+    await bindDemo(s, "A different synthetic document that was analysed for free.");
+    const res = await handleRequestCaseAssessment(req({ requestId: "req-free-0005" }, null), ENV, MATTER, s.deps);
+    expect(res.status).toBe(402);
+    expect((await res.json()).code).toBe("FREE_DEMO_OTHER_DOCUMENT");
+    expect(await finalBook(s)).toEqual([]);
+    expect(s.generate).not.toHaveBeenCalled();
+    expect(s.rest.tables.navigator_case_assessments[0].status).toBe("failed");
+  });
+
+  it("does not choose the demonstration document itself: a free analysis must come first", async () => {
+    const s = setup();
+    const res = await handleRequestCaseAssessment(req({ requestId: "req-free-0006" }, null), ENV, MATTER, s.deps);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("FREE_DEMO_NOT_STARTED");
+    expect([...s.free.book(await freeDemoKey(EMAIL)).values()]).toEqual([]);
+    expect(await finalBook(s)).toEqual([]);
+  });
+
+  it("a case-wide assessment of several documents stays paid", async () => {
+    const s = setup();
+    await bindDemo(s);
+    addSecondDocument(s);
+    const res = await handleRequestCaseAssessment(req({ requestId: "req-free-0007" }, null), ENV, MATTER, s.deps);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("ENTITLEMENT_REQUIRED");
+    expect(s.calls).toEqual([]);
+    expect(s.generate).not.toHaveBeenCalled();
+    // A Pro session still assesses both documents from its allowance.
+    const pro = await handleRequestCaseAssessment(req({ requestId: "req-free-0008" }), ENV, MATTER, s.deps);
+    expect(pro.status).toBe(200);
+    expect(s.calls).toEqual(["paid_reserve_credit", "paid_finalize_credit"]);
+  });
+
+  it("needs a verified email", async () => {
+    const s = setup({ emailVerified: false });
+    await bindDemo(s);
+    const res = await handleRequestCaseAssessment(req({ requestId: "req-free-0009" }, null), ENV, MATTER, s.deps);
+    expect(res.status).toBe(403);
+    expect((await res.json()).code).toBe("EMAIL_UNVERIFIED");
+    expect(s.generate).not.toHaveBeenCalled();
+  });
+
+  it("a failed generation releases the free report, and a retry uses it once", async () => {
+    let fail = true;
+    const s = setup({ generate: async () => { if (fail) { fail = false; throw new Error("synthetic upstream failure"); } return { text: GOOD, model: "test", durationMs: 1 }; } });
+    await bindDemo(s);
+    const first = await handleRequestCaseAssessment(req({ requestId: "req-free-0010" }, null), ENV, MATTER, s.deps);
+    expect(first.status).toBeGreaterThanOrEqual(500);
+    expect(await finalBook(s)).toEqual([]);
+    const retry = await handleRequestCaseAssessment(req({ requestId: "req-free-0011" }, null), ENV, MATTER, s.deps);
+    expect(retry.status).toBe(200);
+    expect(await finalBook(s)).toEqual([expect.objectContaining({ status: "consumed" })]);
+    expect(s.calls.filter(c => c.startsWith("paid_"))).toEqual([]);
+  });
+
+  it("the free report is shared across Gmail aliases of one address", async () => {
+    const s = setup();
+    s.deps.authenticate = async () => ({ status: "verified" as const, uid: OWNER_UID, email: "Own.Er+demo@gmail.com", emailVerified: true });
+    s.free.seed(await freeDemoKey("owner@gmail.com"), `doc_${await canonicalDocumentId(DOC_TEXT)}`);
+    s.free.seed(await freeFinalReportKey("owner@gmail.com"), "req-earlier-report");
+    const res = await handleRequestCaseAssessment(req({ requestId: "req-free-0012" }, null), ENV, MATTER, s.deps);
+    expect(res.status).toBe(402);
+    expect((await res.json()).code).toBe("FREE_FINAL_REPORT_USED");
+  });
+
+  it("page markers do not change a document's identity", async () => {
+    expect(await canonicalDocumentId("[Page 1]\nThe parent attended.\n[Page 2]\nVisits resumed.")).toBe(await canonicalDocumentId("The parent attended. Visits resumed."));
+  });
+});
+

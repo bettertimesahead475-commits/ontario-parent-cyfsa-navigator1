@@ -206,7 +206,7 @@ function CaseAssessment({ matterId, browserBinder, owner }: { matterId: string; 
         ) : (
           <div className="space-y-2 rounded border p-3">
             <p className="text-sm">
-              This uses one assessment credit from your Pro allowance. Reopening a saved assessment and retrying a failed one add no charge.
+              This uses one assessment credit from your Pro allowance. Without a plan, it uses your free Final Report, which covers your one demonstration document only. Reopening a saved assessment and retrying a failed one add no charge.
             </p>
             {browserBinder && <p className="text-sm">
               Confirming sends the names and extracted text of the {selected.length} selected files for AI processing.

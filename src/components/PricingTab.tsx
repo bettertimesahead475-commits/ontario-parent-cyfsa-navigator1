@@ -419,10 +419,10 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                 </span>
                 <p className="text-slate-700 font-semibold text-xs flex items-center gap-1.5">
                   <FileSearch className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  <span>1 Free Demonstration Document: Quick Review + Forensic Deep Scan</span>
+                  <span>1 Free Demonstration Document: Quick Review + Forensic Deep Scan + Final Report</span>
                 </p>
                 <p className="text-[10.5px] text-slate-500 leading-tight pt-1 border-t border-slate-200/60">
-                  One document per verified email, lifetime: a Quick Document Review and a Forensic Deep Scan of that same document, up to 30 pages and 10 MB. Additional documents need a plan. Completed reports stay viewable and exportable. Audio transcription and Final Case Assessment are paid.
+                  One document per verified email, lifetime: a Quick Document Review, a Forensic Deep Scan and a single-document Final Report of that same document, up to 30 pages and 10 MB. Additional documents need a plan. Completed reports stay viewable and exportable. Audio transcription and a Final Case Assessment of several documents are paid.
                 </p>
               </div>
 
@@ -430,7 +430,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
               <div className="space-y-2.5 pt-1 text-xs text-slate-700">
                 <div className="flex items-start gap-2.5">
                   <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
-                  <span>1 Free Demonstration Document: Quick Review + Forensic Deep Scan</span>
+                  <span>1 Free Demonstration Document: Quick Review + Forensic Deep Scan + Final Report</span>
                 </div>
                 <div className="flex items-start gap-2.5">
                   <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
