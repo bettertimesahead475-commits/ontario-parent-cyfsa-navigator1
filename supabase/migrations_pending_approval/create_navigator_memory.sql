@@ -40,7 +40,9 @@ create index if not exists navigator_memory_owner_case_idx on public.navigator_m
 create index if not exists navigator_memory_source_message_idx on public.navigator_memory (source_message_id) where source_message_id is not null;
 
 alter table public.navigator_memory enable row level security;
-revoke all on public.navigator_memory from anon, authenticated;
+revoke all on public.navigator_memory from public, anon, authenticated;
+-- Explicit, so the server role works on a database without default table grants.
+grant select, insert, update, delete on public.navigator_memory to service_role;
 
 -- p_ops: [{op:'insert', record:{...}} | {op:'supersede', id, version, by} | {op:'retract'|'restore', id, version}
 --         | {op:'patch', id, version, set:{verification?, confidence?, conflicts_with?, supporting_document_ids?, assertion?}}]
