@@ -103,10 +103,13 @@ const isChangeNote = (i: Pick<MemoryItem, 'category' | 'slot'>) => i.category ==
 const dateTextOf = (item: Pick<MemoryItem, 'content'>) => (item.content.includes(':') ? item.content.slice(item.content.indexOf(':') + 1).trim() : item.content);
 
 /** "your June 7 trial" */
-function eventPhrase(item: Pick<MemoryItem, 'content'>): string {
+function eventNoun(item: Pick<MemoryItem, 'content'>): string {
   const label = labelOf(item).trim();
-  const noun = /^next court date$/i.test(label) ? 'court date' : label.charAt(0).toLowerCase() + label.slice(1);
-  return `your ${dateTextOf(item)} ${noun}`;
+  return /^next court date$/i.test(label) ? 'court date' : label.charAt(0).toLowerCase() + label.slice(1);
+}
+
+function eventPhrase(item: Pick<MemoryItem, 'content'>): string {
+  return `your ${dateTextOf(item)} ${eventNoun(item)}`;
 }
 
 /** The new time stated after the new date, as "2 p.m.". */
@@ -323,8 +326,7 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     const target = sameMessage.length === 1 ? courtTargets(sameMessage[0])[0] : null;
     if (sameMessage.length > 1) {
       const hearings = sameMessage.map((n) => courtTargets(n)[0]);
-      const noun = eventPhrase(hearings[0]).replace(/^your \S+(?: \d{1,2},)?(?: \d{4})? /, '');
-      clarify.push(`The parent gave a new date but more than one court date was postponed. Ask whether ${understanding.dateOnly.text} is for ${hearings.map(eventPhrase).join(' or ')}, and ask them to say the hearing and the date together, for example "My ${noun} is now ${understanding.dateOnly.text}." Change nothing until they say.`);
+      clarify.push(`The parent gave a new date but more than one court date was postponed. Ask whether ${understanding.dateOnly.text} is for ${hearings.map(eventPhrase).join(' or ')}, and ask them to say the hearing and the date together, for example "My ${eventNoun(hearings[0])} is now ${understanding.dateOnly.text}." Change nothing until they say.`);
     }
     if (target) {
       candidates.push({
