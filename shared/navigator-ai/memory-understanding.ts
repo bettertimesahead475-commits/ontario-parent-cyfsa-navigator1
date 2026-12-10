@@ -329,7 +329,7 @@ const RANGE_BEFORE = /\b(?:runs?|running|ran|lasts?|lasting|lasted|goes|going|co
 // "will no longer run from March 14", "won't start on March 14": a negated schedule rules the date out.
 const NEGATED_SCHEDULE = /(?:\bnot|\bno longer|\bnever|n['’]t)\s(?:be\s)?(?:run(?:ning)?|start(?:ing)?|begin(?:ning)?|held|heard|happen(?:ing)?|proceed(?:ing)?|go(?:ing)? ahead|tak(?:e|ing) place)\s(?:from|on)\s(?:the\s)?$/;
 const RANGE_JOIN = /^,?\s*(?:to|through|until|till|-|–|—)\s*$/i;
-const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b|^(?: \w+)?(?: date| hearing)? (?:is not|was not|will not be|isn['’]t|wasn['’]t|won['’]t be|won['’]t) (?:going ahead|happening|proceeding|go ahead)\b/;
+const RULED_OUT_AFTER = /^(?: [\w-]+)?(?: date| hearing| trial| motion| conference)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off|off|no longer)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b|^(?: [\w-]+)?(?: date| hearing| trial| motion| conference)? (?:is not|was not|will not be|isn['’]t|wasn['’]t|won['’]t be|won['’]t) (?:going ahead|happening|proceeding|go ahead)\b/;
 
 // "My March 21 hearing was moved up from March 14": the first date is the new one.
 const MOVED_FROM_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:moved|adjourned|rescheduled|postponed)(?: up| back| forward| ahead)? from\b/;
@@ -384,7 +384,7 @@ const NOT_GOING_AHEAD = /\b(?:is off|no longer (?:on|happening|going ahead|proce
 /** "moved online, not cancelled": the cancellation is denied. */
 const NOT_CANCELLED = /\b(?:not|never|n['’]t)(?: been| being| be)? (?:cancell?ed|vacated|called off)\b/gi;
 /** A new time on the same day ("rescheduled to 2 pm") keeps the date. */
-const TIME_CHANGE = /\b(?:to|until|for|at)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|noon|the morning|the afternoon)/i;
+const TIME_CHANGE = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|\b(?:to|until|for|at|in)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|noon|(?:the\s+)?(?:(?:late|early|mid)[- ]?)?(?:morning|afternoon|evening))|\blater (?:that|the same|in the) day\b/i;
 /** These say the date no longer holds unless the change is only of venue ("moved online"). */
 const RESCHEDULED = /\b(?:adjourned|postponed|rescheduled|moved|changed)\b/i;
 const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|in[- ]person|courtroom|courthouse|room \d+)\b/i;
@@ -393,8 +393,11 @@ const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|i
 function cancelledCourtDates(clause: Clause): Array<{ slot: string | null; value: string; quote: string }> {
   if (clause.act !== 'statement' || clause.reportedBy || clause.belief || DEADLINE.test(clause.text)) return [];
   const text = clause.text.replace(NOT_CANCELLED, ' ');
-  const sameDay = VENUE_CHANGE.test(text) || TIME_CHANGE.test(text);
-  if (!CANCELLED.test(text) && !((NOT_GOING_AHEAD.test(text) || RESCHEDULED.test(text)) && !sameDay)) return [];
+  // Only a venue or time named after the change is the new one: "my Zoom trial is off" still cancels.
+  const change = [NOT_GOING_AHEAD.exec(text), RESCHEDULED.exec(text)].filter((m) => m).sort((a, b) => a!.index - b!.index)[0];
+  const after = change ? text.slice(change.index) : '';
+  const sameDay = VENUE_CHANGE.test(after) || TIME_CHANGE.test(after);
+  if (!CANCELLED.test(text) && !(change && !sameDay)) return [];
   const read = readDates(clause.text);
   const event = EVENTS.find(([re]) => re.test(clause.text));
   if (!read || read.chosen || !event) return [];
@@ -532,10 +535,11 @@ export function understandMessage(text: string, options: { voice?: boolean } = {
   // Within one message the later clause about the same court event wins: "it's still on. Actually, it was cancelled."
   // Only the parent's own firm statement counts against a cancellation, not a belief or someone else's claim.
   const sameEvent = (c: MemoryCandidate, g: { slot: string | null; value: string }) =>
-    c.category === 'court_date' && c.assertion === 'stated' && c.slot === (g.slot ?? 'court_date:next') && sameDate(c.value, g.value);
+    c.category === 'court_date' && c.slot === (g.slot ?? 'court_date:next') && sameDate(c.value, g.value);
   const cancelled = cancelledAt
-    .filter((g) => !candidates.some((c) => sameEvent(c, g) && (clauseOf.get(c) ?? -1) > g.at))
+    .filter((g) => !candidates.some((c) => c.assertion === 'stated' && sameEvent(c, g) && (clauseOf.get(c) ?? -1) > g.at))
     .map(({ at: _at, ...g }) => g);
+  // A later cancellation drops any earlier mention of that event, firm or tentative.
   const kept = candidates.filter((c) => !cancelledAt.some((g) => sameEvent(c, g) && g.at > (clauseOf.get(c) ?? -1)));
   return { clauses, candidates: kept.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, cancelled, blocked };
 }
