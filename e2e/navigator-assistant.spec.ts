@@ -178,6 +178,7 @@ test("Navigator reads the Analyzer's case and saved reports, remembers correctio
   await ask(page, "The worker says I missed the March 3 visit.", /I noted that/);
   // The move waits for the parent's "yes"; until then both dates are flagged and the old one stays.
   await ask(page, "My hearing was moved from March 14, 2027 to March 21, 2027.", "Should I move your March 14, 2027 court date to March 21, 2027?");
+  await expect(page.getByText("Needs your confirmation: Next court date: March 21, 2027.")).toBeVisible();
   const waiting = (await memory.list(E2E_UID, E2E_MATTER)).filter((m) => m.category === "court_date");
   expect(waiting.map((m) => [m.value, m.conflictsWith.length])).toEqual([["2027-03-14", 1], ["2027-03-21", 1]]);
   await ask(page, "Yes.", "Done. I updated your court date.");
