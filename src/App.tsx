@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { lazy, Suspense, useState, useEffect } from "react";
+import React, { Suspense, useState, useEffect } from "react";
+import { lazyWithReload as lazy } from "./utils/lazyWithReload";
 import { Link, Route, Switch, useLocation, Redirect } from "wouter";
 import { PUBLISHED_LEARN_ARTICLES } from "./data/learnArticles";
 import AnalyticsConsentBanner from "./components/AnalyticsConsentBanner";
