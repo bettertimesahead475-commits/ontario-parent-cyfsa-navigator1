@@ -620,6 +620,8 @@ describe('review regressions', () => {
       ['My June 7 trial is not going ahead at 9 am, it is at 2 pm now.', true],
       ['My June 7 trial was moved to late afternoon.', true],
       ['My June 7 trial was rescheduled, 2 pm now.', true],
+      ['My June 7 trial is no longer on the morning docket, it is in the afternoon.', true],
+      ['My June 7 trial was postponed after the 9 am check-in.', false],
       ['My June 7 trial was rescheduled to later that day.', true],
       ['My June 7 Zoom trial is off.', false],
       ['My June 7 in-person trial is no longer going ahead.', false],
@@ -658,6 +660,16 @@ describe('review regressions', () => {
     await say(settle, 'I think my trial is on June 7, 2027.');
     await say(settle, 'Actually my trial is on June 7, 2027, not June 14.');
     expect((await active(settle)).filter((i) => i.category === 'court_date').map((i) => [i.value, i.assertion])).toEqual([['2027-06-07', 'stated']]);
+    const conference = createInMemoryMemoryStore();
+    await say(conference, 'My case conference is on June 7, 2027.');
+    await say(conference, 'My June 14, 2027 case conference was moved from June 7.');
+    expect((await active(conference)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-06-14']);
+    // The year kept from the belief is the one checked against documents.
+    const docYear: CaseSnapshot = { id: CASE_ID, ownerId: UID, documentText: 'Notice: the trial is set for June 7, 2028.', analyzerFindings: [] };
+    const yearDoc = createInMemoryMemoryStore();
+    await say(yearDoc, 'I think my trial is on June 7, 2027.', { caseId: CASE_ID, snapshot: docYear });
+    await say(yearDoc, 'My June 7 trial is still going ahead.', { caseId: CASE_ID, snapshot: docYear });
+    expect((await active(yearDoc, CASE_ID)).find((i) => i.category === 'court_date')).toMatchObject({ value: '2027-06-07', supportingDocumentIds: [] });
     const year = createInMemoryMemoryStore();
     await say(year, 'I think my trial is on June 7, 2027.');
     await say(year, 'My June 7 trial is still going ahead.');
