@@ -13,7 +13,7 @@ describe('classifyTurn', () => {
   const c = (text: string, extra: Partial<Parameters<typeof classifyTurn>[0]> = {}) => classifyTurn({ text, caseSelected: false, ...extra });
 
   it('keeps everyday questions general and on the fast tier', () => {
-    for (const q of ['What is a good recipe for banana bread?', 'Help me plan a five-day trip', 'Make me a 5-day meal plan', 'Explain photosynthesis simply', 'Help me write a birthday message for my mom', 'hi']) {
+    for (const q of ['What is a good recipe for banana bread?', 'Help me plan a five-day trip', 'Help me plan my five-day window in Montréal', 'Make me a 5-day meal plan', 'Explain photosynthesis simply', 'Help me write a birthday message for my mom', 'hi']) {
       expect(c(q)).toMatchObject({ domain: 'general', verify: false, tier: 'fast' });
     }
   });

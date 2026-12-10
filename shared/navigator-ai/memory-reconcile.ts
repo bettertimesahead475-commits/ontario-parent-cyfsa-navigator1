@@ -251,7 +251,7 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
   }
   // A court date stated again ("the April 4 trial is still on") replaces the note that it was cancelled.
   for (const record of [...saved]) {
-    if (record.category !== 'court_date' || record.assertion === 'question' || !pending.has(record.id)) continue;
+    if (record.category !== 'court_date' || record.assertion !== 'stated' || !pending.has(record.id)) continue;
     for (const note of live()) {
       if (note.category === 'event' && note.slot === cancelledSlot(record.slot) && sameDate(note.value, record.value)) retire(note, 'supersede', record.id);
     }

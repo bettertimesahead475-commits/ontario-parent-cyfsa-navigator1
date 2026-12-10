@@ -329,7 +329,7 @@ const RANGE_BEFORE = /\b(?:runs?|running|ran|lasts?|lasting|lasted|goes|going|co
 // "will no longer run from March 14", "won't start on March 14": a negated schedule rules the date out.
 const NEGATED_SCHEDULE = /(?:\bnot|\bno longer|\bnever|n['’]t)\s(?:be\s)?(?:run(?:ning)?|start(?:ing)?|begin(?:ning)?|held|heard|happen(?:ing)?|proceed(?:ing)?|go(?:ing)? ahead|tak(?:e|ing) place)\s(?:from|on)\s(?:the\s)?$/;
 const RANGE_JOIN = /^,?\s*(?:to|through|until|till|-|–|—)\s*$/i;
-const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b/;
+const RULED_OUT_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b|^(?: \w+)?(?: date| hearing)? (?:is not|was not|will not be|isn['’]t|wasn['’]t|won['’]t be|won['’]t) (?:going ahead|happening|proceeding|go ahead)\b/;
 
 // "My March 21 hearing was moved up from March 14": the first date is the new one.
 const MOVED_FROM_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:moved|adjourned|rescheduled|postponed)(?: up| back| forward| ahead)? from\b/;
@@ -378,7 +378,11 @@ function readDates(text: string): { chosen: RegExpMatchArray | null; replaces: s
   return { chosen, replaces, ruledOut };
 }
 
-const CANCELLED = /\b(?:cancell?ed|vacated|called off|struck|is off|no longer (?:on|happening|going ahead|proceeding|scheduled))\b/i;
+const CANCELLED = /\b(?:cancell?ed|vacated|called off|struck|is off|no longer (?:on|happening|going ahead|proceeding|scheduled)|(?:not|n['’]t)(?: be)? (?:going ahead|happening|proceeding|go ahead))\b/i;
+/** "moved online, not cancelled": the cancellation is denied. */
+const NOT_CANCELLED = /\b(?:not|never|n['’]t)(?: been| being| be)? (?:cancell?ed|vacated|called off)\b/gi;
+/** A new time on the same day ("rescheduled to 2 pm") keeps the date. */
+const TIME_CHANGE = /\b(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|noon|morning|afternoon)/i;
 /** These say the date no longer holds unless the change is only of venue ("moved online"). */
 const RESCHEDULED = /\b(?:adjourned|postponed|rescheduled|moved|changed)\b/i;
 const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|in[- ]person|courtroom|courthouse|room \d+)\b/i;
@@ -386,7 +390,9 @@ const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|i
 /** "My March 14 hearing was cancelled" with no new date: the court date(s) on those days no longer hold. A venue change is not a cancellation. */
 function cancelledCourtDates(clause: Clause): Array<{ slot: string | null; value: string; quote: string }> {
   if (clause.act !== 'statement' || clause.reportedBy || clause.belief || DEADLINE.test(clause.text)) return [];
-  if (!CANCELLED.test(clause.text) && !(RESCHEDULED.test(clause.text) && !VENUE_CHANGE.test(clause.text))) return [];
+  const text = clause.text.replace(NOT_CANCELLED, ' ');
+  if (text !== clause.text && !CANCELLED.test(text)) return [];
+  if (!CANCELLED.test(text) && !(RESCHEDULED.test(text) && !VENUE_CHANGE.test(text) && !TIME_CHANGE.test(text))) return [];
   const read = readDates(clause.text);
   const event = EVENTS.find(([re]) => re.test(clause.text));
   if (!read || read.chosen || !event) return [];
@@ -504,7 +510,8 @@ export function understandMessage(text: string, options: { voice?: boolean } = {
   if (blocked) return { clauses, candidates: [], forget: [], cancelled: [], blocked };
   const ctx = { voice: options.voice === true };
   const candidates: MemoryCandidate[] = [];
-  const cancelled = clauses.flatMap(cancelledCourtDates);
+  const cancelledAt = clauses.flatMap((clause) => cancelledCourtDates(clause).map((c) => ({ ...c, at: clause.index })));
+  const clauseOf = new Map<MemoryCandidate, number>();
   for (const clause of clauses) {
     if (clause.act !== 'statement' && clause.act !== 'question') continue;
     const found = frameCandidates(clause, ctx);
@@ -513,9 +520,19 @@ export function understandMessage(text: string, options: { voice?: boolean } = {
       const alleged = allegationCandidate(clause);
       if (alleged) fromFrames.push(qualify(alleged, clause, ctx)!);
     }
-    for (const c of fromFrames) if (!candidates.some((o) => o.content.toLowerCase() === c.content.toLowerCase())) candidates.push(c);
+    for (const c of fromFrames) {
+      if (candidates.some((o) => o.content.toLowerCase() === c.content.toLowerCase())) continue;
+      candidates.push(c);
+      clauseOf.set(c, clause.index);
+    }
   }
-  return { clauses, candidates: candidates.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, cancelled, blocked };
+  // Within one message the later clause wins: "it's still on. Actually, it was cancelled."
+  const statedDate = (c: MemoryCandidate) => c.category === 'court_date' && c.assertion !== 'question';
+  const cancelled = cancelledAt
+    .filter((g) => !candidates.some((c) => statedDate(c) && sameDate(c.value, g.value) && (clauseOf.get(c) ?? -1) > g.at))
+    .map(({ at: _at, ...g }) => g);
+  const kept = candidates.filter((c) => !(statedDate(c) && cancelledAt.some((g) => sameDate(c.value, g.value) && g.at > (clauseOf.get(c) ?? -1))));
+  return { clauses, candidates: kept.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, cancelled, blocked };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

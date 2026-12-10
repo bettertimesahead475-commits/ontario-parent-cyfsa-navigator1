@@ -597,6 +597,27 @@ describe('review regressions', () => {
     expect((await active(back)).map((i) => i.category)).toEqual(['court_date']);
     await back.apply(UID, null, retractForMessages(await back.list(UID, null, { includeHistory: true }), ['m-back']));
     expect((await active(back)).map((i) => i.category)).toEqual(['event']);
+    // "I think it's still on" is not a confirmation, so the cancellation stays.
+    await say(back, 'I think my June 7, 2027 trial is still on.');
+    expect((await active(back)).some((i) => i.category === 'event' && i.content.startsWith('Cancelled'))).toBe(true);
+    // A new time, or a venue change that denies cancelling, keeps the date.
+    for (const text of ['My May 3 hearing was rescheduled to 2 pm.', 'My May 3 hearing moved online, not cancelled.']) {
+      const kept = createInMemoryMemoryStore();
+      await say(kept, 'My next court date is May 3, 2027.');
+      await say(kept, text);
+      expect((await active(kept)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-05-03']);
+    }
+    // "Not going ahead" cancels, and in one message the later clause wins.
+    for (const text of ['My June 7 trial is not going ahead.', 'My June 7 trial is still on. Actually, my June 7 trial was cancelled.']) {
+      const off = createInMemoryMemoryStore();
+      await say(off, 'My trial is on June 7, 2027.');
+      await say(off, text);
+      expect((await active(off)).map((i) => i.category)).toEqual(['event']);
+    }
+    const on = createInMemoryMemoryStore();
+    await say(on, 'My trial is on June 7, 2027.');
+    await say(on, 'My June 7 trial was cancelled. Actually no, my June 7, 2027 trial is still going ahead.');
+    expect((await active(on)).map((i) => i.category)).toEqual(['court_date']);
     await say(gone, 'Is my April 4 trial cancelled?');
     await say(gone, 'The worker said the April 4 trial was cancelled.');
     expect((await active(gone)).filter((i) => i.category === 'court_date' && i.assertion === 'stated').map((i) => i.value).sort()).toEqual(['2027-03-14', '2027-04-04']);
