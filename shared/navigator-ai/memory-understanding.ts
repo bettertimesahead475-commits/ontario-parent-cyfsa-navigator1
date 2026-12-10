@@ -57,7 +57,11 @@ export interface Understanding {
   /** Phrases the parent asked to forget ("forget that my lawyer is Dana"). */
   forget: string[];
   /** Court dates the parent said no longer hold, with no new date ("my March 14 hearing was cancelled"). A null slot is any court date. */
-  cancelled?: Array<{ slot: string | null; value: string; quote: string }>;
+  cancelled?: Array<{ slot: string | null; value: string; quote: string; kind?: 'cancelled' | 'moved' }>;
+  /** A court event the parent said was cancelled or moved without naming its date ("my trial was moved"). */
+  undated?: Array<{ slot: string | null; kind: 'cancelled' | 'moved'; quote: string }>;
+  /** A bare "yes" or "no", which may answer a confirmation question about a court date. */
+  answer?: 'yes' | 'no' | null;
   /** The message contained instruction-like text aimed at the assistant; nothing from it is remembered. */
   blocked: boolean;
 }
@@ -390,19 +394,42 @@ const RESCHEDULED = /\b(?:adjourned|postponed|rescheduled|moved|changed)\b/i;
 const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|in[- ]person|courtroom|courthouse|room \d+)\b/i;
 
 /** "My March 14 hearing was cancelled" with no new date: the court date(s) on those days no longer hold. A venue change is not a cancellation. */
-function cancelledCourtDates(clause: Clause): Array<{ slot: string | null; value: string; quote: string }> {
-  if (clause.act !== 'statement' || clause.reportedBy || clause.belief || DEADLINE.test(clause.text)) return [];
+function cancelledCourtDates(clause: Clause): Array<{ slot: string | null; value: string; quote: string; kind: 'cancelled' | 'moved' }> {
+  return courtChange(clause)?.dated ?? [];
+}
+
+/** "My trial was moved" or "my hearing was cancelled" with no date: which event, and whether it was cancelled or moved. */
+function undatedCourtChange(clause: Clause): { slot: string | null; kind: 'cancelled' | 'moved'; quote: string } | null {
+  return courtChange(clause)?.undated ?? null;
+}
+
+function courtChange(clause: Clause): { dated: Array<{ slot: string | null; value: string; quote: string; kind: 'cancelled' | 'moved' }>; undated: { slot: string | null; kind: 'cancelled' | 'moved'; quote: string } | null } | null {
+  if (clause.act !== 'statement' || clause.reportedBy || clause.belief || DEADLINE.test(clause.text)) return null;
   const text = clause.text.replace(NOT_CANCELLED, ' ');
   // Only a venue or time named after the change is the new one: "my Zoom trial is off" still cancels.
   const change = [NOT_GOING_AHEAD.exec(text), RESCHEDULED.exec(text)].filter((m) => m).sort((a, b) => a!.index - b!.index)[0];
   const after = change ? text.slice(change.index) : '';
   const sameDay = VENUE_CHANGE.test(after) || TIME_CHANGE.test(after);
-  if (!CANCELLED.test(text) && !(change && !sameDay)) return [];
+  if (!CANCELLED.test(text) && !(change && !sameDay)) return null;
   const read = readDates(clause.text);
   const event = EVENTS.find(([re]) => re.test(clause.text));
-  if (!read || read.chosen || !event) return [];
+  if (!event) return null;
   const slot = event[1] === 'next' ? null : `court_date:${event[1]}`;
-  return read.ruledOut.map((value) => ({ slot, value, quote: clause.text.slice(0, MAX_QUOTE_CHARS) }));
+  const quote = clause.text.slice(0, MAX_QUOTE_CHARS);
+  const kind = CANCELLED.test(text) || NOT_GOING_AHEAD.test(text) ? 'cancelled' as const : 'moved' as const;
+  if (!read) return { dated: [], undated: { slot, kind, quote } };
+  if (read.chosen) return null;
+  return { dated: read.ruledOut.map((value) => ({ slot, value, quote, kind })), undated: null };
+}
+
+const YES = /^(?:yes|yeah|yep|yup|correct|right|that'?s (?:right|correct)|please do|go ahead|do it|confirm(?:ed)?|ok(?:ay)?|sure)(?:[\s,.!]+(?:yes|please|thanks|thank you|that'?s (?:right|correct)|it (?:is|was)|do it|go ahead))*[\s.!]*$/i;
+const NO = /^(?:no|nope|nah|not yet|don'?t|do not|leave it|keep it)(?:[\s,.!]+(?:no|thanks|thank you|please|leave it|keep it|(?:it'?s|it is) still on|don'?t change it|not cancelled))*[\s.!]*$/i;
+
+/** A bare yes or no. Anything longer is read as a statement in its own right. */
+export function bareAnswer(text: string): 'yes' | 'no' | null {
+  const t = text.trim().replace(/[’]/g, "'");
+  if (t.length > 60) return null;
+  return YES.test(t) ? 'yes' : NO.test(t) ? 'no' : null;
 }
 
 interface FrameContext { voice: boolean }
@@ -512,7 +539,7 @@ export function understandMessage(text: string, options: { voice?: boolean } = {
   const clauses = analyzeMessage(text);
   const blocked = sanitizeUntrustedText(text).detected;
   const forget = clauses.filter((c) => c.act === 'forget').map((c) => c.text);
-  if (blocked) return { clauses, candidates: [], forget: [], cancelled: [], blocked };
+  if (blocked) return { clauses, candidates: [], forget: [], cancelled: [], undated: [], answer: null, blocked };
   const ctx = { voice: options.voice === true };
   const candidates: MemoryCandidate[] = [];
   const cancelledAt = clauses.flatMap((clause) => cancelledCourtDates(clause).map((c) => ({ ...c, at: clause.index })));
@@ -541,7 +568,8 @@ export function understandMessage(text: string, options: { voice?: boolean } = {
     .map(({ at: _at, ...g }) => g);
   // A later cancellation drops any earlier mention of that event, firm or tentative.
   const kept = candidates.filter((c) => !cancelledAt.some((g) => sameEvent(c, g) && g.at > (clauseOf.get(c) ?? -1)));
-  return { clauses, candidates: kept.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, cancelled, blocked };
+  const undated = clauses.map(undatedCourtChange).filter((u): u is NonNullable<typeof u> => u !== null);
+  return { clauses, candidates: kept.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, cancelled, undated, answer: bareAnswer(text), blocked };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -30,6 +30,10 @@ export function memoryStatusLabel(n: Pick<MemoryNote, "assertion" | "attributedT
   return n.assertion === "belief" ? "You weren't certain" : "You told Navigator";
 }
 
+/** A saved court date and a proposed cancellation or move of it, waiting for the parent. */
+const courtChange = (m: Pick<MemoryNote, "category">, conflicts: ReadonlyArray<Pick<MemoryNote, "category">>) =>
+  m.category === "court_date" || conflicts.some((c) => c.category === "court_date");
+
 export default function NavigatorMemoryPanel({ caseId, refreshKey, onClose }: { caseId: string | null; refreshKey: number; onClose: () => void }) {
   const [items, setItems] = useState<MemoryNote[] | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -107,7 +111,9 @@ export default function NavigatorMemoryPanel({ caseId, refreshKey, onClose }: { 
                   {earlier.length > 0 && <button type="button" aria-label={`Earlier versions of: ${m.content}`} aria-expanded={historyFor === m.id} onClick={() => setHistoryFor(historyFor === m.id ? null : m.id)} className="rounded p-1 hover:bg-slate-100"><History className="h-4 w-4" /></button>}
                   <button type="button" aria-label={`Delete note: ${m.content}`} onClick={() => remove(m.id)} className="rounded p-1 text-red-700 hover:bg-red-50"><Trash2 className="h-4 w-4" /></button>
                 </div>}
-            {conflicts.length > 0 && <p className="mt-1 flex items-start gap-1 text-xs text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />Conflicts with: {conflicts.map((c) => `“${c.content}”`).join(", ")}. Confirm the one that is right.</p>}
+            {conflicts.length > 0 && <p className="mt-1 flex items-start gap-1 text-xs text-amber-800"><AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />{courtChange(m, conflicts)
+              ? <>Needs confirmation: a change to this court date is waiting ({conflicts.map((c) => `“${c.content}”`).join(", ")}). Confirm the one that is right.</>
+              : <>Conflicts with: {conflicts.map((c) => `“${c.content}”`).join(", ")}. Confirm the one that is right.</>}</p>}
             {m.sourceQuote && m.sourceQuote !== m.content && <p className="mt-1 text-xs text-slate-500">Your words: “{m.sourceQuote}”</p>}
             {historyFor === m.id && <ul aria-label="Earlier versions" className="mt-1 space-y-0.5 border-l-2 border-slate-200 pl-2 text-xs text-slate-500">
               {earlier.map((e) => <li key={e.id}><span className="line-through">{e.content}</span> <span>({new Date(e.updatedAt).toLocaleDateString()})</span></li>)}

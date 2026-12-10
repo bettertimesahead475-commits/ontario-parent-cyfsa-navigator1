@@ -166,8 +166,11 @@ export function describeMemory(item: MemoryItem, all: readonly MemoryItem[]): st
   if (isConsequential(item)) parts.push('legally significant');
   let line = `[${parts.join('; ')}] ${item.content}`;
   if (item.conflictsWith.length) {
-    const others = all.filter((o) => item.conflictsWith.includes(o.id)).map((o) => `"${o.content}"`);
-    line += ` — CONFLICTS with ${others.join(', ')}. Ask which is right before relying on either.`;
+    const linked = all.filter((o) => item.conflictsWith.includes(o.id));
+    const pendingChange = item.category === 'court_date' || linked.some((o) => o.category === 'court_date');
+    line += pendingChange
+      ? ` — NEEDS CONFIRMATION: a change to this court date is waiting for the parent to confirm (${linked.map((o) => `"${o.content}"`).join(', ')}). Say it needs confirmation if you mention it, and do not rely on either version.`
+      : ` — CONFLICTS with ${linked.map((o) => `"${o.content}"`).join(', ')}. Ask which is right before relying on either.`;
   }
   return line;
 }

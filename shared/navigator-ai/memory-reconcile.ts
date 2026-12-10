@@ -98,6 +98,35 @@ function recordFrom(c: MemoryCandidate, ctx: ReconcileContext, extra: Partial<Ne
 
 const isDateSlot = (slot: string | null) => Boolean(slot && /^(?:court_date|deadline):/.test(slot));
 
+/** A proposed cancellation or move of a saved court date, waiting for the parent to confirm it. */
+const isChangeNote = (i: Pick<MemoryItem, 'category' | 'slot'>) => i.category === 'event' && Boolean(i.slot && /^(?:cancelled|moved):/.test(i.slot));
+const dateTextOf = (item: Pick<MemoryItem, 'content'>) => (item.content.includes(':') ? item.content.slice(item.content.indexOf(':') + 1).trim() : item.content);
+
+/** "your June 7 trial" */
+function eventPhrase(item: Pick<MemoryItem, 'content'>): string {
+  const label = labelOf(item).trim();
+  const noun = /^next court date$/i.test(label) ? 'court date' : label.charAt(0).toLowerCase() + label.slice(1);
+  return `your ${dateTextOf(item)} ${noun}`;
+}
+
+/** The new time stated after the new date, as "2 p.m.". */
+function timeAfter(quote: string | null, dateText: string): string | null {
+  if (!quote) return null;
+  const at = quote.toLowerCase().indexOf(dateText.toLowerCase());
+  if (at < 0) return null;
+  const m = /\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s*m\b\.?/i.exec(quote.slice(at + dateText.length, at + dateText.length + 40));
+  return m ? `${m[1]}${m[2] ? `:${m[2]}` : ''} ${m[3].toLowerCase()}.m.` : null;
+}
+
+function moveQuestion(target: Pick<MemoryItem, 'content'>, c: Pick<MemoryCandidate, 'content' | 'quote'>): string {
+  const to = dateTextOf(c);
+  const time = timeAfter(c.quote, to);
+  return `Should I move ${eventPhrase(target)} to ${to}${time ? ` at ${time}` : ''}?`;
+}
+
+const confirmFirst = (target: Pick<MemoryItem, 'content'>, question: string) =>
+  `CONFIRM BEFORE CHANGING A COURT DATE: ask exactly: "${question}" Until the parent answers, say ${eventPhrase(target)} needs confirmation wherever you mention it, and do not rely on it or on the change.`;
+
 /** Resolves "Actually it's the 22nd, not the 15th" to the remembered date it corrects. */
 function resolveContextual(c: MemoryCandidate, active: readonly MemoryItem[], sessionId: string | null): MemoryCandidate | null {
   const dated = active.filter((i) => isDateSlot(i.slot) && (i.assertion === 'stated' || i.assertion === 'belief'));
@@ -158,22 +187,104 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     }
   }
 
-  // A cancelled court date is superseded by a note of the cancellation, so editing that message brings the date back.
+  // A saved court date is never cancelled, moved or retired on the parent's words alone: a change note is kept beside
+  // it as a conflict, both are flagged, and the parent is asked one specific question. Confirming (a bare "yes" in this
+  // conversation, the memory panel, or saying it again) supersedes the old date; the old version stays in the history.
+  const courtTargets = (note: MemoryItem) => live().filter((t) => t.category === 'court_date' && (note.conflictsWith.includes(t.id) || t.conflictsWith.includes(note.id)));
+  if (understanding.answer) {
+    // Stored notes are listed oldest first; timestamps can tie within one write.
+    const order = new Map(existing.map((i, k) => [i.id, k]));
+    const age = (i: MemoryItem) => order.get(i.id) ?? -1;
+    const proposals = live().filter((i) => !pending.has(i.id) && i.sourceSessionId === ctx.sessionId && i.assertion !== 'question'
+      && (i.category === 'court_date' || (isChangeNote(i) && i.slot!.startsWith('cancelled:'))) && courtTargets(i).some((t) => age(t) < age(i)));
+    const newest = proposals.reduce<MemoryItem | null>((a, b) => (!a || age(b) > age(a) ? b : a), null);
+    const asked = newest ? proposals.filter((i) => i.sourceMessageId === newest.sourceMessageId) : [];
+    if (asked.length === 1) {
+      const proposal = asked[0];
+      const targets = courtTargets(proposal);
+      if (understanding.answer === 'yes') {
+        patch(proposal, { verification: proposal.verification === 'document_supported' ? 'document_supported' : 'user_confirmed', confidence: 1, conflictsWith: [] });
+        for (const t of targets) retire(t, 'supersede', proposal.id);
+        clarify.push(`The parent confirmed the change: "${proposal.content}". It is saved and the earlier version is kept in the history. Acknowledge it in one short sentence.`);
+      } else {
+        retire(proposal, 'retract');
+        for (const t of targets) patch(t, { conflictsWith: t.conflictsWith.filter((x) => x !== proposal.id) });
+        clarify.push(`The parent said no to the change "${proposal.content}". Nothing was changed. Acknowledge it in one short sentence.`);
+      }
+    } else if (asked.length > 1) {
+      clarify.push(`The parent answered "${understanding.answer}", but more than one court-date change is waiting (${asked.map((i) => `"${i.content}"`).join(', ')}). Ask which one they mean. Change nothing until they say.`);
+    }
+  }
+
+  const proposeCancel = (item: MemoryItem, quote: string) => {
+    const note = recordFrom({
+      category: 'event', content: `Cancelled: ${item.content}`, slot: cancelledSlot(item.slot), value: item.value, assertion: 'stated', attributedTo: null,
+      confidence: 0.85, quote, correction: false, explicit: false, needsConfirmation: !pending.has(item.id), replaces: null, contextual: null,
+    }, { ...ctx, caseSnapshot: null });
+    // Stated and cancelled in this same message: nothing saved is being changed.
+    if (pending.has(item.id)) { insert(note); retire(item, 'supersede', note.id); return; }
+    if (live().some((n) => isChangeNote(n) && n.slot === note.slot && courtTargets(n).some((t) => t.id === item.id))) {
+      clarify.push(confirmFirst(item, `Should I mark ${eventPhrase(item)} as cancelled?`));
+      return;
+    }
+    insert({ ...note, conflictsWith: [item.id] });
+    patch(item, { conflictsWith: [...new Set([...item.conflictsWith, note.id])] });
+    clarify.push(confirmFirst(item, `Should I mark ${eventPhrase(item)} as cancelled?`));
+  };
+
+  /** "My trial was postponed": the new date is missing, so ask for it; the saved date stays, flagged. */
+  const proposeMove = (item: MemoryItem, quote: string) => {
+    const slot = `moved:${item.slot ?? 'court_date'}`;
+    if (!pending.has(item.id) && !live().some((n) => n.slot === slot && courtTargets(n).some((t) => t.id === item.id))) {
+      const note = recordFrom({
+        category: 'event', content: `Moved, new date not given: ${item.content}`, slot, value: item.value, assertion: 'stated', attributedTo: null,
+        confidence: 0.85, quote, correction: false, explicit: false, needsConfirmation: true, replaces: null, contextual: null,
+      }, { ...ctx, caseSnapshot: null }, { conflictsWith: [item.id] });
+      insert(note);
+      patch(item, { conflictsWith: [...new Set([...item.conflictsWith, note.id])] });
+    }
+    clarify.push(confirmFirst(item, `What is the new date for ${eventPhrase(item)}?`));
+  };
+
+  /** "Actually it's June 7, not June 14" with June 14 saved: the saved date is asked about, not retired. */
+  const askRejected = (kept: MemoryItem, c: MemoryCandidate, skip: readonly MemoryItem[]) => {
+    if (kept.category !== 'court_date' || !c.replaces) return;
+    for (const old of live()) {
+      if (old.id === kept.id || old.slot !== kept.slot || old.assertion === 'question' || pending.has(old.id) || skip.includes(old)
+        || !sameValue(old.value, c.replaces) || kept.conflictsWith.includes(old.id)) continue;
+      patch(old, { conflictsWith: [...new Set([...old.conflictsWith, kept.id])] });
+      patch(kept, { conflictsWith: [...new Set([...kept.conflictsWith, old.id])], ...(kept.verification === 'document_supported' ? {} : { verification: 'needs_confirmation' as const }) });
+      clarify.push(confirmFirst(old, moveQuestion(old, c)));
+    }
+  };
+
   // "My hearing" names the next court date, or the only court event that day; a trial on the same day stays.
-  // Deadlines and other dates on the same day are left alone.
+  // Deadlines and other dates on the same day are left alone. A document that mentions the date does not show it was
+  // cancelled, so the note is the parent's report only.
   for (const gone of understanding.cancelled ?? []) {
     const onDay = live().filter((i) => i.category === 'court_date' && i.assertion !== 'question' && sameDate(i.value, gone.value));
     const next = onDay.filter((i) => i.slot === 'court_date:next');
     const targets = gone.slot ? onDay.filter((i) => i.slot === gone.slot) : next.length ? next : onDay.length === 1 ? onDay : [];
-    for (const item of targets) {
-      // A document that mentions the date does not show it was cancelled, so the note is the parent's report only.
-      const note = recordFrom({
-        category: 'event', content: `Cancelled: ${item.content}`, slot: cancelledSlot(item.slot), value: item.value, assertion: 'stated', attributedTo: null,
-        confidence: 0.85, quote: gone.quote, correction: false, explicit: false, needsConfirmation: false, replaces: null, contextual: null,
-      }, { ...ctx, caseSnapshot: null }, { supersedes: pending.has(item.id) ? null : item.id });
-      insert(note);
-      retire(item, 'supersede', note.id);
+    if (!targets.length && onDay.length > 1) {
+      clarify.push(`The parent said a court event on ${dateTextOf(onDay[0])} was cancelled, but more than one is saved for that day (${onDay.map((i) => `"${i.content}"`).join(', ')}). Ask which one. Change nothing until they say.`);
     }
+    for (const item of targets) {
+      if (gone.kind === 'moved' && !pending.has(item.id)) proposeMove(item, gone.quote);
+      else proposeCancel(item, gone.quote);
+    }
+  }
+
+  // "My trial was moved" with no date: ask for the missing detail; the saved date is flagged until they answer.
+  for (const u of understanding.undated ?? []) {
+    const dated = live().filter((i) => i.category === 'court_date' && i.assertion !== 'question');
+    const bySlot = dated.filter((i) => i.slot === (u.slot ?? 'court_date:next'));
+    const pool = bySlot.length ? bySlot : !u.slot && dated.length === 1 ? dated : [];
+    if (pool.length !== 1) {
+      if (dated.length) clarify.push(`The parent said a court date was ${u.kind} but did not say which one. Ask which court date they mean${u.kind === 'moved' ? ' and what the new date is' : ''}. Change nothing until they say.`);
+      continue;
+    }
+    if (u.kind === 'cancelled') proposeCancel(pool[0], u.quote);
+    else proposeMove(pool[0], u.quote);
   }
 
   let room = MAX_MEMORY_ITEMS - active.length;
@@ -192,17 +303,19 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     const duplicate = current.find((i) => i.assertion !== 'question' && ((c.slot && i.slot === c.slot && sameValue(i.value, c.value)) || norm(i.content) === norm(c.content)));
     if (duplicate && duplicate.category === 'court_date' && duplicate.assertion === 'belief' && c.assertion === 'stated' && !pending.has(duplicate.id)) {
       // "I think it's still on", then "it is still on": a stated version replaces the belief (and any cancellation note below).
+      // Only a date already waiting on this question is retired; any other saved date is asked about first.
       const stale = c.correction || c.replaces
         ? current.filter((i) => i.id !== duplicate.id && i.slot === duplicate.slot && i.assertion !== 'question' && !sameValue(i.value, duplicate.value)
-          && (sameValue(i.value, c.replaces) || duplicate.conflictsWith.includes(i.id) || i.conflictsWith.includes(duplicate.id)))
+          && (duplicate.conflictsWith.includes(i.id) || i.conflictsWith.includes(duplicate.id) || (pending.has(i.id) && sameValue(i.value, c.replaces))))
         : [];
       // "My June 7 trial is still on" keeps the year the belief already had.
       const fuller = (duplicate.value?.length ?? 0) > (c.value?.length ?? 0);
       const next = recordFrom(fuller ? { ...c, value: duplicate.value, content: duplicate.content } : c, ctx, { supersedes: duplicate.id });
       insert(next);
       retire(duplicate, 'supersede', next.id);
-      // "Actually it is June 7, not June 14": the rejected date goes too.
+      // "Actually it is June 7, not June 14": a rejected date already in question goes too.
       for (const old of stale) retire(old, 'supersede', next.id);
+      askRejected(asItem(next), c, stale);
       continue;
     }
     if (duplicate) {
@@ -210,7 +323,8 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
       let kept = duplicate;
       if (c.correction || c.replaces) {
         const stale = current.filter((i) => i.id !== duplicate.id && i.slot && i.slot === duplicate.slot && i.assertion !== 'question' && !sameValue(i.value, duplicate.value)
-          && (sameValue(i.value, c.replaces) || duplicate.conflictsWith.includes(i.id) || i.conflictsWith.includes(duplicate.id)));
+          && (duplicate.conflictsWith.includes(i.id) || i.conflictsWith.includes(duplicate.id)
+            || ((duplicate.category !== 'court_date' || pending.has(i.id)) && sameValue(i.value, c.replaces))));
         if (stale.length) {
           const verification = duplicate.verification === 'document_supported' ? duplicate.verification : c.needsConfirmation ? duplicate.verification : 'user_confirmed' as const;
           const conflictsWith = duplicate.conflictsWith.filter((x) => !stale.some((o) => o.id === x));
@@ -231,6 +345,7 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
             kept = asItem(next);
           }
         }
+        askRejected(kept, c, stale);
       }
       // Saying it again settles a detail that was waiting for confirmation (but not one heard only by voice again).
       const support = documentSupport(c, ctx.caseSnapshot);
@@ -241,9 +356,21 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
 
     const sameSlot = c.slot ? current.filter((i) => i.slot === c.slot && i.assertion !== 'question') : [];
     const corrected = c.correction || sameSlot.some((i) => sameValue(i.value, c.replaces));
-    const replacing = sameSlot.length > 0 && (corrected || !consequential);
+    const savedCourt = c.category === 'court_date' ? sameSlot.filter((i) => !pending.has(i.id)) : [];
+    // "My trial was moved" was asked about; this new date answers it.
+    const movedNote = savedCourt.length && c.assertion === 'stated'
+      ? current.find((n) => n.slot === `moved:${c.slot}` && courtTargets(n).some((t) => savedCourt.includes(t)))
+      : undefined;
+    const replacing = sameSlot.length > 0 && (movedNote ? true : !savedCourt.length && (corrected || !consequential));
     // A replacement does not add a note, so it is still accepted when memory is full.
-    if (room <= 0 && !replacing) continue;
+    if (room <= 0 && !replacing) {
+      if (savedCourt.length) clarify.push(`Memory is full, so the change "${c.content}" could not be saved for confirmation. Say ${eventPhrase(savedCourt[0])} needs confirmation, and ask the parent to delete old notes in the memory panel before it can be changed.`);
+      continue;
+    }
+    // A date corrected twice in one message: the earlier unsaved correction is simply dropped.
+    if (savedCourt.length && corrected) {
+      for (const p of sameSlot.filter((i) => pending.has(i.id))) { drop(p.id, null); sameSlot.splice(sameSlot.indexOf(p), 1); }
+    }
 
     const record = recordFrom(c, ctx);
     const answeredQuestions = current.filter((i) => i.assertion === 'question' && i.category === c.category && sameValue(i.value, c.value));
@@ -252,23 +379,37 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
       const withConflict = { ...record, verification: record.verification === 'document_supported' ? record.verification : 'needs_confirmation' as const, conflictsWith: sameSlot.map((i) => i.id) };
       insert(withConflict);
       for (const old of sameSlot) patch(old, { conflictsWith: [...new Set([...old.conflictsWith, withConflict.id])] });
-      clarify.push(`The parent just said "${withConflict.content}", but an earlier note says ${sameSlot.map((i) => `"${i.content}"`).join(' and ')}. Ask which is correct before relying on either.`);
+      clarify.push(savedCourt.length
+        ? confirmFirst(savedCourt[0], moveQuestion(savedCourt[0], c))
+        : `The parent just said "${withConflict.content}", but an earlier note says ${sameSlot.map((i) => `"${i.content}"`).join(' and ')}. Ask which is correct before relying on either.`);
     } else {
       const replaced = sameSlot[0] ?? null;
       const supersedes = replaced ? (pending.has(replaced.id) ? replaced.supersedes : replaced.id) : null;
       const next = { ...record, supersedes };
       insert(next);
       for (const old of sameSlot) retire(old, 'supersede', next.id);
+      if (movedNote) retire(movedNote, 'supersede', next.id);
       if (consequential && next.verification === 'needs_confirmation') clarify.push(`The parent's detail "${next.content}" is uncertain${c.quote ? ` (their words: "${c.quote}")` : ''}. Before relying on it, briefly confirm it with them.`);
     }
     for (const q of answeredQuestions) retire(q, 'supersede', record.id);
     if (!replacing) room--;
   }
-  // A court date stated again ("the April 4 trial is still on") replaces the note that it was cancelled.
+  // A court date stated again ("the April 4 trial is still on") replaces the note that it was cancelled, and withdraws
+  // a cancellation that was still waiting for confirmation.
   for (const record of [...saved]) {
     if (record.category !== 'court_date' || record.assertion !== 'stated' || !pending.has(record.id)) continue;
     for (const note of live()) {
       if (note.category === 'event' && note.slot === cancelledSlot(record.slot) && sameDate(note.value, record.value)) retire(note, 'supersede', record.id);
+    }
+  }
+  for (const c of understanding.candidates) {
+    if (c.category !== 'court_date' || c.assertion !== 'stated' || !c.slot) continue;
+    for (const note of live()) {
+      if (pending.has(note.id) || !isChangeNote(note) || note.slot !== cancelledSlot(c.slot) || !sameDate(note.value, c.value)) continue;
+      const targets = courtTargets(note);
+      if (!targets.length) continue;
+      retire(note, 'retract');
+      for (const t of targets) patch(t, { conflictsWith: t.conflictsWith.filter((x) => x !== note.id) });
     }
   }
   // Inserts first: a supersede may point at a note created later in this message (the limit is checked after the batch).
