@@ -246,7 +246,9 @@ describe('reconciliation and storage', () => {
     const all = await s.list(UID, null, { includeHistory: true });
     const old = all.find((i) => i.value === '2027-01-15')!;
     expect(old).toMatchObject({ status: 'superseded', supersededBy: now[0].id });
-    expect(correctionChain(all, now[0].id).sort()).toEqual([old.id, now[0].id].sort());
+    // The old date, the proposed change, and the confirmed change from the parent's "yes".
+    expect(correctionChain(all, now[0].id)).toHaveLength(3);
+    expect(correctionChain(all, now[0].id)).toContain(old.id);
   });
 
   it('a contextual correction resolves to the date it corrects', async () => {
@@ -768,7 +770,10 @@ describe('court-date confirmation', () => {
     expect(now.map((i) => i.slot).sort()).toEqual(['cancelled:court_date:trial', 'court_date:motion', 'deadline:response']);
     expect(now.every((i) => i.conflictsWith.length === 0)).toBe(true);
     const all = await s.list(UID, null, { includeHistory: true });
-    expect(all.find((i) => i.id === trial.id)).toMatchObject({ status: 'superseded', supersededBy: note.id });
+    const confirmed = now.find((i) => i.slot === 'cancelled:court_date:trial')!;
+    expect(confirmed).toMatchObject({ sourceMessageId: 'm-yes', verification: 'user_confirmed' });
+    expect(all.find((i) => i.id === trial.id)).toMatchObject({ status: 'superseded', supersededBy: confirmed.id });
+    expect(all.find((i) => i.id === note.id)).toMatchObject({ status: 'superseded', supersededBy: confirmed.id });
     // Editing the cancellation message away brings the trial back.
     await s.apply(UID, null, retractForMessages(await s.list(UID, null, { includeHistory: true }), ['m-c']));
     expect((await dates(s)).sort()).toEqual(['2027-06-07', '2027-06-07']);
@@ -786,7 +791,7 @@ describe('court-date confirmation', () => {
     expect(now.map((i) => [i.slot, i.value, i.conflictsWith.length]).sort()).toEqual([['court_date:next', '2027-06-07', 0], ['court_date:trial', '--06-10', 0]]);
     const all = await s.list(UID, null, { includeHistory: true });
     const moved = now.find((i) => i.slot === 'court_date:trial')!;
-    expect(correctionChain(all, moved.id)).toHaveLength(2);
+    expect(correctionChain(all, moved.id)).toHaveLength(3);
   });
 
   it('"no" keeps the saved date and withdraws the change', async () => {
@@ -809,12 +814,16 @@ describe('court-date confirmation', () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My trial is on June 7, 2027.');
     await say(s, 'I have to file my answer by June 1, 2027.');
-    const ask = await say(s, 'My trial was moved.');
+    const ask = await say(s, 'My trial was moved.', { messageId: 'm-moved' });
     expect(ask.clarify.join(' ')).toContain('"What is the new date for your June 7, 2027 trial?"');
     // A bare "yes" does not answer that question.
     await say(s, 'Yes.');
     expect(await dates(s)).toEqual(['2027-06-07']);
-    await say(s, 'My trial is now on June 21, 2027.');
+    // The new date is asked about before the saved date changes.
+    const move = await say(s, 'My trial is now on June 21, 2027.', { messageId: 'm-now' });
+    expect(move.clarify.join(' ')).toContain('"Should I move your June 7, 2027 trial to June 21, 2027?"');
+    expect((await dates(s)).sort()).toEqual(['2027-06-07', '2027-06-21']);
+    await say(s, 'Yes.');
     const now = await active(s);
     expect(now.map((i) => i.content).sort()).toEqual(['Deadline (answer): June 1, 2027', 'Trial: June 21, 2027']);
     expect(now.every((i) => i.conflictsWith.length === 0)).toBe(true);
@@ -1024,3 +1033,97 @@ describe('orchestrator integration', () => {
 });
 
 export type { Understanding };
+
+describe('court-date confirmation: review round on 5e92da28', () => {
+  const dates = async (s: ReturnType<typeof createInMemoryMemoryStore>) => (await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value).sort();
+  const asked = (r: { clarify: string[] }) => r.clarify.join(' ');
+  let n = 0;
+  const sayM = (s: ReturnType<typeof createInMemoryMemoryStore>, text: string, opts: Parameters<typeof say>[2] = {}) => say(s, text, { messageId: `m${++n}`, ...opts });
+
+  it('a "yes" after "What is the new date?" changes nothing, even with an older cancellation waiting', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My trial is on June 7, 2027.');
+    await sayM(s, 'My June 7 trial was cancelled.');
+    await sayM(s, 'Actually my trial was postponed.');
+    const yes = await sayM(s, 'Yes.');
+    expect(asked(yes)).toContain('"What is the new date for your June 7, 2027 trial?"');
+    expect(await dates(s)).toEqual(['2027-06-07']);
+  });
+
+  it('editing the "yes" to "no" puts the original date back and then keeps it', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My trial is on June 7, 2027.');
+    await sayM(s, 'My June 7 trial was moved to June 21, 2027.', { messageId: 'm-move' });
+    await sayM(s, 'Yes.', { messageId: 'm-yes' });
+    expect(await dates(s)).toEqual(['2027-06-21']);
+    await s.apply(UID, null, retractForMessages(await s.list(UID, null, { includeHistory: true }), ['m-yes']));
+    expect(await dates(s)).toEqual(['2027-06-07', '2027-06-21']);
+    expect((await active(s)).find((i) => i.value === '2027-06-21')).toMatchObject({ verification: 'needs_confirmation' });
+    await sayM(s, 'No.', { messageId: 'm-yes' });
+    expect(await dates(s)).toEqual(['2027-06-07']);
+    expect((await active(s)).every((i) => i.conflictsWith.length === 0)).toBe(true);
+  });
+
+  it('a new date after a postponement, said or given on its own, is asked about before it replaces the saved date', async () => {
+    for (const reply of ['My trial is now on June 21, 2027.', 'June 21, 2027.', "It's now June 21, 2027 at 2 pm."]) {
+      const s = createInMemoryMemoryStore();
+      await sayM(s, 'My trial is on June 7, 2027.');
+      await sayM(s, 'My trial was postponed.');
+      const r = await sayM(s, reply);
+      expect(asked(r), reply).toMatch(/"Should I move your June 7, 2027 trial to June 21, 2027(?: at 2 p\.m\.)?\?"/);
+      expect(await dates(s), reply).toEqual(['2027-06-07', '2027-06-21']);
+      await sayM(s, 'Yes.');
+      expect(await dates(s), reply).toEqual(['2027-06-21']);
+      expect((await active(s)).map((i) => i.content), reply).not.toContainEqual(expect.stringMatching(/^Moved, new date not given/));
+    }
+  });
+
+  it('a lone date with no postponement waiting is not saved as a court date', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My trial is on June 7, 2027.');
+    await sayM(s, 'June 21, 2027.');
+    expect(await dates(s)).toEqual(['2027-06-07']);
+  });
+
+  it('confirming "moved, new date not given" in the panel keeps the saved date until the new date is known', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My trial is on June 7, 2027.');
+    await sayM(s, 'My trial was postponed.');
+    const note = (await active(s)).find((i) => i.slot === 'moved:court_date:trial')!;
+    await s.apply(UID, null, confirmOps(await s.list(UID, null, { includeHistory: true }), note.id)!);
+    expect(await dates(s)).toEqual(['2027-06-07']);
+    expect((await active(s)).find((i) => i.category === 'court_date')!.conflictsWith).toEqual([note.id]);
+  });
+
+  it('repeating one of two waiting cancellations confirms that one only', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My trial is on June 7, 2027.');
+    await sayM(s, 'My case conference is on June 9, 2027.');
+    await sayM(s, 'My June 7 trial was cancelled. My June 9 case conference was cancelled.');
+    const again = await sayM(s, 'My June 7 trial was cancelled.');
+    expect(asked(again)).toContain('The parent confirmed the change: "Cancelled: Trial: June 7, 2027"');
+    expect(await dates(s)).toEqual(['2027-06-09']);
+  });
+
+  it('"postponed on the morning of the trial" asks for the new date instead of reading it as a new time', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My trial is on June 7, 2027.');
+    const r = await sayM(s, 'My June 7 trial was postponed on the morning of the trial.');
+    expect(asked(r)).toContain('"What is the new date for your June 7, 2027 trial?"');
+    expect(await dates(s)).toEqual(['2027-06-07']);
+    const sameDay = createInMemoryMemoryStore();
+    await sayM(sameDay, 'My trial is on June 7, 2027.');
+    await sayM(sameDay, 'My June 7 trial was moved to the afternoon.');
+    expect((await active(sameDay)).every((i) => i.conflictsWith.length === 0)).toBe(true);
+  });
+
+  it('"wasn\'t cancelled" is not a cancellation', async () => {
+    for (const text of ["My June 7 trial wasn't cancelled.", 'My June 7 trial wasn’t cancelled.', "The June 7 trial hasn't been cancelled."]) {
+      const s = createInMemoryMemoryStore();
+      await sayM(s, 'My trial is on June 7, 2027.');
+      const r = await sayM(s, text);
+      expect(asked(r), text).not.toContain('as cancelled?');
+      expect((await active(s)).every((i) => i.category !== 'event'), text).toBe(true);
+    }
+  });
+});
