@@ -561,12 +561,45 @@ describe('review regressions', () => {
     await say(gone, 'My next court date is March 14, 2027.');
     await say(gone, 'My trial is on April 4, 2027.');
     await say(gone, 'My filing deadline is March 14, 2027.');
-    await say(gone, 'My March 14 hearing was cancelled.');
+    await say(gone, 'My March 14 hearing was cancelled.', { messageId: 'm-cancel' });
     expect((await active(gone)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-04-04']);
     expect((await active(gone)).filter((i) => i.category === 'deadline').map((i) => i.value)).toEqual(['2027-03-14']);
+    // Editing the cancellation away brings the hearing back.
+    await gone.apply(UID, null, retractForMessages(await gone.list(UID, null, { includeHistory: true }), ['m-cancel']));
+    expect((await active(gone)).filter((i) => i.category === 'court_date').map((i) => i.value).sort()).toEqual(['2027-03-14', '2027-04-04']);
+    await say(gone, 'My April 4 trial was moved online.');
+    await say(gone, 'The April 4 trial is now on Zoom, not in person.');
+    expect((await active(gone)).filter((i) => i.category === 'court_date').map((i) => i.value).sort()).toEqual(['2027-03-14', '2027-04-04']);
+    const sameDay = createInMemoryMemoryStore();
+    await say(sameDay, 'My next court date is May 3, 2027.');
+    await say(sameDay, 'My trial is on May 3, 2027.');
+    await say(sameDay, 'My May 3 hearing was cancelled.');
+    expect((await active(sameDay)).filter((i) => i.category === 'court_date').map((i) => i.slot)).toEqual(['court_date:trial']);
+    // A cancellation is the parent's report: a document that only mentions the date does not support it.
+    const doc: CaseSnapshot = { id: CASE_ID, ownerId: UID, documentText: 'Notice: the matter is returnable on May 3, 2027 at 10 a.m.', analyzerFindings: [] };
+    const noted = createInMemoryMemoryStore();
+    await say(noted, 'My next court date is May 3, 2027.', { caseId: CASE_ID, snapshot: doc });
+    await say(noted, 'My May 3 hearing was cancelled.', { caseId: CASE_ID, snapshot: doc });
+    const cancelNote = (await active(noted, CASE_ID)).find((i) => i.category === 'event')!;
+    expect(cancelNote).toMatchObject({ verification: 'user_reported', supportingDocumentIds: [] });
+    // Venue words do not hide a cancellation or a reschedule with no new date.
+    for (const text of ['My May 3 Zoom hearing was cancelled.', 'My May 3 hearing was rescheduled.']) {
+      const z = createInMemoryMemoryStore();
+      await say(z, 'My next court date is May 3, 2027.');
+      await say(z, text);
+      expect((await active(z)).filter((i) => i.category === 'court_date')).toEqual([]);
+    }
+    // Saying the trial is still on replaces the cancellation note; editing that message brings the note back.
+    const back = createInMemoryMemoryStore();
+    await say(back, 'My trial is on June 7, 2027.');
+    await say(back, 'My June 7 trial was cancelled.');
+    await say(back, 'Actually my June 7, 2027 trial is still going ahead.', { messageId: 'm-back' });
+    expect((await active(back)).map((i) => i.category)).toEqual(['court_date']);
+    await back.apply(UID, null, retractForMessages(await back.list(UID, null, { includeHistory: true }), ['m-back']));
+    expect((await active(back)).map((i) => i.category)).toEqual(['event']);
     await say(gone, 'Is my April 4 trial cancelled?');
     await say(gone, 'The worker said the April 4 trial was cancelled.');
-    expect((await active(gone)).filter((i) => i.category === 'court_date' && i.assertion === 'stated').map((i) => i.value)).toEqual(['2027-04-04']);
+    expect((await active(gone)).filter((i) => i.category === 'court_date' && i.assertion === 'stated').map((i) => i.value).sort()).toEqual(['2027-03-14', '2027-04-04']);
     const fresh = createInMemoryMemoryStore();
     await say(fresh, 'The trial runs from March 14, 2027 to March 18, 2027.');
     expect((await active(fresh)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);

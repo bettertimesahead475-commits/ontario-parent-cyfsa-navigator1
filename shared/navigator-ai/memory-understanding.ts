@@ -57,7 +57,7 @@ export interface Understanding {
   /** Phrases the parent asked to forget ("forget that my lawyer is Dana"). */
   forget: string[];
   /** Court dates the parent said no longer hold, with no new date ("my March 14 hearing was cancelled"). A null slot is any court date. */
-  cancelled?: Array<{ slot: string | null; value: string }>;
+  cancelled?: Array<{ slot: string | null; value: string; quote: string }>;
   /** The message contained instruction-like text aimed at the assistant; nothing from it is remembered. */
   blocked: boolean;
 }
@@ -378,14 +378,20 @@ function readDates(text: string): { chosen: RegExpMatchArray | null; replaces: s
   return { chosen, replaces, ruledOut };
 }
 
-/** "My March 14 hearing was cancelled" with no new date: the court date(s) on those days no longer hold. */
-function cancelledCourtDates(clause: Clause): Array<{ slot: string | null; value: string }> {
+const CANCELLED = /\b(?:cancell?ed|vacated|called off|struck|is off|no longer (?:on|happening|going ahead|proceeding|scheduled))\b/i;
+/** These say the date no longer holds unless the change is only of venue ("moved online"). */
+const RESCHEDULED = /\b(?:adjourned|postponed|rescheduled|moved|changed)\b/i;
+const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|in[- ]person|courtroom|courthouse|room \d+)\b/i;
+
+/** "My March 14 hearing was cancelled" with no new date: the court date(s) on those days no longer hold. A venue change is not a cancellation. */
+function cancelledCourtDates(clause: Clause): Array<{ slot: string | null; value: string; quote: string }> {
   if (clause.act !== 'statement' || clause.reportedBy || clause.belief || DEADLINE.test(clause.text)) return [];
+  if (!CANCELLED.test(clause.text) && !(RESCHEDULED.test(clause.text) && !VENUE_CHANGE.test(clause.text))) return [];
   const read = readDates(clause.text);
   const event = EVENTS.find(([re]) => re.test(clause.text));
   if (!read || read.chosen || !event) return [];
   const slot = event[1] === 'next' ? null : `court_date:${event[1]}`;
-  return read.ruledOut.map((value) => ({ slot, value }));
+  return read.ruledOut.map((value) => ({ slot, value, quote: clause.text.slice(0, MAX_QUOTE_CHARS) }));
 }
 
 interface FrameContext { voice: boolean }
