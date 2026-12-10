@@ -565,6 +565,14 @@ describe("cost controls for model calls", () => {
     expect(s.calls).toEqual(["paid_reserve_credit"]);
   });
 
+  it("does not count refusals before a model call toward the source set's retry limit", async () => {
+    const s = setup({ reserve: { status: "limit" } });
+    for (let i = 0; i < PACKET_ATTEMPT_LIMIT; i++) {
+      expect((await handleRequestCaseAssessment(req({ requestId: `req-refused-${i}00` }), ENV, MATTER, s.deps)).status).toBe(402);
+    }
+    expect(s.rest.tables.navigator_case_assessments[0].attempts).toBe(0);
+  });
+
   it("stops retrying a source set that failed its checks the limit number of times, before any charge", async () => {
     const s = setup({ generate: async () => BAD_OUTPUT });
     for (let i = 0; i < PACKET_ATTEMPT_LIMIT; i++) {

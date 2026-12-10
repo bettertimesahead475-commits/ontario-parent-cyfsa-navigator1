@@ -353,7 +353,7 @@ export async function handleRequestCaseAssessment(
   const fetcher = deps.fetcher || fetch;
   let rest: Rest | null = null;
   let accountId = '';
-  let claim: { rowId: string; requestId: string; sessionId: string } | null = null;
+  let claim: { rowId: string; requestId: string; sessionId: string; priorAttempts: number } | null = null;
   let reservationId: string | null = null;
   let rpc: CreditRpc | null = null;
   let generated = false;
@@ -461,7 +461,7 @@ export async function handleRequestCaseAssessment(
 
     // 1. Claim the attempt (no credit yet).
     const rowId = await claimAttempt(rest, accountId, matterId, digest, latest, { requestId, sessionId, sourceCount: packet.sources.length });
-    claim = { rowId, requestId, sessionId };
+    claim = { rowId, requestId, sessionId, priorAttempts: latest?.attempts ?? 0 };
 
     // 2. Reserve the credit for this claim.
     rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
@@ -548,7 +548,8 @@ export async function handleRequestCaseAssessment(
       // unclassified: no model cost, so it counts nowhere. In every case the credit was released above.
       const cls: FailureClass | null = modelCalled ? (failureClass ?? 'upstream') : null;
       const code = error instanceof CaseError ? error.code : 'ASSESSMENT_UNAVAILABLE';
-      await setRow(rest, accountId, claim.rowId, { status: 'failed', report: null, failure_class: cls, failure_code: code })
+      // A refusal before any model call (allowance, free entitlement) is not an attempt at this source set.
+      await setRow(rest, accountId, claim.rowId, { status: 'failed', report: null, failure_class: cls, failure_code: code, ...(cls ? {} : { attempts: claim.priorAttempts }) })
         .catch(() => undefined);
     }
     return fail(error);
