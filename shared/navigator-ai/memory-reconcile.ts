@@ -322,7 +322,7 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     const sameMessage = newest ? waiting.filter((n) => n.sourceMessageId === newest.sourceMessageId) : [];
     const target = sameMessage.length === 1 ? courtTargets(sameMessage[0])[0] : null;
     if (sameMessage.length > 1) {
-      clarify.push(`The parent gave a new date but more than one court date was postponed. Ask which court date ${understanding.dateOnly.text} is for. Change nothing until they say.`);
+      clarify.push(`The parent gave a new date but more than one court date was postponed. Ask which court date ${understanding.dateOnly.text} is for, and ask them to say the hearing and the date together, for example "My trial is now ${understanding.dateOnly.text}." Change nothing until they say.`);
     }
     if (target) {
       candidates.push({
