@@ -26,6 +26,20 @@ async function say(store: ReturnType<typeof createInMemoryMemoryStore>, text: st
   return result;
 }
 const active = async (store: ReturnType<typeof createInMemoryMemoryStore>, caseId: string | null = null) => store.list(UID, caseId);
+/** A change to a saved court date waits for the parent's "yes" in the same conversation. */
+/** Says a message, then answers "yes" to any court-date change it asked about. */
+async function change(store: ReturnType<typeof createInMemoryMemoryStore>, text: string, opts: Parameters<typeof say>[2] = {}) {
+  const r = await say(store, text, opts);
+  await say(store, 'Yes.', { ...opts, messageId: opts.messageId ? `${opts.messageId}-yes` : undefined });
+  return r;
+}
+async function sayConfirmed(store: ReturnType<typeof createInMemoryMemoryStore>, text: string, opts: Parameters<typeof say>[2] = {}) {
+  const asked = await say(store, text, opts);
+  expect(asked.clarify.join(' '), text).toMatch(/CONFIRM BEFORE CHANGING A COURT DATE: ask exactly: "Should I/);
+  const answered = await say(store, 'Yes.', { ...opts, messageId: opts.messageId ? `${opts.messageId}-yes` : undefined });
+  expect(answered.clarify.join(' ')).toMatch(/The parent confirmed the change/);
+  return asked;
+}
 
 describe('discourse analysis', () => {
   it('classifies each clause of a mixed message independently', () => {
@@ -226,13 +240,12 @@ describe('reconciliation and storage', () => {
   it('a correction supersedes and keeps the history', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is January 15, 2027.');
-    await say(s, 'Actually my court date was moved to January 22, 2027.');
+    await sayConfirmed(s, 'Actually my court date was moved to January 22, 2027.');
     const now = await active(s);
     expect(now.map((i) => i.content)).toEqual(['Next court date: January 22, 2027']);
     const all = await s.list(UID, null, { includeHistory: true });
     const old = all.find((i) => i.value === '2027-01-15')!;
     expect(old).toMatchObject({ status: 'superseded', supersededBy: now[0].id });
-    expect(now[0].supersedes).toBe(old.id);
     expect(correctionChain(all, now[0].id).sort()).toEqual([old.id, now[0].id].sort());
   });
 
@@ -241,7 +254,7 @@ describe('reconciliation and storage', () => {
     await say(s, 'My lawyer is Dana Smith.');
     await say(s, 'I have to file my answer by February 2, 2027.');
     await say(s, 'My next court date is January 15, 2027.');
-    await say(s, 'Sorry, it is January 22, not January 15.');
+    await sayConfirmed(s, 'Sorry, it is January 22, not January 15.');
     const now = await active(s);
     // The parent gave no year this time; none is invented.
     expect(now.map((i) => i.content).sort()).toEqual(['Deadline (answer): February 2, 2027', 'Lawyer: Dana Smith', 'Next court date: January 22']);
@@ -264,8 +277,9 @@ describe('reconciliation and storage', () => {
     expect(a.conflictsWith).toEqual([b.id]);
     expect(b.conflictsWith).toEqual([a.id]);
     expect(b.verification).toBe('needs_confirmation');
-    expect(r.clarify[0]).toMatch(/Ask which is correct/);
-    expect(describeMemory(b, now)).toContain('CONFLICTS with "Next court date: January 15, 2027"');
+    expect(r.clarify[0]).toContain('ask exactly: "Should I move your January 15, 2027 court date to January 29, 2027?"');
+    expect(describeMemory(b, now)).toContain('NEEDS CONFIRMATION');
+    expect(describeMemory(a, now)).toContain('NEEDS CONFIRMATION');
     await s.apply(UID, null, confirmOps(await s.list(UID, null, { includeHistory: true }), b.id)!);
     const settled = await active(s);
     expect(settled.map((i) => [i.content, i.verification, i.conflictsWith.length])).toEqual([['Next court date: January 29, 2027', 'user_confirmed', 0]]);
@@ -376,6 +390,7 @@ describe('isolation, atomicity and concurrency', () => {
     };
     await say(s, 'My next court date is January 15, 2027.');
     await Promise.all([turn('Actually my court date was moved to January 22, 2027.'), turn('My lawyer is Dana Smith.')]);
+    await say(s, 'Yes.');
     expect((await active(s)).map((i) => i.content).sort()).toEqual(['Lawyer: Dana Smith', 'Next court date: January 22, 2027']);
   });
 });
@@ -402,7 +417,7 @@ describe('review regressions', () => {
     }
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');
-    await say(s, 'My hearing is no longer on March 14, it is on April 2, 2027.');
+    await sayConfirmed(s, 'My hearing is no longer on March 14, it is on April 2, 2027.');
     expect((await active(s)).map((i) => i.value)).toEqual(['2027-04-02']);
   });
 
@@ -459,7 +474,7 @@ describe('review regressions', () => {
   it('a date corrected twice in one message saves only the last one, with inserts before the supersedes that name them', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');
-    const r = await say(s, 'Actually my next court date is March 21, 2027. Sorry, my next court date is March 28, 2027.');
+    const r = await sayConfirmed(s, 'Actually my next court date is March 21, 2027. Sorry, my next court date is March 28, 2027.');
     const inserted = new Set<string>();
     for (const op of r.ops) {
       if (op.op === 'insert') inserted.add(op.record.id);
@@ -494,7 +509,7 @@ describe('review regressions', () => {
   it('a hearing moved from an earlier date keeps the new date', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');
-    await say(s, 'My March 21 hearing was moved up from March 14.');
+    await sayConfirmed(s, 'My March 21 hearing was moved up from March 14.');
     const dates = (await active(s)).filter((i) => i.category === 'court_date');
     expect(dates.map((i) => i.value)).toEqual(['--03-21']);
   });
@@ -502,7 +517,7 @@ describe('review regressions', () => {
   it('a hearing moved from a date to another keeps the date after "to"', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');
-    await say(s, 'My March 14 hearing was moved from March 14 to March 21.');
+    await sayConfirmed(s, 'My March 14 hearing was moved from March 14 to March 21.');
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['--03-21']);
   });
 
@@ -535,83 +550,87 @@ describe('review regressions', () => {
   it('a hearing moved up from a later date in the same month keeps the new date', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is September 21, 2027.');
-    await say(s, 'My September 2 hearing was moved up from the initial September 21 date.');
+    await sayConfirmed(s, 'My September 2 hearing was moved up from the initial September 21 date.');
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['--09-02']);
   });
 
   it('a date range keeps its start date and does not replace a saved date', async () => {
     const s = createInMemoryMemoryStore();
-    await say(s, 'My trial is on March 14, 2027.');
-    await say(s, 'The trial runs from March 14, 2027 to March 18, 2027.');
+    await change(s, 'My trial is on March 14, 2027.');
+    await change(s, 'The trial runs from March 14, 2027 to March 18, 2027.');
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
-    await say(s, 'An extended trial runs from March 14, 2027 to March 16, 2027.');
+    await change(s, 'An extended trial runs from March 14, 2027 to March 16, 2027.');
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
     const neg = createInMemoryMemoryStore();
-    await say(neg, 'My trial is on March 21, 2027.');
-    await say(neg, 'The postponed trial will no longer run from March 14, 2027.');
+    await change(neg, 'My trial is on March 21, 2027.');
+    await change(neg, 'The postponed trial will no longer run from March 14, 2027.');
     expect((await active(neg)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
-    await say(neg, "The trial won't start on March 21, 2027, it starts April 4, 2027.");
+    await change(neg, "The trial won't start on March 21, 2027, it starts April 4, 2027.");
     expect((await active(neg)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-04-04']);
     const cancelled = createInMemoryMemoryStore();
-    await say(cancelled, 'My trial is on April 4, 2027.');
-    await say(cancelled, 'The trial from March 14, 2027 to March 18, 2027 is cancelled.');
-    await say(cancelled, 'The trial will no longer run from March 14, 2027 to March 18, 2027.');
+    await change(cancelled, 'My trial is on April 4, 2027.');
+    await change(cancelled, 'The trial from March 14, 2027 to March 18, 2027 is cancelled.');
+    await change(cancelled, 'The trial will no longer run from March 14, 2027 to March 18, 2027.');
     expect((await active(cancelled)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-04-04']);
     const gone = createInMemoryMemoryStore();
-    await say(gone, 'My next court date is March 14, 2027.');
-    await say(gone, 'My trial is on April 4, 2027.');
-    await say(gone, 'My filing deadline is March 14, 2027.');
-    await say(gone, 'My March 14 hearing was cancelled.', { messageId: 'm-cancel' });
+    await change(gone, 'My next court date is March 14, 2027.');
+    await change(gone, 'My trial is on April 4, 2027.');
+    await change(gone, 'My filing deadline is March 14, 2027.');
+    await change(gone, 'My March 14 hearing was cancelled.', { messageId: 'm-cancel' });
     expect((await active(gone)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-04-04']);
     expect((await active(gone)).filter((i) => i.category === 'deadline').map((i) => i.value)).toEqual(['2027-03-14']);
     // Editing the cancellation away brings the hearing back.
     await gone.apply(UID, null, retractForMessages(await gone.list(UID, null, { includeHistory: true }), ['m-cancel']));
     expect((await active(gone)).filter((i) => i.category === 'court_date').map((i) => i.value).sort()).toEqual(['2027-03-14', '2027-04-04']);
-    await say(gone, 'My April 4 trial was moved online.');
-    await say(gone, 'The April 4 trial is now on Zoom, not in person.');
+    await change(gone, 'My April 4 trial was moved online.');
+    await change(gone, 'The April 4 trial is now on Zoom, not in person.');
     expect((await active(gone)).filter((i) => i.category === 'court_date').map((i) => i.value).sort()).toEqual(['2027-03-14', '2027-04-04']);
     const sameDay = createInMemoryMemoryStore();
-    await say(sameDay, 'My next court date is May 3, 2027.');
-    await say(sameDay, 'My trial is on May 3, 2027.');
-    await say(sameDay, 'My May 3 hearing was cancelled.');
+    await change(sameDay, 'My next court date is May 3, 2027.');
+    await change(sameDay, 'My trial is on May 3, 2027.');
+    await change(sameDay, 'My May 3 hearing was cancelled.');
     expect((await active(sameDay)).filter((i) => i.category === 'court_date').map((i) => i.slot)).toEqual(['court_date:trial']);
     // A cancellation is the parent's report: a document that only mentions the date does not support it.
     const doc: CaseSnapshot = { id: CASE_ID, ownerId: UID, documentText: 'Notice: the matter is returnable on May 3, 2027 at 10 a.m.', analyzerFindings: [] };
     const noted = createInMemoryMemoryStore();
-    await say(noted, 'My next court date is May 3, 2027.', { caseId: CASE_ID, snapshot: doc });
-    await say(noted, 'My May 3 hearing was cancelled.', { caseId: CASE_ID, snapshot: doc });
+    await change(noted, 'My next court date is May 3, 2027.', { caseId: CASE_ID, snapshot: doc });
+    await change(noted, 'My May 3 hearing was cancelled.', { caseId: CASE_ID, snapshot: doc });
     const cancelNote = (await active(noted, CASE_ID)).find((i) => i.category === 'event')!;
-    expect(cancelNote).toMatchObject({ verification: 'user_reported', supportingDocumentIds: [] });
-    // Venue words do not hide a cancellation or a reschedule with no new date.
-    for (const text of ['My May 3 Zoom hearing was cancelled.', 'My May 3 hearing was rescheduled.']) {
-      const z = createInMemoryMemoryStore();
-      await say(z, 'My next court date is May 3, 2027.');
-      await say(z, text);
-      expect((await active(z)).filter((i) => i.category === 'court_date')).toEqual([]);
-    }
+    expect(cancelNote).toMatchObject({ verification: 'user_confirmed', supportingDocumentIds: [] });
+    // Venue words do not hide a cancellation; a reschedule with no new date asks for it and flags the date.
+    const z = createInMemoryMemoryStore();
+    await change(z, 'My next court date is May 3, 2027.');
+    await change(z, 'My May 3 Zoom hearing was cancelled.');
+    expect((await active(z)).filter((i) => i.category === 'court_date')).toEqual([]);
+    const r = createInMemoryMemoryStore();
+    await say(r, 'My next court date is May 3, 2027.');
+    const asked = await change(r, 'My May 3 hearing was rescheduled.');
+    expect(asked.clarify.join(' ')).toContain('"What is the new date for your May 3, 2027 court date?"');
+    const flagged = await active(r);
+    expect(flagged.map((i) => [i.category, i.conflictsWith.length])).toEqual([['court_date', 1], ['event', 1]]);
     // Saying the trial is still on replaces the cancellation note; editing that message brings the note back.
     const back = createInMemoryMemoryStore();
-    await say(back, 'My trial is on June 7, 2027.');
-    await say(back, 'My June 7 trial was cancelled.');
-    await say(back, 'Actually my June 7, 2027 trial is still going ahead.', { messageId: 'm-back' });
+    await change(back, 'My trial is on June 7, 2027.');
+    await change(back, 'My June 7 trial was cancelled.');
+    await change(back, 'Actually my June 7, 2027 trial is still going ahead.', { messageId: 'm-back' });
     expect((await active(back)).map((i) => i.category)).toEqual(['court_date']);
     await back.apply(UID, null, retractForMessages(await back.list(UID, null, { includeHistory: true }), ['m-back']));
     expect((await active(back)).map((i) => i.category)).toEqual(['event']);
     // "I think it's still on" is not a confirmation, so the cancellation stays.
-    await say(back, 'I think my June 7, 2027 trial is still on.');
+    await change(back, 'I think my June 7, 2027 trial is still on.');
     expect((await active(back)).some((i) => i.category === 'event' && i.content.startsWith('Cancelled'))).toBe(true);
     // A new time, or a venue change that denies cancelling, keeps the date.
     for (const text of ['My May 3 hearing was rescheduled to 2 pm.', 'My May 3 hearing moved online, not cancelled.']) {
       const kept = createInMemoryMemoryStore();
-      await say(kept, 'My next court date is May 3, 2027.');
-      await say(kept, text);
+      await change(kept, 'My next court date is May 3, 2027.');
+      await change(kept, text);
       expect((await active(kept)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-05-03']);
     }
     // "Not going ahead" cancels, and in one message the later clause wins.
     for (const text of ['My June 7 trial is not going ahead.', 'My June 7 trial is still on. Actually, my June 7 trial was cancelled.']) {
       const off = createInMemoryMemoryStore();
-      await say(off, 'My trial is on June 7, 2027.');
-      await say(off, text);
+      await change(off, 'My trial is on June 7, 2027.');
+      await change(off, text);
       expect((await active(off)).map((i) => i.category)).toEqual(['event']);
     }
     // Venue-only and time-only changes keep the date; a postponement (even "not cancelled") does not.
@@ -621,79 +640,82 @@ describe('review regressions', () => {
       ['My June 7 trial was moved to late afternoon.', true],
       ['My June 7 trial was rescheduled, 2 pm now.', true],
       ['My June 7 trial is no longer on the morning docket, it is in the afternoon.', true],
-      ['My June 7 trial was postponed after the 9 am check-in.', false],
+      ['My June 7 trial was postponed after the 9 am check-in.', 'asks'],
       ['My June 7 trial was rescheduled to later that day.', true],
       ['My June 7 Zoom trial is off.', false],
       ['My June 7 in-person trial is no longer going ahead.', false],
-      ['This morning my June 7 trial was postponed.', false],
-      ['My June 7 trial was postponed, not cancelled.', false],
+      ['This morning my June 7 trial was postponed.', 'asks'],
+      ['My June 7 trial was postponed, not cancelled.', 'asks'],
     ] as const) {
       const s = createInMemoryMemoryStore();
-      await say(s, 'My trial is on June 7, 2027.');
-      await say(s, text);
-      expect((await active(s)).some((i) => i.category === 'court_date'), text).toBe(kept);
+      await change(s, 'My trial is on June 7, 2027.');
+      await change(s, text);
+      const now = await active(s);
+      expect(now.some((i) => i.category === 'court_date'), text).toBe(kept !== false);
+      // A postponement with no new date keeps the date, flagged, until the parent gives the new one.
+      expect(now.some((i) => i.slot === 'moved:court_date:trial' && i.conflictsWith.length === 1), text).toBe(kept === 'asks');
     }
     // A different event that day is not the cancelled one, and only a firm statement by the parent undoes it.
     const twoEvents = createInMemoryMemoryStore();
-    await say(twoEvents, 'My trial is on June 7, 2027.');
-    await say(twoEvents, 'My June 7 trial was cancelled, but my June 7, 2027 motion is still on.');
+    await change(twoEvents, 'My trial is on June 7, 2027.');
+    await change(twoEvents, 'My June 7 trial was cancelled, but my June 7, 2027 motion is still on.');
     expect((await active(twoEvents)).map((i) => i.slot).sort()).toEqual(['cancelled:court_date:trial', 'court_date:motion']);
     const doubt = createInMemoryMemoryStore();
-    await say(doubt, 'My trial is on June 7, 2027.');
-    await say(doubt, 'My June 7 trial was cancelled. I think my June 7, 2027 trial might still be on.');
+    await change(doubt, 'My trial is on June 7, 2027.');
+    await change(doubt, 'My June 7 trial was cancelled. I think my June 7, 2027 trial might still be on.');
     expect((await active(doubt)).some((i) => i.slot === 'cancelled:court_date:trial')).toBe(true);
     // Confirm, cancel, confirm again: the last word stands.
     const thrice = createInMemoryMemoryStore();
-    await say(thrice, 'My trial is on June 7, 2027.');
-    await say(thrice, 'My June 7, 2027 trial is still on. Then my June 7 trial was cancelled. Actually my June 7, 2027 trial is still on.');
+    await change(thrice, 'My trial is on June 7, 2027.');
+    await change(thrice, 'My June 7, 2027 trial is still on. Then my June 7 trial was cancelled. Actually my June 7, 2027 trial is still on.');
     expect((await active(thrice)).map((i) => i.category)).toEqual(['court_date']);
     // A belief, then a firm confirmation, clears the cancellation.
     const firm = createInMemoryMemoryStore();
-    await say(firm, 'My trial is on June 7, 2027.');
-    await say(firm, 'My June 7 trial was cancelled.');
-    await say(firm, 'I think my June 7, 2027 trial is still on.');
-    await say(firm, 'My June 7, 2027 trial is still going ahead.');
+    await change(firm, 'My trial is on June 7, 2027.');
+    await change(firm, 'My June 7 trial was cancelled.');
+    await change(firm, 'I think my June 7, 2027 trial is still on.');
+    await change(firm, 'My June 7, 2027 trial is still going ahead.');
     expect((await active(firm)).map((i) => [i.category, i.assertion])).toEqual([['court_date', 'stated']]);
     // Confirming a tentative date and rejecting the other one retires the rejected date.
     const settle = createInMemoryMemoryStore();
-    await say(settle, 'My trial is on June 14, 2027.');
-    await say(settle, 'I think my trial is on June 7, 2027.');
-    await say(settle, 'Actually my trial is on June 7, 2027, not June 14.');
+    await change(settle, 'My trial is on June 14, 2027.');
+    await change(settle, 'I think my trial is on June 7, 2027.');
+    await change(settle, 'Actually my trial is on June 7, 2027, not June 14.');
     expect((await active(settle)).filter((i) => i.category === 'court_date').map((i) => [i.value, i.assertion])).toEqual([['2027-06-07', 'stated']]);
     const conference = createInMemoryMemoryStore();
-    await say(conference, 'My case conference is on June 7, 2027.');
-    await say(conference, 'My June 14, 2027 case conference was moved from June 7.');
+    await change(conference, 'My case conference is on June 7, 2027.');
+    await change(conference, 'My June 14, 2027 case conference was moved from June 7.');
     expect((await active(conference)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-06-14']);
     // The year kept from the belief is the one checked against documents.
     const docYear: CaseSnapshot = { id: CASE_ID, ownerId: UID, documentText: 'Notice: the trial is set for June 7, 2028.', analyzerFindings: [] };
     const yearDoc = createInMemoryMemoryStore();
-    await say(yearDoc, 'I think my trial is on June 7, 2027.', { caseId: CASE_ID, snapshot: docYear });
-    await say(yearDoc, 'My June 7 trial is still going ahead.', { caseId: CASE_ID, snapshot: docYear });
+    await change(yearDoc, 'I think my trial is on June 7, 2027.', { caseId: CASE_ID, snapshot: docYear });
+    await change(yearDoc, 'My June 7 trial is still going ahead.', { caseId: CASE_ID, snapshot: docYear });
     expect((await active(yearDoc, CASE_ID)).find((i) => i.category === 'court_date')).toMatchObject({ value: '2027-06-07', supportingDocumentIds: [] });
     const year = createInMemoryMemoryStore();
-    await say(year, 'I think my trial is on June 7, 2027.');
-    await say(year, 'My June 7 trial is still going ahead.');
+    await change(year, 'I think my trial is on June 7, 2027.');
+    await change(year, 'My June 7 trial is still going ahead.');
     expect((await active(year)).filter((i) => i.category === 'court_date').map((i) => [i.value, i.assertion])).toEqual([['2027-06-07', 'stated']]);
     // A tentative mention then a cancellation in one message saves only the cancellation.
     const unsure = createInMemoryMemoryStore();
-    await say(unsure, 'I think my trial is on June 7, 2027. Actually my June 7 trial was cancelled.');
+    await change(unsure, 'I think my trial is on June 7, 2027. Actually my June 7 trial was cancelled.');
     expect((await active(unsure)).filter((i) => i.category === 'court_date')).toEqual([]);
     const on = createInMemoryMemoryStore();
-    await say(on, 'My trial is on June 7, 2027.');
-    await say(on, 'My June 7 trial was cancelled. Actually no, my June 7, 2027 trial is still going ahead.');
+    await change(on, 'My trial is on June 7, 2027.');
+    await change(on, 'My June 7 trial was cancelled. Actually no, my June 7, 2027 trial is still going ahead.');
     expect((await active(on)).map((i) => i.category)).toEqual(['court_date']);
-    await say(gone, 'Is my April 4 trial cancelled?');
-    await say(gone, 'The worker said the April 4 trial was cancelled.');
+    await change(gone, 'Is my April 4 trial cancelled?');
+    await change(gone, 'The worker said the April 4 trial was cancelled.');
     expect((await active(gone)).filter((i) => i.category === 'court_date' && i.assertion === 'stated').map((i) => i.value).sort()).toEqual(['2027-03-14', '2027-04-04']);
     const fresh = createInMemoryMemoryStore();
-    await say(fresh, 'The trial runs from March 14, 2027 to March 18, 2027.');
+    await change(fresh, 'The trial runs from March 14, 2027 to March 18, 2027.');
     expect((await active(fresh)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
   });
 
   it('a hearing changed from one date to another keeps the new date', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');
-    await say(s, 'My hearing was changed from March 14, 2027 to March 21, 2027.');
+    await sayConfirmed(s, 'My hearing was changed from March 14, 2027 to March 21, 2027.');
     expect((await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
   });
 
@@ -704,20 +726,148 @@ describe('review regressions', () => {
     expect((await active(s)).filter((i) => i.category === 'deadline').map((i) => i.value)).toEqual(['2027-03-21']);
     const h = createInMemoryMemoryStore();
     await say(h, 'My next court date is April 2, 2027.');
-    await say(h, 'My hearing was moved by the judge at the request of the society lawyer last week from April 2, 2027 to April 9, 2027.');
+    await sayConfirmed(h, 'My hearing was moved by the judge at the request of the society lawyer last week from April 2, 2027 to April 9, 2027.');
     expect((await active(h)).filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-04-09']);
   });
 
-  it('a correction is accepted when memory is full', async () => {
+  it('a court-date correction when memory is full is flagged, not applied', async () => {
     const s = createInMemoryMemoryStore();
     await say(s, 'My next court date is March 14, 2027.');
     await seed(s, UID, null, ...Array.from({ length: MAX_MEMORY_ITEMS - 1 }, (_, i) => ({ content: `note number ${i}` })));
-    await say(s, 'Actually my next court date is March 21, 2027, not March 14.');
+    const r = await say(s, 'Actually my next court date is March 21, 2027, not March 14.');
     const now = await active(s);
     expect(now).toHaveLength(MAX_MEMORY_ITEMS);
-    expect(now.filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-21']);
+    // The saved date is not changed without confirmation; the parent is told to make room first.
+    expect(now.filter((i) => i.category === 'court_date').map((i) => i.value)).toEqual(['2027-03-14']);
+    expect(r.clarify.join(' ')).toMatch(/Memory is full.*needs confirmation/);
     await say(s, 'My lawyer is Dana Smith.');
     expect(await active(s)).toHaveLength(MAX_MEMORY_ITEMS);
+  });
+});
+
+describe('court-date confirmation', () => {
+  const dates = async (s: ReturnType<typeof createInMemoryMemoryStore>) => (await active(s)).filter((i) => i.category === 'court_date').map((i) => i.value);
+
+  it('asks before cancelling, flags the date while waiting, and cancels only that event after "yes"', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My trial is on June 7, 2027.');
+    await say(s, 'My filing deadline is June 7, 2027.');
+    await say(s, 'My motion is on June 7, 2027.');
+    const r = await say(s, 'My June 7 trial was cancelled.', { messageId: 'm-c' });
+    expect(r.clarify.join(' ')).toContain('ask exactly: "Should I mark your June 7, 2027 trial as cancelled?"');
+    const waiting = await active(s);
+    const trial = waiting.find((i) => i.slot === 'court_date:trial')!;
+    const note = waiting.find((i) => i.slot === 'cancelled:court_date:trial')!;
+    expect(trial.conflictsWith).toEqual([note.id]);
+    expect(note).toMatchObject({ verification: 'needs_confirmation', conflictsWith: [trial.id] });
+    expect(describeMemory(trial, waiting)).toContain('NEEDS CONFIRMATION');
+    expect(selectMemories(waiting, 'what should I bring', 3)[0].id).toBe(trial.id);
+    const yes = await say(s, 'Yes.', { messageId: 'm-yes' });
+    expect(yes.clarify.join(' ')).toMatch(/The parent confirmed the change: "Cancelled: Trial: June 7, 2027"/);
+    const now = await active(s);
+    expect(now.map((i) => i.slot).sort()).toEqual(['cancelled:court_date:trial', 'court_date:motion', 'deadline:response']);
+    expect(now.every((i) => i.conflictsWith.length === 0)).toBe(true);
+    const all = await s.list(UID, null, { includeHistory: true });
+    expect(all.find((i) => i.id === trial.id)).toMatchObject({ status: 'superseded', supersededBy: note.id });
+    // Editing the cancellation message away brings the trial back.
+    await s.apply(UID, null, retractForMessages(await s.list(UID, null, { includeHistory: true }), ['m-c']));
+    expect((await dates(s)).sort()).toEqual(['2027-06-07', '2027-06-07']);
+  });
+
+  it('asks before moving a date, with the new time, and moves only the matching event after "yes"', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My trial is on June 7, 2027.');
+    await say(s, 'My next court date is June 7, 2027.');
+    const r = await say(s, 'My June 7 trial was moved to June 10 at 2 pm.');
+    expect(r.clarify.join(' ')).toContain('ask exactly: "Should I move your June 7, 2027 trial to June 10 at 2 p.m.?"');
+    expect((await dates(s)).sort()).toEqual(['--06-10', '2027-06-07', '2027-06-07']);
+    await say(s, 'Yes, please.');
+    const now = await active(s);
+    expect(now.map((i) => [i.slot, i.value, i.conflictsWith.length]).sort()).toEqual([['court_date:next', '2027-06-07', 0], ['court_date:trial', '--06-10', 0]]);
+    const all = await s.list(UID, null, { includeHistory: true });
+    const moved = now.find((i) => i.slot === 'court_date:trial')!;
+    expect(correctionChain(all, moved.id)).toHaveLength(2);
+  });
+
+  it('"no" keeps the saved date and withdraws the change', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My trial is on June 7, 2027.');
+    await say(s, 'My trial is on June 14, 2027.');
+    const no = await say(s, 'No, leave it.');
+    expect(no.clarify.join(' ')).toMatch(/said no to the change/);
+    expect((await active(s)).map((i) => [i.value, i.conflictsWith.length])).toEqual([['2027-06-07', 0]]);
+  });
+
+  it('asks for the missing detail when the event or the new date is unclear', async () => {
+    const twoOnDay = createInMemoryMemoryStore();
+    await say(twoOnDay, 'My trial is on June 7, 2027.');
+    await say(twoOnDay, 'My motion is on June 7, 2027.');
+    const which = await say(twoOnDay, 'My June 7 hearing was cancelled.');
+    expect(which.clarify.join(' ')).toMatch(/more than one is saved for that day.*Ask which one/);
+    expect(await dates(twoOnDay)).toEqual(['2027-06-07', '2027-06-07']);
+
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My trial is on June 7, 2027.');
+    await say(s, 'I have to file my answer by June 1, 2027.');
+    const ask = await say(s, 'My trial was moved.');
+    expect(ask.clarify.join(' ')).toContain('"What is the new date for your June 7, 2027 trial?"');
+    // A bare "yes" does not answer that question.
+    await say(s, 'Yes.');
+    expect(await dates(s)).toEqual(['2027-06-07']);
+    await say(s, 'My trial is now on June 21, 2027.');
+    const now = await active(s);
+    expect(now.map((i) => i.content).sort()).toEqual(['Deadline (answer): June 1, 2027', 'Trial: June 21, 2027']);
+    expect(now.every((i) => i.conflictsWith.length === 0)).toBe(true);
+
+    const undated = createInMemoryMemoryStore();
+    await say(undated, 'My trial is on June 7, 2027.');
+    const cancel = await say(undated, 'My trial was cancelled.');
+    expect(cancel.clarify.join(' ')).toContain('"Should I mark your June 7, 2027 trial as cancelled?"');
+  });
+
+  it('a "yes" in another conversation, after an unrelated note, or about two waiting changes, is handled safely', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My trial is on June 7, 2027.');
+    await say(s, 'My June 7 trial was cancelled.');
+    await say(s, 'Yes.', { sessionId: '22222222-2222-4222-8222-222222222222' });
+    expect(await dates(s)).toEqual(['2027-06-07']);
+    await say(s, 'My lawyer is Dana Smith.');
+    await say(s, 'Yes.');
+    expect(await dates(s)).toEqual([]);
+    expect((await active(s)).some((i) => i.content === 'Lawyer: Dana Smith')).toBe(true);
+
+    const two = createInMemoryMemoryStore();
+    await say(two, 'My trial is on June 7, 2027.');
+    await say(two, 'My motion is on June 9, 2027.');
+    const both = await say(two, 'My June 7 trial was cancelled. My June 9 motion was cancelled.');
+    expect(both.clarify.filter((c) => c.includes('Should I mark'))).toHaveLength(2);
+    const unclear = await say(two, 'Yes.');
+    expect(unclear.clarify.join(' ')).toMatch(/more than one court-date change is waiting/);
+    expect(await dates(two)).toEqual(['2027-06-07', '2027-06-09']);
+  });
+
+  it('saying the date again withdraws a waiting cancellation, and a report from someone else changes nothing', async () => {
+    const s = createInMemoryMemoryStore();
+    await say(s, 'My trial is on June 7, 2027.');
+    await say(s, 'My June 7 trial was cancelled.');
+    await say(s, 'My June 7, 2027 trial is still going ahead.');
+    expect((await active(s)).map((i) => [i.category, i.conflictsWith.length])).toEqual([['court_date', 0]]);
+    const r = await say(s, 'The worker said my June 7 trial was cancelled.');
+    expect(r.clarify.join(' ')).not.toMatch(/Should I mark/);
+    expect(await dates(s)).toEqual(['2027-06-07']);
+  });
+
+  it('the pending flag reaches the model before it answers', async () => {
+    const memory = createInMemoryMemoryStore();
+    await seed(memory, UID, null, { content: 'Trial: June 7, 2027', category: 'court_date', slot: 'court_date:trial', value: '2027-06-07' });
+    const calls: StreamRequest[] = [];
+    const prepared = await prepareNavigatorTurn({ uid: UID }, { message: 'My June 7 trial was cancelled. What now?' }, baseDeps({ '*': scriptedModel(['Should I mark your June 7, 2027 trial as cancelled?'], calls) }, { memory }));
+    if (prepared.ok === false) throw new Error(prepared.body.error);
+    await streamNavigatorTurn(prepared.turn, baseDeps({ '*': scriptedModel(['Should I mark your June 7, 2027 trial as cancelled?'], calls) }, { memory }), collector().emit);
+    const prompt = calls[0].messages.at(-1)!.content;
+    expect(prompt).toContain('Should I mark your June 7, 2027 trial as cancelled?');
+    expect(prompt).toContain('needs confirmation wherever you mention it');
+    expect((await memory.list(UID, null)).map((i) => i.conflictsWith.length)).toEqual([1, 1]);
   });
 });
 
@@ -726,7 +876,7 @@ describe('long histories', () => {
     const s = createInMemoryMemoryStore();
     for (let i = 0; i < 150; i++) {
       const day = (i % 27) + 1;
-      if (i % 10 === 0) await say(s, `Actually my next court date was moved to March ${day}, 2027.`);
+      if (i % 10 === 0) { await say(s, `Actually my next court date was moved to March ${day}, 2027.`); await say(s, 'Yes.'); }
       else if (i % 7 === 0) await say(s, `Remember that my son's teacher is called teacher number ${i}.`);
       else await say(s, `What should I do about visit number ${i}?`);
     }

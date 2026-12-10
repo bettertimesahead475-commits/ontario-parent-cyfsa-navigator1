@@ -29,8 +29,13 @@ const LEGAL_TERMS = new RegExp([
   String.raw`case conference`, String.raw`settlement conference`, String.raw`\btrial\b`, String.raw`ombudsman`, String.raw`complaint`,
   String.raw`\bfirst nations?\b`, String.raw`\bindigenous\b`, String.raw`\binuit\b`, String.raw`\bm[eé]tis\b`, String.raw`band representative`,
   String.raw`summary judgment`, String.raw`status review`, String.raw`need of protection`, String.raw`best interests? of (?:the|a|my) child`,
-  String.raw`child welfare`, String.raw`\b(?:five|5)[- ]day (?:rule|limit|period|hold|deadline|timeline|requirement)s?\b`, String.raw`\b(?:five|5)[- ]day window (?:start|begin|include|count|end|expire|appl(?:y|ie)|run)s?\b`, String.raw`\b(?:weekends?|holidays?|business days|counted)\b[^.?!]*\b(?:five|5)[- ]day window\b`, String.raw`place of safety`, String.raw`protection order`, String.raw`parental rights`, String.raw`\blegal(?:ly)?\b`, String.raw`\blaw\b`, String.raw`\bfoster\b`, String.raw`\badoption\b`, String.raw`consent order`,
+  String.raw`child welfare`, String.raw`\b(?:five|5)[- ]day (?:rule|limit|period|hold|deadline|timeline|requirement)s?\b`, String.raw`place of safety`, String.raw`protection order`, String.raw`parental rights`, String.raw`\blegal(?:ly)?\b`, String.raw`\blaw\b`, String.raw`\bfoster\b`, String.raw`\badoption\b`, String.raw`consent order`,
 ].join('|'), 'i');
+
+/** A bare "five-day window" may be a child-protection deadline, so it gets the legal safeguards unless the message says otherwise. */
+const FIVE_DAY_WINDOW = /\b(?:five|5)[- ]day window\b/i;
+/** Clear everyday context for the window: travel, shopping, deliveries, meals, school. */
+const EVERYDAY_WINDOW = /\b(?:trip|travel\w*|vacation|itinerary|flights?|hotel|tour|sightseeing|activities|things to do|shipments?|shipping|deliver(?:y|ies)|packages?|parcels?|refunds?|return (?:shipment|policy|label|window)|returns? policy|exchange|store|shop(?:ping)?|purchase|warranty|meals?|recipes?|diet|workouts?|weather|forecast|school (?:starts|year|break)|camp|plan(?:ning)?(?! of care))\b/i;
 
 const CASE_TERMS = new RegExp([
   String.raw`\bmy (?:case|file|documents?|upload|report|affidavit|timeline|matter)\b`, String.raw`\b(?:the|this|that) (?:affidavit|report|document|letter|note|transcript|order|disclosure)\b`,
@@ -53,7 +58,7 @@ export function classifyTurn(input: {
   const text = input.text.trim();
   const reasons: string[] = [];
   let domain: TurnDomain = 'general';
-  const legal = LEGAL_TERMS.test(text);
+  const legal = LEGAL_TERMS.test(text) || (FIVE_DAY_WINDOW.test(text) && !EVERYDAY_WINDOW.test(text));
   const caseRef = CASE_TERMS.test(text);
   if (caseRef && input.caseSelected) { domain = 'case'; reasons.push('case_reference'); }
   else if (legal || caseRef) { domain = 'legal'; reasons.push(legal ? 'legal_terms' : 'case_reference_without_case'); }
