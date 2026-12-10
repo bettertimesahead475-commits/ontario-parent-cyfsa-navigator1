@@ -319,7 +319,11 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
   if (understanding.dateOnly && !candidates.length) {
     const waiting = live().filter((n) => !pending.has(n.id) && isMoveNote(n) && n.sourceSessionId === ctx.sessionId && courtTargets(n).length === 1);
     const newest = waiting.reduce<MemoryItem | null>((a, b) => (!a || age(b) > age(a) ? b : a), null);
-    const target = newest ? courtTargets(newest)[0] : null;
+    const sameMessage = newest ? waiting.filter((n) => n.sourceMessageId === newest.sourceMessageId) : [];
+    const target = sameMessage.length === 1 ? courtTargets(sameMessage[0])[0] : null;
+    if (sameMessage.length > 1) {
+      clarify.push(`The parent gave a new date but more than one court date was postponed. Ask which court date ${understanding.dateOnly.text} is for. Change nothing until they say.`);
+    }
     if (target) {
       candidates.push({
         category: 'court_date', content: `${labelOf(target)}: ${understanding.dateOnly.text}`, slot: target.slot, value: understanding.dateOnly.value,
@@ -484,9 +488,14 @@ export function confirmOps(all: readonly MemoryItem[], id: string): MemoryOp[] |
   // "Moved, new date not given": the move is confirmed, but the saved date stays (flagged) until the new date is known.
   if (isChangeNote(item) && item.slot!.startsWith('moved:')) return [{ op: 'patch', id, version: item.version, set: { verification: 'user_confirmed', confidence: 1 } }];
   const ops: MemoryOp[] = [{ op: 'patch', id, version: item.version, set: { verification: item.verification === 'document_supported' ? 'document_supported' : 'user_confirmed', confidence: 1, conflictsWith: [] } }];
-  for (const other of all) {
-    if (other.status === 'active' && other.id !== id && (item.conflictsWith.includes(other.id) || other.conflictsWith.includes(id))) {
-      ops.push({ op: 'supersede', id: other.id, version: other.version, by: id });
+  const linked = (a: MemoryItem, b: MemoryItem) => a.conflictsWith.includes(b.id) || b.conflictsWith.includes(a.id);
+  const replaced = all.filter((other) => other.status === 'active' && other.id !== id && linked(item, other));
+  for (const other of replaced) ops.push({ op: 'supersede', id: other.id, version: other.version, by: id });
+  // A "moved, new date not given" note on a court date this confirmation replaces is answered by it.
+  for (const note of all) {
+    if (note.status === 'active' && note.id !== id && isChangeNote(note) && note.slot!.startsWith('moved:') && !replaced.includes(note)
+      && replaced.some((t) => t.category === 'court_date' && linked(t, note))) {
+      ops.push({ op: 'supersede', id: note.id, version: note.version, by: id });
     }
   }
   return ops;
