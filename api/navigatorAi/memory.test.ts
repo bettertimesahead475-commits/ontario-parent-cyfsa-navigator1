@@ -614,6 +614,39 @@ describe('review regressions', () => {
       await say(off, text);
       expect((await active(off)).map((i) => i.category)).toEqual(['event']);
     }
+    // Venue-only and time-only changes keep the date; a postponement (even "not cancelled") does not.
+    for (const [text, kept] of [
+      ["My June 7 trial isn't going ahead in person, it will be on Zoom.", true],
+      ['My June 7 trial is not going ahead at 9 am, it is at 2 pm now.', true],
+      ['This morning my June 7 trial was postponed.', false],
+      ['My June 7 trial was postponed, not cancelled.', false],
+    ] as const) {
+      const s = createInMemoryMemoryStore();
+      await say(s, 'My trial is on June 7, 2027.');
+      await say(s, text);
+      expect((await active(s)).some((i) => i.category === 'court_date'), text).toBe(kept);
+    }
+    // A different event that day is not the cancelled one, and only a firm statement by the parent undoes it.
+    const twoEvents = createInMemoryMemoryStore();
+    await say(twoEvents, 'My trial is on June 7, 2027.');
+    await say(twoEvents, 'My June 7 trial was cancelled, but my June 7, 2027 motion is still on.');
+    expect((await active(twoEvents)).map((i) => i.slot).sort()).toEqual(['cancelled:court_date:trial', 'court_date:motion']);
+    const doubt = createInMemoryMemoryStore();
+    await say(doubt, 'My trial is on June 7, 2027.');
+    await say(doubt, 'My June 7 trial was cancelled. I think my June 7, 2027 trial might still be on.');
+    expect((await active(doubt)).some((i) => i.slot === 'cancelled:court_date:trial')).toBe(true);
+    // Confirm, cancel, confirm again: the last word stands.
+    const thrice = createInMemoryMemoryStore();
+    await say(thrice, 'My trial is on June 7, 2027.');
+    await say(thrice, 'My June 7, 2027 trial is still on. Then my June 7 trial was cancelled. Actually my June 7, 2027 trial is still on.');
+    expect((await active(thrice)).map((i) => i.category)).toEqual(['court_date']);
+    // A belief, then a firm confirmation, clears the cancellation.
+    const firm = createInMemoryMemoryStore();
+    await say(firm, 'My trial is on June 7, 2027.');
+    await say(firm, 'My June 7 trial was cancelled.');
+    await say(firm, 'I think my June 7, 2027 trial is still on.');
+    await say(firm, 'My June 7, 2027 trial is still going ahead.');
+    expect((await active(firm)).map((i) => [i.category, i.assertion])).toEqual([['court_date', 'stated']]);
     const on = createInMemoryMemoryStore();
     await say(on, 'My trial is on June 7, 2027.');
     await say(on, 'My June 7 trial was cancelled. Actually no, my June 7, 2027 trial is still going ahead.');
