@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef } from "react";
+import React, { Suspense, useState, useEffect, useLayoutEffect, useRef } from "react";
+import { lazyWithReload as lazy } from "./utils/lazyWithReload";
 import { Link, Route, Switch, useLocation, Redirect } from "wouter";
 import { PUBLISHED_LEARN_ARTICLES } from "./data/learnArticles";
 import AnalyticsConsentBanner from "./components/AnalyticsConsentBanner";
@@ -458,7 +459,7 @@ export default function App() {
 
       {/* Primary Main Content Area container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4 md:pt-6 pb-32 md:pb-6" id="main-frame-area">
-        <ErrorBoundary>
+        <ErrorBoundary resetKey={location}>
         <Suspense fallback={<div className="min-h-48" aria-busy="true" />}>
           <Switch>
           <Route path="/cloudflare-auth-diagnostic"><CloudflareAuthDiagnostic /></Route>

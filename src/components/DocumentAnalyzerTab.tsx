@@ -1,3 +1,4 @@
+import { reportStampPrintStyles } from "../utils/reportStamp";
 /**
  * @license
  * SPDX-License-Identifier: Apache-2.0
@@ -3308,11 +3309,13 @@ export default function DocumentAnalyzerTab() {
 
     // Every redacted copy states that it is not guaranteed to be anonymous, whichever report is printed.
     const redactionNotice = redactionEnabled ? `<p class="redaction-notice" style="font-size:11px; color:#92400e; border:1px solid #fcd34d; padding:8px; border-radius:6px;">${escapeHtml(REDACTED_COPY_NOTICE)}</p>` : "";
+    const includeReportStamp = activeTab === "organizer" && Boolean(reportForExport);
     const htmlContent = `
       <html>
         <head>
           <title>${escapeHtml(title)} - CYFSA Navigator PDF Suite</title>
           ${sharedStyle}
+          ${includeReportStamp ? `<style>${reportStampPrintStyles}</style>` : ""}
         </head>
         <body>
           <button class="no-print-btn" data-print-button>Print / Save as PDF</button>

@@ -1,3 +1,4 @@
+import { reportStampImage } from "../reportStamp";
 /**
  * Native PDF for a case assessment (parent view or professional brief), built with pdf-lib and an embedded
  * Unicode font (Noto Sans, public/fonts, SIL Open Font License 1.1; see public/fonts/NOTICE.txt). Text is never
@@ -16,6 +17,9 @@ const PAGE_W = 595;
 const PAGE_H = 842;
 const MARGIN = 50;
 const BOTTOM = 60;
+const STAMP_SIZE = 72;
+const STAMP_TOP = 18;
+const CONTENT_TOP = STAMP_TOP + STAMP_SIZE + 12;
 const WIDTH = PAGE_W - MARGIN * 2;
 
 export const PDF_FONT_URLS = { regular: "/fonts/NotoSans-Regular.woff", bold: "/fonts/NotoSans-Bold.woff" } as const;
@@ -86,18 +90,19 @@ export async function renderCaseAssessmentPdf(
   doc.setTitle(kind === "parent" ? PARENT_ASSESSMENT_TITLE : "Case assessment: professional brief");
   doc.setProducer("CYFSA Navigator");
   doc.setLanguage("en-CA");
+  const stamp = await doc.embedJpg(reportStampImage);
   const font = await doc.embedFont(fonts.regular, { subset: true });
   const bold = await doc.embedFont(fonts.bold, { subset: true });
   const parsed = fontkit.create(fonts.regular) as unknown as { hasGlyphForCodePoint: (cp: number) => boolean };
   const t = (text: string) => prepareText(text, cp => parsed.hasGlyphForCodePoint(cp));
 
   let page: PDFPage = doc.addPage([PAGE_W, PAGE_H]);
-  let y = PAGE_H - MARGIN;
+  let y = PAGE_H - CONTENT_TOP;
 
   const ensure = (needed: number) => {
     if (y - needed < BOTTOM) {
       page = doc.addPage([PAGE_W, PAGE_H]);
-      y = PAGE_H - MARGIN;
+      y = PAGE_H - CONTENT_TOP;
     }
   };
   const write = (text: string, size: number, f: PDFFont = font, indent = 0, after = 4) => {
@@ -146,6 +151,7 @@ export async function renderCaseAssessmentPdf(
   // These numbers refer to this PDF, not to the source documents' page numbers, which are cited in the body.
   const pages = doc.getPages();
   pages.forEach((p, index) => {
+    p.drawImage(stamp, { x: MARGIN, y: PAGE_H - STAMP_TOP - STAMP_SIZE, width: STAMP_SIZE, height: STAMP_SIZE });
     const label = pageFooterLabel(index, pages.length);
     const width = font.widthOfTextAtSize(label, 8);
     p.drawText(label, { x: (PAGE_W - width) / 2, y: 30, size: 8, font, color: rgb(0.35, 0.38, 0.45) });

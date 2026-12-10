@@ -3,7 +3,13 @@
  * Durable static/bundle caching tailored for fast loads in areas with poor cellular reception (courtrooms).
  */
 
-const CACHE_NAME = "opa-courtroom-cache-v4";
+const CACHE_NAME = "opa-courtroom-cache-v5";
+
+// A missing script or stylesheet is answered by the app's HTML page (status 200). Never keep that HTML under a
+// .js/.css address, or a tab would keep failing to load a page file after a deployment.
+const isHtml = (response) => (response.headers.get("content-type") || "").includes("text/html");
+const wrongType = (request, response) =>
+  (request.destination === "script" || request.destination === "style" || /\.(?:js|css)$/.test(new URL(request.url).pathname)) && isHtml(response);
 
 // Staging protection: if sw.js is ever evaluated on staging, unregister immediately and purge cache
 if (self.location.hostname.includes("pages.dev") || self.location.hostname === "localhost") {
@@ -104,7 +110,7 @@ if (self.location.hostname.includes("pages.dev") || self.location.hostname === "
     // 2. Static Assets (scripts, styles, fonts, images): Stale-While-Revalidate
     event.respondWith(
       caches.match(event.request).then((cachedResponse) => {
-        if (cachedResponse) {
+        if (cachedResponse && !wrongType(event.request, cachedResponse)) {
           const isAsset = 
             event.request.destination === "script" ||
             event.request.destination === "style" ||
@@ -114,7 +120,7 @@ if (self.location.hostname.includes("pages.dev") || self.location.hostname === "
           if (isAsset) {
             fetch(event.request)
               .then((networkResponse) => {
-                if (networkResponse.status === 200) {
+                if (networkResponse.status === 200 && !wrongType(event.request, networkResponse)) {
                   caches.open(CACHE_NAME).then((cache) => {
                     cache.put(event.request, networkResponse);
                   });
@@ -127,7 +133,7 @@ if (self.location.hostname.includes("pages.dev") || self.location.hostname === "
 
         return fetch(event.request)
           .then((networkResponse) => {
-            if (!networkResponse || networkResponse.status !== 200) {
+            if (!networkResponse || networkResponse.status !== 200 || wrongType(event.request, networkResponse)) {
               return networkResponse;
             }
 
