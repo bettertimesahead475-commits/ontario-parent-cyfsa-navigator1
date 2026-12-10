@@ -69,7 +69,10 @@ test("Navigator reads the Analyzer's case and saved reports, remembers correctio
     const prompt = request.messages.at(-1)!.content;
     const label = /^\[(S\d+)\]/m.exec(prompt)?.[1];
     const question = prompt.split("PARENT'S MESSAGE:\n").pop()!;
-    const text = /five-day/.test(question) && label
+    const confirm = /ask exactly: "([^"]+)"/.exec(prompt)?.[1];
+    const text = confirm ? confirm
+      : /The parent confirmed the change/.test(prompt) ? "Done. I updated your court date."
+      : /five-day/.test(question) && label
       ? `When a child is taken to a place of safety, the society must bring the case to court within five days [${label}].\n\nNext step: write down the date your child was taken so you can count the days.`
       : /disagree/.test(question)
         ? "Your two documents tell different stories about the March 3 visit. The worker's affidavit says you missed it. The visit log says you were there. The affidavit is an allegation, not a court finding.\n\nNext step: ask the society for a copy of the full visit log for March 3 and bring it to your lawyer."
@@ -170,10 +173,15 @@ test("Navigator reads the Analyzer's case and saved reports, remembers correctio
   await page.getByRole("button", { name: /^\[S1\] S\.O\. 2017, c\. 14, Sched\. 1, 88/ }).last().click();
   await expect(page.getByRole("link", { name: "Read the official text" }).first()).toHaveAttribute("href", /^https:\/\/www\.ontario\.ca\/laws\/statute\/17c14/);
 
-  // 4. Memory: a hearing move replaces only the hearing; the deadline and the allegation survive.
+  // 4. Memory: a confirmed hearing move replaces only the hearing; the deadline and the allegation survive.
   await ask(page, "My next court date is March 14, 2027. I have to file my answer by March 1, 2027.", /I noted that/);
   await ask(page, "The worker says I missed the March 3 visit.", /I noted that/);
-  await ask(page, "My hearing was moved from March 14, 2027 to March 21, 2027.", /I noted that/);
+  // The move waits for the parent's "yes"; until then both dates are flagged and the old one stays.
+  await ask(page, "My hearing was moved from March 14, 2027 to March 21, 2027.", "Should I move your March 14, 2027 court date to March 21, 2027?");
+  await expect(page.getByText("Needs your confirmation: Next court date: March 21, 2027.")).toBeVisible();
+  const waiting = (await memory.list(E2E_UID, E2E_MATTER)).filter((m) => m.category === "court_date");
+  expect(waiting.map((m) => [m.value, m.conflictsWith.length])).toEqual([["2027-03-14", 1], ["2027-03-21", 1]]);
+  await ask(page, "Yes.", "Done. I updated your court date.");
   const notes = (await memory.list(E2E_UID, E2E_MATTER)).filter((m) => m.status === "active");
   expect(notes.filter((m) => m.category === "court_date").map((m) => m.value)).toEqual(["2027-03-21"]);
   expect(notes.filter((m) => m.category === "deadline").map((m) => m.value)).toEqual(["2027-03-01"]);
