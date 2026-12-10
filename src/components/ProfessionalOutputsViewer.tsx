@@ -1,3 +1,4 @@
+import { reportStampPrintStyles } from "../utils/reportStamp";
 import React, { useState, useEffect } from 'react';
 import { apiFetch } from '../utils/api';
 
@@ -204,8 +205,9 @@ export default function ProfessionalOutputsViewer({ matterId }: ProfessionalOutp
           {/* CASE BRIEF OUTPUT FORMAT */}
           {selectedFormat === 'CASE_BRIEF' && (
             <div className="space-y-4">
+              <style>{reportStampPrintStyles}</style>
               <h3 className="text-lg font-bold border-b pb-2">Full Case Brief Output</h3>
-              <pre className="whitespace-pre-wrap text-xs font-mono bg-slate-50 p-4 rounded-xl border max-h-[500px] overflow-y-auto">
+              <pre className="whitespace-pre-wrap text-xs font-mono bg-slate-50 p-4 rounded-xl border max-h-[500px] overflow-y-auto print:max-h-none print:overflow-visible">
                 {JSON.stringify(outputData, null, 2)}
               </pre>
             </div>

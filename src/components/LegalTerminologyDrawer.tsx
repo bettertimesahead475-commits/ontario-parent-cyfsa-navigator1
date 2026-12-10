@@ -183,20 +183,7 @@ export default function LegalTerminologyDrawer({ isOpen, onClose }: LegalTermino
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [selectedItem, setSelectedItem] = useState<TerminologyItem | null>(null);
   
-  const dialogRef = useRef<HTMLDialogElement>(null);
-
-  function closeDialog() {
-    dialogRef.current?.close();
-    onClose();
-  }
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    if (!isOpen || !dialog) return;
-
-    dialog.showModal();
-    return () => dialog.close();
-  }, [isOpen]);
+  const drawerRef = useRef<HTMLDivElement>(null);
 
   // Listen to the custom global window event to open terminology glossary
   useEffect(() => {
@@ -258,25 +245,22 @@ export default function LegalTerminologyDrawer({ isOpen, onClose }: LegalTermino
   return (
     <>
       {/* DRAWER SIDEBAR CONTAINER */}
-      <dialog
-        ref={dialogRef}
-        aria-labelledby="terminology-drawer-title"
-        onCancel={event => {
-          event.preventDefault();
-          closeDialog();
-        }}
-        className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden bg-transparent font-sans no-print"
+      <div 
+        className={`fixed inset-0 z-[100] overflow-hidden font-sans no-print transition-opacity duration-300 ${
+          isOpen ? "opacity-100 pointer-events-auto" : "opacity-0 pointer-events-none"
+        }`}
         id="terminology-drawer-wrapper"
       >
         {/* Backdrop overlay */}
         <div 
-          onClick={closeDialog}
+          onClick={onClose}
           className="absolute inset-0 bg-slate-900/50 backdrop-blur-xs transition-opacity" 
           id="terminology-drawer-backdrop"
         />
 
         <div className="absolute inset-y-0 right-0 max-w-full flex">
           <div 
+            ref={drawerRef}
             className={`w-screen max-w-lg bg-white shadow-2xl flex flex-col border-l border-slate-100 transform transition-transform duration-300 ease-in-out ${
               isOpen ? "translate-x-0" : "translate-x-full"
             }`}
@@ -289,14 +273,14 @@ export default function LegalTerminologyDrawer({ isOpen, onClose }: LegalTermino
                   <Book className="w-4 h-4 animate-pulse" />
                 </div>
                 <div>
-                  <h2 id="terminology-drawer-title" className="font-display font-extrabold text-xs uppercase tracking-wide">CYFSA Legal Glossary</h2>
+                  <h3 className="font-display font-extrabold text-xs uppercase tracking-wide">CYFSA Legal Glossary</h3>
                   <p className="text-[10px] text-brand-300 font-medium leading-none mt-0.5">Demystifying Complex Child Welfare Terms</p>
                 </div>
               </div>
               <button 
-                onClick={closeDialog}
+                onClick={onClose}
                 className="w-8 h-8 rounded-full hover:bg-white/10 flex items-center justify-center text-white/80 hover:text-white transition-colors cursor-pointer"
-                aria-label="Close glossary"
+                title="Collapse Glossary Desk"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -488,7 +472,7 @@ export default function LegalTerminologyDrawer({ isOpen, onClose }: LegalTermino
                 CYFSA Navigator Glossary Desk • Ontario S.O. 2017
               </span>
               <button
-                onClick={closeDialog}
+                onClick={onClose}
                 className="px-3 py-1 bg-slate-800 hover:bg-slate-900 text-white rounded font-sans text-[10px] font-bold uppercase tracking-wide cursor-pointer"
               >
                 Close Glossary
@@ -497,7 +481,7 @@ export default function LegalTerminologyDrawer({ isOpen, onClose }: LegalTermino
 
           </div>
         </div>
-      </dialog>
+      </div>
     </>
   );
 }

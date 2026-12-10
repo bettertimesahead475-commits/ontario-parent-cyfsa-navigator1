@@ -7,14 +7,20 @@
  * lawyer directory, the free "OPA Coach" chat, etc.) stays reachable with zero sign-in, per
  * the explicit rule that informational content is always free and never gated.
  */
-import { useEffect, useState, ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, ReactNode } from "react";
 import { onAuthStateChanged, signInWithEmailAndPassword, User } from "firebase/auth";
 import { auth, signInMinimal } from "../utils/firebase";
 import { Shield, Loader2 } from "lucide-react";
 
+function signInErrorCode(error: unknown): string {
+  const code = error && typeof error === "object" && "code" in error ? error.code : null;
+  return typeof code === "string" && /^auth\/[a-z-]{1,60}$/.test(code) ? code : "";
+}
+
 export default function RequireAuth({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null | undefined>(undefined); // undefined = still checking
+  const [user, setUser] = useState<User | null | undefined>(() => auth.currentUser ?? undefined); // undefined = still checking
   const [signingIn, setSigningIn] = useState(false);
+  const signInPending = useRef(false);
   const stagingTestAuth = auth?.app?.options?.projectId === "cyfsa-navigator-e2e-20261108";
   const [testEmail, setTestEmail] = useState("");
   const [testPassword, setTestPassword] = useState("");
@@ -23,7 +29,7 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Safety timeout: Never stay stuck on undefined if IndexedDB or network hangs
     const timer = setTimeout(() => {
-      setUser((current) => (current === undefined ? null : current));
+      setUser((current) => (current === undefined ? auth.currentUser : current));
     }, 2000);
 
     const unsubscribe = onAuthStateChanged(
@@ -33,7 +39,7 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
         setUser(u);
       },
       (err) => {
-        console.warn("[RequireAuth] Auth state subscription warning:", err);
+        console.warn("[RequireAuth] Auth state unavailable", signInErrorCode(err));
         clearTimeout(timer);
         setUser(null);
       }
@@ -46,36 +52,47 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
   }, []);
 
   const handleSignIn = async () => {
+    if (signInPending.current) return;
+    signInPending.current = true;
     setSigningIn(true);
     setError(null);
     try {
-      if (stagingTestAuth) {
-        await signInWithEmailAndPassword(auth, testEmail, testPassword);
-        setTestPassword("");
-      } else {
-        await signInMinimal();
+      const signedIn = stagingTestAuth
+        ? (await signInWithEmailAndPassword(auth, testEmail, testPassword)).user
+        : await signInMinimal();
+      if (stagingTestAuth) setTestPassword("");
+      // The click can complete before the listener updates this gate. Open the route immediately
+      // only if Firebase still has that same session; never revive an account signed out elsewhere.
+      if (signedIn && auth.currentUser?.uid === signedIn.uid) {
+        setUser(auth.currentUser);
+      } else if (!auth.currentUser) {
+        setError("Google did not return an active session. Sign in again with the same account.");
       }
-      // onAuthStateChanged above will pick up the new user automatically.
-    } catch (e: any) {
-      const code = e?.code || "";
+    } catch (e: unknown) {
+      const code = signInErrorCode(e);
       if (code === "auth/popup-blocked") {
-        setError("Google popup was blocked by your browser. Please allow popups and try again.");
+        setError("Your browser blocked the Google window. Allow pop-ups for this site, then try again.");
       } else if (code === "auth/unauthorized-domain") {
-        setError("This domain is not yet authorized in Firebase Console (auth/unauthorized-domain).");
+        setError("Google sign-in isn't available on this address (auth/unauthorized-domain).");
       } else if (code === "auth/popup-closed-by-user") {
-        setError("Google sign-in popup was closed before completion.");
+        setError("The Google window closed before sign-in finished. Try again and leave the window open until it returns you here.");
+      } else if (code === "auth/web-storage-unsupported") {
+        setError("This browser is blocking the storage Google sign-in needs. Open the Analyzer in a regular Chrome or Edge window and try again.");
+      } else if (code === "auth/network-request-failed") {
+        setError("Google sign-in couldn't connect. Check your connection and try again.");
       } else {
-        setError("Sign-in did not complete. Please try again.");
+        setError(code ? `Sign-in didn't complete (${code}). Please try again.` : "Sign-in didn't complete. Please try again.");
       }
     } finally {
+      signInPending.current = false;
       setSigningIn(false);
     }
   };
 
   if (user === undefined) {
     return (
-      <div role="status" className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
-        <Loader2 aria-hidden="true" className="w-6 h-6 animate-spin text-brand-500" />
+      <div className="flex flex-col items-center justify-center min-h-[60vh] gap-3">
+        <Loader2 className="w-6 h-6 animate-spin text-brand-500" />
         <span className="text-xs text-slate-400 font-sans">Connecting secure session...</span>
       </div>
     );
@@ -113,7 +130,7 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
           </button>
         </div>
 
-        {error && <p className="text-xs text-red-600 mt-4 max-w-sm bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
+        {error && <p role="alert" className="text-xs text-red-600 mt-4 max-w-sm bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
         
         <p className="text-[11px] text-slate-600 mt-5 max-w-xs leading-normal">
           This only asks for your name and email to keep your account separate from others -
@@ -123,5 +140,7 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  // A direct sign-in as another account must clear private component state even without an
+  // intermediate signed-out render (for example, a session change in another browser tab).
+  return <Fragment key={user.uid}>{children}</Fragment>;
 }

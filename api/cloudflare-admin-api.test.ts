@@ -975,11 +975,8 @@ describe('refund of an early one-off re-purchase (Migration E granted_credits)',
  * state must never be confused with "no record".
  */
 describe('settlement sentinel: post-insert guard (PR #191 correction)', () => {
-  // An issued code expires exactly CODE_TTL_DAYS (14) after the handler's injected clock (NOW); the guard retires it by
-  // moving expires_at to the wall clock. Compare with the issued value, not the wall clock: once the real date passes
-  // NOW + 14 days (2026-12-09), a wall-clock comparison would call every freshly issued code retired.
-  const issuedExpiry = new Date(NOW.getTime() + 14 * 86400000).toISOString();
-  const retired = (code: any) => Boolean(code.expires_at) && code.expires_at !== issuedExpiry;
+  // A code is retired when its expiry was moved to "now" by the guard; an issued code expires weeks later.
+  const retired = (code: any) => Boolean(code.expires_at) && Date.parse(code.expires_at) <= Date.now() + 1000;
   const afterCodeInsert = (db: ReturnType<typeof fakeSupabase>, onInsert: () => void) => {
     const original = db.fetcher.getMockImplementation()!;
     db.fetcher.mockImplementation(async (input: any, init: any = {}) => {

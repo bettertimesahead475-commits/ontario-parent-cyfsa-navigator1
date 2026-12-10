@@ -19,13 +19,19 @@ import { ANALYZER_MODELS } from '../../../api/services/analyzerModels';
 import { createRest, type CaseEnv } from '../_parent-cases';
 import { supabaseObjectStore } from '../_case-documents';
 import { createCloudflareGenerateFn, type ModelAdapterEnv } from '../_analyzer-model-adapter';
+import { authorizeLegalModelCall, guardLegalModel, type CapCounter, type LegalChatBudgetEnv } from '../../../shared/legal-intelligence/chat-budget';
+import { takeCapUnit } from '../_free-trial';
+import { createStagingCreditRpc } from '../_staging-credit-rpc';
+
+import { generalReviewedSectionIds, verifyGeneralReviewedCorpus } from '../../../shared/legal-intelligence/general-reviewed-corpus';
+export { REVIEWED_CORPUS_VERSION, EXPANDED_REVIEWED_CORPUS_VERSION } from '../../../shared/legal-intelligence/general-reviewed-corpus';
 
 const DEFAULT_HEADERS = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
 };
 
-interface Env extends CaseEnv, ModelAdapterEnv {
+interface Env extends CaseEnv, ModelAdapterEnv, LegalChatBudgetEnv {
   LEGAL_CHAT_ENABLED?: string;
   /** Set to "true" to add the model narrative. Off by default; costs money when on. */
   LEGAL_CHAT_LLM_ENABLED?: string;
@@ -33,6 +39,8 @@ interface Env extends CaseEnv, ModelAdapterEnv {
   LEGAL_CHAT_STORE_CONFIRMED?: string;
   /** D1 binding holding the legal knowledge base (d1/legal-kb/0001_init.sql). Not bound on staging yet. */
   LEGAL_KB_DB?: D1Like;
+  /** Turns on the reviewed, no-provider starter corpus. Unknown versions fail closed. */
+  LEGAL_CHAT_VERIFIED_CORPUS_VERSION?: string;
 }
 
 /**
@@ -48,11 +56,18 @@ export function legalModelForAnalyzer(generate: AnalyzerGenerateLike): LegalMode
  * database is unreachable, or it holds no sections, so the route stays closed rather than answering with an empty corpus.
  * Only the error name is logged, never the message or any row content.
  */
-export async function loadLegalKnowledgeBase(env: Pick<Env, 'LEGAL_KB_DB'>): Promise<KnowledgeBase | null> {
+export async function loadLegalKnowledgeBase(env: Pick<Env, 'LEGAL_KB_DB' | 'LEGAL_CHAT_VERIFIED_CORPUS_VERSION'>): Promise<KnowledgeBase | null> {
   if (!env.LEGAL_KB_DB) return null;
   try {
-    const kb = await loadKnowledgeBaseFromD1(env.LEGAL_KB_DB);
-    return kb.rows.length > 0 ? kb : null;
+    const version = env.LEGAL_CHAT_VERIFIED_CORPUS_VERSION;
+    if (version === undefined) {
+      const kb = await loadKnowledgeBaseFromD1(env.LEGAL_KB_DB);
+      return kb.rows.length > 0 ? kb : null;
+    }
+    const ids = generalReviewedSectionIds(version);
+    if (!ids) return null;
+    const kb = await loadKnowledgeBaseFromD1(env.LEGAL_KB_DB, { reviewedSnapshotSectionIds: ids });
+    return await verifyGeneralReviewedCorpus(kb, version);
   } catch (e) {
     console.error('LEGAL_KB_LOAD_FAILED', e instanceof Error ? e.name : 'unknown');
     return null;
@@ -64,7 +79,7 @@ export async function loadLegalKnowledgeBase(env: Pick<Env, 'LEGAL_KB_DB'>): Pro
  * Both gates must pass: the store confirmation flag (checked first, so no database is read while it is off)
  * and a knowledge base loaded from D1.
  */
-async function legalChatDeps(env: Env, fetcher: typeof fetch): Promise<LegalChatDeps | null> {
+async function legalChatDeps(env: Env, fetcher: typeof fetch, uid: string): Promise<LegalChatDeps | null> {
   if (env.LEGAL_CHAT_STORE_CONFIRMED !== 'true') return null;
   const kb = await loadLegalKnowledgeBase(env);
   if (!kb) return null;
@@ -74,8 +89,17 @@ async function legalChatDeps(env: Env, fetcher: typeof fetch): Promise<LegalChat
   } catch {
     return null;
   }
-  const model =
-    env.LEGAL_CHAT_LLM_ENABLED === 'true' ? legalModelForAnalyzer(createCloudflareGenerateFn(env, fetcher)) : undefined;
+  const reviewedSourcesOnly = env.LEGAL_CHAT_VERIFIED_CORPUS_VERSION !== undefined;
+  // Every paid model call is authorized first: emergency stop, then per-account and platform daily caps, all fail-closed.
+  // A refusal throws before the provider is reached; the chat service then drops only the optional narrative.
+  let model: ReturnType<typeof legalModelForAnalyzer> | undefined;
+  if (!reviewedSourcesOnly && env.LEGAL_CHAT_LLM_ENABLED === 'true') {
+    const rpc = createStagingCreditRpc(env as never, fetcher);
+    const counter: CapCounter = (key, limit) => takeCapUnit(key, crypto.randomUUID(), limit, rpc);
+    model = guardLegalModel(legalModelForAnalyzer(createCloudflareGenerateFn(env, fetcher)), () =>
+      authorizeLegalModelCall({ env, uid, counter }),
+    );
+  }
   return {
     rows: kb.rows,
     authorityCitations: kb.authorityCitations,
@@ -83,6 +107,7 @@ async function legalChatDeps(env: Env, fetcher: typeof fetch): Promise<LegalChat
     cases: createSupabaseCaseProvider(rest, supabaseObjectStore(env, fetcher)),
     store: createSupabaseChatbotStore(rest),
     model,
+    reviewedSourcesOnly,
     isMatterReviewer: (uid, matterId) => isInvitedMatterReviewer(rest, { uid, matterId }),
   };
 }
@@ -100,7 +125,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     );
   }
 
-  const deps = await legalChatDeps(env, fetch);
+  const deps = await legalChatDeps(env, fetch, identity.uid);
   if (!deps) {
     return Response.json({ error: 'CHATBOT_STORE_NOT_CONFIGURED' }, { status: 503, headers: DEFAULT_HEADERS });
   }

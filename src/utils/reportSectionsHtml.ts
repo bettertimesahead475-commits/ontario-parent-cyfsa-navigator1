@@ -1,3 +1,4 @@
+import { reportStampPrintStyles } from "./reportStamp";
 /**
  * Standalone HTML export of the 16-section report. It uses the same contract, labels, and eight
  * answers as the on-screen view, so the export contains every finding the screen shows.
@@ -126,7 +127,7 @@ export function renderReportSectionsHtml(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(shownTitle)}</title>
-<style>${PRINT_CSS}</style>
+<style>${PRINT_CSS}${reportStampPrintStyles}</style>
 </head>
 <body>
 <h1>${escapeHtml(shownTitle)}</h1>

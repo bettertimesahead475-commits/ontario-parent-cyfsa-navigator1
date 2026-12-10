@@ -11,7 +11,7 @@
  *
  * D1Like is the subset of the D1 binding API used here. Tests run the same code against node:sqlite.
  */
-import type { SectionRow } from './retrieval';
+import { REVIEWED_TEMPORAL_CORPUS, type SectionRow, type SourceProvenance } from './retrieval';
 import { isAuthoritativeUrl } from './ingestion';
 
 export interface D1PreparedLike {
@@ -54,18 +54,61 @@ function parseStringArray(json: unknown, field: string): string[] {
   return value as string[];
 }
 
+function dateOrFalse(v: unknown): v is string {
+  if (typeof v !== 'string' || !ISO_DATE.test(v)) return false;
+  const t = new Date(v + 'T00:00:00Z');
+  return Number.isFinite(+t) && t.toISOString().slice(0, 10) === v;
+}
+
+function readTemporalProvenance(row: Record<string, unknown>): SourceProvenance | undefined {
+  if (row.corpus_version !== REVIEWED_TEMPORAL_CORPUS) return undefined;
+  if (typeof row.historical_applicability !== 'string') throw new Error('Missing temporal provenance');
+  const p = JSON.parse(row.historical_applicability) as SourceProvenance;
+  const official = (raw: unknown) => {
+    if (typeof raw !== 'string') return false;
+    try {
+      const u = new URL(raw);
+      return u.protocol === 'https:' && (u.hostname === 'www.ontario.ca' || u.hostname === 'ontario.ca')
+        && !u.port && !u.username && !u.password;
+    } catch { return false; }
+  };
+  if (!p || p.schema_version !== 1 || p.text_kind !== 'editorial_summary'
+      || !dateOrFalse(p.retrieved_on) || !dateOrFalse(p.applicable_from) || !dateOrFalse(p.applicable_through)
+      || p.applicable_from !== row.consolidation_date || p.applicable_from !== row.effective_date
+      || p.applicable_from > p.applicable_through || p.applicable_through > p.retrieved_on
+      || !official(p.consolidation_source_url) || p.consolidation_source_url !== row.source_url
+      || p.verified_effective_date !== row.verified_effective_date || typeof p.notes !== 'string'
+      || (p.verified_effective_date === null
+        ? p.verified_effective_date_url !== null || p.effective_date_scope !== 'unverified'
+        : !dateOrFalse(p.verified_effective_date) || p.verified_effective_date > p.applicable_from
+          || !official(p.verified_effective_date_url)
+          || !['original_provision_commencement', 'first_hearing_row_only'].includes(p.effective_date_scope))) {
+    throw new Error('Invalid temporal provenance');
+  }
+  return p;
+}
+
 /** Loads the section rows (joined to their authority) and the authority citations, in insertion order. */
-export async function loadKnowledgeBaseFromD1(db: D1Like): Promise<KnowledgeBase> {
-  const sectionRows = await db
-    .prepare(
+export async function loadKnowledgeBaseFromD1(
+  db: D1Like,
+  options?: { reviewedSnapshotSectionIds: readonly string[] },
+): Promise<KnowledgeBase> {
+  const ids = options?.reviewedSnapshotSectionIds;
+  if (ids && ids.length === 0) return { rows: [], authorityCitations: [] };
+  const statement = db.prepare(
       `SELECT s.section_id, s.authority_id, s.section_number, s.title, s.tier, s.hierarchy_level,
-              s.effective_date, s.superseded_date, s.source_url, s.text, s.keywords_json,
+              s.effective_date, s.consolidation_date, s.verified_effective_date, s.historical_applicability, s.superseded_date, s.source_url, s.text, s.keywords_json,
               s.cross_references_json, s.content_hash, s.corpus_version,
               a.title AS authority_title, a.short_name, a.citation, a.jurisdiction
          FROM sections s JOIN authorities a ON a.id = s.authority_id
+        ${ids ? `WHERE s.section_id IN (${ids.map(() => '?').join(', ')})
+          AND s.consolidation_date = s.effective_date
+          AND s.verified_effective_date IS NULL AND s.historical_applicability IS NULL
+          AND a.verification_status = 'verified' AND a.source_reliability = 'official_government'
+          AND a.repeal_date IS NULL AND a.source_url = s.source_url` : ''}
         ORDER BY s.rowid`,
-    )
-    .all<Record<string, unknown>>();
+  );
+  const sectionRows = await (ids ? statement.bind(...ids) : statement).all<Record<string, unknown>>();
 
   const rows: SectionRow[] = sectionRows.results.map((r) => ({
     section_id: String(r.section_id),
@@ -82,12 +125,14 @@ export async function loadKnowledgeBaseFromD1(db: D1Like): Promise<KnowledgeBase
     cross_references: parseStringArray(r.cross_references_json, 'cross_references_json'),
     content_hash: String(r.content_hash),
     corpus_version: String(r.corpus_version),
+    ...(r.corpus_version === REVIEWED_TEMPORAL_CORPUS ? { provenance: readTemporalProvenance(r) } : {}),
     authority_title: String(r.authority_title),
     short_name: String(r.short_name),
     citation: String(r.citation),
     jurisdiction: String(r.jurisdiction),
   }));
 
+  if (ids) return { rows, authorityCitations: [...new Set(rows.map((row) => row.citation))] };
   const citations = await db.prepare('SELECT citation FROM authorities ORDER BY rowid').all<{ citation: string }>();
   return { rows, authorityCitations: citations.results.map((c) => String(c.citation)) };
 }

@@ -23,14 +23,9 @@ export const auth = getAuth(app);
  * mobile-popup problem, so popup should now work correctly with that fixed.
  */
 export const signInMinimal = async (): Promise<User | null> => {
-  try {
-    const minimalProvider = new GoogleAuthProvider();
-    const result = await signInWithPopup(auth, minimalProvider);
-    return result.user;
-  } catch (error: any) {
-    console.error('Minimal sign-in error:', error);
-    throw error;
-  }
+  const minimalProvider = new GoogleAuthProvider();
+  const result = await signInWithPopup(auth, minimalProvider);
+  return result.user;
 };
 
 /** localStorage pointer to the analysis job a reload should recover (see DocumentAnalyzerTab). */
