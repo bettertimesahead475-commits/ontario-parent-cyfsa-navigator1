@@ -300,10 +300,14 @@ export async function reserveFreeTrial(req: FreeTrialRequest): Promise<FreeTrial
   };
 
   // One demonstration document: the legacy 3-Quick allowance (keyed on the uid) is the only entitlement not bound to it.
-  if (key !== req.uid) {
+  // It is checked first but bound only after the CAPTCHA and spend caps pass, so a refused run does not choose it.
+  const demoBound = key !== req.uid;
+  const demoKey = await freeDemoKey(email);
+  if (demoBound) {
     if (!req.documentId) return refuse('unavailable');
-    const bound = await bindFreeDemoDocument(await freeDemoKey(email), req.documentId, rpc);
-    if (bound !== 'same') return refuse(bound === 'other' ? 'other_document' : 'unavailable');
+    const state = await demoDocumentState(demoKey, req.documentId, rpc);
+    if (state === 'other') return refuse('other_document');
+    if (state === 'unavailable') return refuse('unavailable');
   }
 
   if (captchaRequired(env)) {
@@ -312,7 +316,12 @@ export async function reserveFreeTrial(req: FreeTrialRequest): Promise<FreeTrial
     if (!(await verifyTurnstile(secret, req.captchaToken, req.ip, fetcher))) return refuse('captcha_failed');
   }
   const capped = await takeFreeRunCaps(req, key, req.kind === 'quick' ? 'fq' : 'ff', fetcher, now);
-  return capped ? refuse(capped) : { status: 'reserved', reservationId };
+  if (capped) return refuse(capped);
+  if (demoBound) {
+    const bound = await bindFreeDemoDocument(demoKey, req.documentId!, rpc);
+    if (bound !== 'same') return refuse(bound === 'other' ? 'other_document' : 'unavailable');
+  }
+  return { status: 'reserved', reservationId };
 }
 
 /** The spend caps every free run takes after its entitlement: paid priority, platform, IP, then attempts. Null when all pass. */

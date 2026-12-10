@@ -72,6 +72,14 @@ describe.skipIf(!isLocal)("free-trial entitlements on a real PostgreSQL server",
     await admin.end();
   });
 
+  it("a run refused by the CAPTCHA does not choose the demonstration document", async () => {
+    const refused = await attempt("quick", "uid-cap", "cap@example.com", { env: env({ TURNSTILE_SECRET_KEY: "synthetic-turnstile-secret" }), doc: "A first synthetic document." });
+    expect(refused.status).toBe("captcha_failed");
+    expect(await used(await freeDemoKey("cap@example.com"))).toBe(0);
+    expect((await attempt("quick", "uid-cap", "cap@example.com")).status).toBe("reserved");
+    expect(await used(await freeDemoKey("cap@example.com"))).toBe(1);
+  });
+
   it("25 concurrent Quick submissions from one verified email reserve exactly one entitlement", async () => {
     const rs = await Promise.all(Array.from({ length: 25 }, () => attempt("quick", "uid-a", "a@example.com")));
     expect(rs.filter((r) => r.status === "reserved")).toHaveLength(1);
