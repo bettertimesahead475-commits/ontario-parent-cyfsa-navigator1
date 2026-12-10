@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ReportSections } from './ReportSections';
 import { normalizeAnalysisReport } from '../utils/analysisReport';
 import { currentQueueOwner } from '../utils/caseWorkspace/durableQueue';
@@ -26,12 +26,15 @@ export default function LocalCaseDocuments({ matterId, compact = false }: { matt
   const [loaded, setLoaded] = useState<{ owner: string; caseId: string | null; records: LocalWorkspaceRecord[] } | null>(null);
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const records = loaded?.owner === owner && loaded.caseId === caseId ? loaded.records : [];
   const searchTerm = search.trim().toLowerCase();
   const visibleRecords = searchTerm ? records.filter(row => row.filename.toLowerCase().includes(searchTerm)) : records;
+  const selectedRecord = visibleRecords.find(row => row.key === selectedKey) ?? visibleRecords[0];
   const unfiledCount = records.filter(row => row.caseId === null).length;
   useEffect(() => {
     setSearch('');
+    setSelectedKey(null);
     setNotice('');
     if (!owner) return;
     let generation = 0;
@@ -83,31 +86,52 @@ export default function LocalCaseDocuments({ matterId, compact = false }: { matt
           ? <p>No files saved in this browser for this case yet. <a className="font-semibold underline" href="/document-analyzer">Go to Document Analyzer</a>.</p>
           : visibleRecords.length === 0
             ? <p role="status">No files match that filename.</p>
-            : <ul className="space-y-3">{visibleRecords.map(row => (
-            <li key={row.key} className="rounded-lg border border-slate-200 p-3 space-y-2">
-              <div className="flex flex-wrap items-center gap-3">
-                <p className="font-semibold break-all">{row.filename}</p>
-                {row.caseId === null && <span className="text-xs text-slate-600">No case selected at upload</span>}
-                <time className="text-xs text-slate-600" dateTime={row.uploadedAt || row.savedAt}>{row.uploadedAt ? 'Uploaded ' : 'Saved '}{new Date(row.uploadedAt || row.savedAt).toLocaleDateString()}</time>
-                {row.originalContent && <button type="button" className="font-semibold underline" onClick={() => {
-                  try { downloadOriginal(row); } catch { setNotice('The original could not be downloaded.'); }
-                }}>Download original</button>}
-              </div>
-              {(['basic', 'deep'] as const).map(mode => {
-                const report = normalizeAnalysisReport(row.reports[mode] ?? null);
-                if (!report) return null;
-                return <details key={mode} className="rounded border border-slate-200 p-3">
-                  <summary className="cursor-pointer font-semibold">{mode === 'basic' ? 'Quick Review' : 'Forensic Deep Scan'}</summary>
-                  <div className="mt-3">
-                    <button type="button" className="font-semibold underline mb-2" onClick={() => {
-                      if (currentQueueOwner() === row.owner) download(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), `${row.filename}.${mode}.json`);
-                    }}>Download report data</button>
-                    <ReportSections report={report} audience="parent" />
-                  </div>
-                </details>;
-              })}
-            </li>
-          ))}</ul>}
+            : selectedRecord && (
+              <>
+                <nav aria-label="Saved documents" className="flex flex-wrap gap-2">
+                  {visibleRecords.map(row => (
+                    <button
+                      key={row.key}
+                      type="button"
+                      aria-pressed={row.key === selectedRecord.key}
+                      className="max-w-full break-all rounded border border-slate-300 px-3 py-2 aria-pressed:bg-slate-900 aria-pressed:text-white"
+                      onClick={() => setSelectedKey(row.key)}
+                    >
+                      {row.filename}
+                    </button>
+                  ))}
+                </nav>
+                <SavedDocument row={selectedRecord} onError={setNotice} />
+              </>
+            )}
     </section>
+  );
+}
+
+function SavedDocument({ row, onError }: { row: LocalWorkspaceRecord; onError: (message: string) => void }) {
+  return (
+    <article key={row.key} className="rounded-lg border border-slate-200 p-3 space-y-2">
+      <div className="flex flex-wrap items-center gap-3">
+        <p className="font-semibold break-all">{row.filename}</p>
+        {row.caseId === null && <span className="text-xs text-slate-600">No case selected at upload</span>}
+        <time className="text-xs text-slate-600" dateTime={row.uploadedAt || row.savedAt}>{row.uploadedAt ? 'Uploaded ' : 'Saved '}{new Date(row.uploadedAt || row.savedAt).toLocaleDateString()}</time>
+        {row.originalContent && <button type="button" className="font-semibold underline" onClick={() => {
+          try { downloadOriginal(row); } catch { onError('The original could not be downloaded.'); }
+        }}>Download original</button>}
+      </div>
+      {(['basic', 'deep'] as const).map(mode => {
+        const report = normalizeAnalysisReport(row.reports[mode] ?? null);
+        if (!report) return null;
+        return <details key={mode} className="rounded border border-slate-200 p-3">
+          <summary className="cursor-pointer font-semibold">{mode === 'basic' ? 'Quick Review' : 'Forensic Deep Scan'}</summary>
+          <div className="mt-3">
+            <button type="button" className="font-semibold underline mb-2" onClick={() => {
+              if (currentQueueOwner() === row.owner) download(new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), `${row.filename}.${mode}.json`);
+            }}>Download report data</button>
+            <ReportSections report={report} audience="parent" anchorPrefix={`binder-${mode}-report`} />
+          </div>
+        </details>;
+      })}
+    </article>
   );
 }
