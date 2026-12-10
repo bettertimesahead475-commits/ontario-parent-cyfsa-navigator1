@@ -88,12 +88,12 @@ function FindingBlock({ finding, audience }: { finding: ReportFinding; audience:
   );
 }
 
-function SectionBlock({ section, contract, audience }: { section: ReportSection; contract: ReportContract; audience: ReportAudience }) {
+function SectionBlock({ section, contract, audience, anchorId }: { section: ReportSection; contract: ReportContract; audience: ReportAudience; anchorId: string }) {
   const findings = section.findingIds
     .map((id) => contract.findings.find((f) => f.id === id))
     .filter((f): f is ReportFinding => Boolean(f));
   return (
-    <details id={`report-${section.id}`} className="scroll-mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4" open={section.number === 1}>
+    <details id={anchorId} className="scroll-mt-4 rounded-xl border border-slate-200 bg-slate-50 p-4" open={section.number === 1}>
       <summary className="cursor-pointer focus-visible:outline focus-visible:outline-2">
         <h3 className="inline text-lg font-bold text-slate-900">
           {section.number}. {section.title}
@@ -119,7 +119,7 @@ function SectionBlock({ section, contract, audience }: { section: ReportSection;
   );
 }
 
-export function ReportSections({ report, audience = "parent" }: Props) {
+export function ReportSections({ report, audience = "parent", anchorPrefix = "report" }: Props & { anchorPrefix?: string }) {
   const contract = useMemo(() => buildSectionedReport(report), [report]);
   // presentForParent is used for the section order and titles, so the two views cannot diverge.
   const order = useMemo(() => presentForParent(contract).map((s) => s.id), [contract]);
@@ -134,8 +134,8 @@ export function ReportSections({ report, audience = "parent" }: Props) {
   const rightsCount = contract.findings.filter((f) => f.id.startsWith("R-")).length;
 
   return (
-    <section aria-labelledby="report-sections-heading" data-testid="report-sections" className="mt-6 space-y-4">
-      <h2 id="report-sections-heading" className="text-xl font-bold text-slate-900">
+    <section aria-labelledby={`${anchorPrefix}-sections-heading`} data-testid="report-sections" className="mt-6 space-y-4">
+      <h2 id={`${anchorPrefix}-sections-heading`} className="text-xl font-bold text-slate-900">
         Full report in 16 sections
       </h2>
 
@@ -161,7 +161,7 @@ export function ReportSections({ report, audience = "parent" }: Props) {
         <ol className="grid gap-1 text-sm sm:grid-cols-2">
           {sections.map((s) => (
             <li key={s.id}>
-              <a className="break-words text-blue-800 underline focus-visible:outline focus-visible:outline-2" href={`#report-${s.id}`}>
+              <a className="break-words text-blue-800 underline focus-visible:outline focus-visible:outline-2" href={`#${anchorPrefix}-${s.id}`}>
                 {s.number}. {s.title}
               </a>
             </li>
@@ -183,7 +183,7 @@ export function ReportSections({ report, audience = "parent" }: Props) {
 
       {sections.map((section) => (
         <React.Fragment key={section.id}>
-          <SectionBlock section={section} contract={contract} audience={audience} />
+          <SectionBlock anchorId={`${anchorPrefix}-${section.id}`} section={section} contract={contract} audience={audience} />
         </React.Fragment>
       ))}
 
