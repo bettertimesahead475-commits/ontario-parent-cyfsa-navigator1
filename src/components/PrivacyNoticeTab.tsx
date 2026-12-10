@@ -112,8 +112,17 @@ export default function PrivacyNoticeTab() {
             7. Retention Policy, Governance & Privacy Requests
           </h2>
           <p>
-            Original documents you add to a case, and their extracted text and the case points taken from them, are kept until you delete them. No automatic deletion is currently active. You can delete any of them at any time from the case workspace, and deletion removes the stored file, the text and the points together. Before any automatic retention period is introduced, we will publish it, tell you in advance, and give you the chance to export your documents first.
+            Case Workspace saves new Analyzer originals and reports in the browser you use. Those browser copies do not sync to other devices or to Google Drive. Download what you need to keep before clearing browser data or changing devices.
           </p>
+          {import.meta.env.VITE_ANALYZER_TEMP_RETENTION_ENABLED === 'true' ? (
+            <p>
+              For new analyses under this policy, Navigator makes temporary server copies of extracted text, intermediate results and reports to run or recover an analysis. Those copies become eligible for automatic deletion after the job is finished and the recovery window of at least 24 hours has passed. The cleanup runs on a schedule and skips analyses still in progress. It does not erase browser copies, older files, payment records or access audit logs.
+            </p>
+          ) : (
+            <p>
+              The Analyzer sends document content to Navigator for processing and may keep server copies to run or recover an analysis. The temporary cleanup policy is not active. We will give you advance notice and a chance to export your documents before introducing a new automatic deletion policy.
+            </p>
+          )}
           <p>
             Professional-access records and security audit logs are retained under our current Stage 10 retention practices during initial platform operation. Automated background purge tools are not currently enabled. This retention model is subject to ongoing privacy governance and post-launch review.
           </p>

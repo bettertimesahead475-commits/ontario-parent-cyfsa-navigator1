@@ -1,7 +1,5 @@
 {
-  // Isolated staging executor (issue #248). Proposed, NOT deployed.
-  // ANALYZER_ENABLED stays "false" and the database origin stays a placeholder until the owner configures
-  // an isolated database with proof of ownership. Secrets are set in the dashboard, never committed.
+  // Dedicated QA executor. Remains disabled until runtime secrets and routing are verified.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "cyfsa-isolated-staging-analyzer-executor",
   "main": "workers/isolated-staging-job-service-entrypoint.js",
@@ -11,7 +9,9 @@
   "vars": {
     "APP_ENVIRONMENT": "staging",
     "ANALYZER_ENABLED": "false",
-    "ISOLATED_STAGING_DATABASE_ORIGIN": "https://isolated-staging-placeholder.invalid",
+    "FIREBASE_PROJECT_ID": "cyfsa-navigator-e2e-20261108",
+    "STAGING_SUPABASE_URL": "https://ebdnxzcvcyogjaiqydkt.supabase.co",
+    "ISOLATED_STAGING_DATABASE_ORIGIN": "https://ebdnxzcvcyogjaiqydkt.supabase.co",
     "ANALYZER_JOBS_QUEUE_NAME": "cyfsa-isolated-staging-analyzer-jobs",
     "ANALYZER_JOBS_DLQ_NAME": "cyfsa-isolated-staging-analyzer-dead-letter"
   }

@@ -6,9 +6,10 @@
  * and zero raw JSON keys or debug labels.
  */
 
-import { escapeHtml } from "./reportSectionsHtml";
+import { escapeHtml, renderExpandedReportSections } from "./reportSectionsHtml";
+import { buildSectionedReport } from "../../shared/reportSections";
 import { VERIFIED_AUTHORITIES_REGISTRY, resolveLegalAuthority } from "../../shared/legalVerificationPipeline";
-import { REDACTED_COPY_NOTICE } from "../../shared/exportRedaction";
+import { REDACTED_COPY_NOTICE, redactForExport } from "../../shared/exportRedaction";
 import { isSecondReviewComplete } from "../../shared/reportContract";
 import { CASE_BRIEF_PART_LABELS, CASE_BRIEF_PART_ORDER, parseCaseBriefPoint } from "../../shared/caseBriefStructure";
 
@@ -869,6 +870,11 @@ export function renderForensicReportHtml(report: Record<string, any>, options: P
         </table>
       </section>
       ` : ""}
+
+      <section class="section-block" aria-label="Expanded analysis record">
+        <h2 class="section-heading">Expanded analysis record</h2>
+        ${renderExpandedReportSections(buildSectionedReport(isRedacted ? redactForExport(report) : report), "professional")}
+      </section>
 
       <!-- 12. METHODOLOGY & AUDIT TRAIL -->
       <footer style="break-before:avoid; page-break-before:avoid; break-inside:avoid; page-break-inside:avoid; margin-top:30px; padding-top:14px; border-top:1px solid #cbd5e1; font-size:8.5px; color:#64748b; line-height:1.4;">

@@ -1,12 +1,28 @@
-import React, { useState } from "react";
+import React, { Fragment, useEffect, useState, useSyncExternalStore } from "react";
+import { onAuthStateChanged } from "firebase/auth";
+import { auth } from "../utils/firebase";
+import { listBrowserWorkspaceDocuments, LOCAL_WORKSPACE_EVENT, type LocalWorkspaceRecord } from "../utils/caseWorkspace/localWorkspace";
+import { BINDER_LIMIT_CHARS, BINDER_LIMIT_FILES, BINDER_RECOVERY_HEADER } from "../../shared/browserAssessmentLimits";
 import { apiFetch } from "../utils/api";
 import {
   ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, PARENT_CASE_ASSESSMENT_LABELS, renderCaseAssessmentHtml, type CaseAssessmentView,
 } from "../utils/caseWorkspace/assessmentExport";
 import { loadPdfFonts, renderCaseAssessmentPdf } from "../utils/caseWorkspace/assessmentPdf";
 
-/** Case-wide assessment from the case's own stored documents. Nothing loads or charges until the user asks. */
-export default function CaseAssessmentPanel({ matterId }: { matterId: string }) {
+const getOwner = () => auth.currentUser?.uid ?? null;
+const subscribe = (listener: () => void) => onAuthStateChanged(auth, listener);
+const storageKey = (owner: string, matterId: string, kind: string) =>
+  'CYFSA_CASE_ASSESSMENT_' + JSON.stringify([owner, matterId, kind]);
+
+/** Changing cases or accounts remounts the panel so prior evidence is never shown under a new case. */
+export default function CaseAssessmentPanel({ matterId, browserBinder = false }: { matterId: string; browserBinder?: boolean }) {
+  const owner = useSyncExternalStore(subscribe, getOwner, () => null);
+  return <Fragment key={JSON.stringify([owner, matterId, browserBinder])}>
+    <CaseAssessment owner={owner} matterId={matterId} browserBinder={browserBinder} />
+  </Fragment>;
+}
+
+function CaseAssessment({ matterId, browserBinder, owner }: { matterId: string; browserBinder: boolean; owner: string | null }) {
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<CaseAssessmentView | null>(null);
   const [mode, setMode] = useState<"parent" | "professional">("parent");
@@ -14,6 +30,33 @@ export default function CaseAssessmentPanel({ matterId }: { matterId: string }) 
   const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [records, setRecords] = useState<LocalWorkspaceRecord[]>([]);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [selection, setSelection] = useState<string[] | null>(null);
+  useEffect(() => {
+    if (!browserBinder || !owner || !open) return;
+    let cancelled = false;
+    let generation = 0;
+    const read = () => {
+      const attempt = ++generation;
+      void listBrowserWorkspaceDocuments(owner, matterId).then(result => {
+        if (cancelled || attempt !== generation || owner !== getOwner()) return;
+        const filed = result.filter(record => record.caseId === matterId);
+        setRecords(filed.filter(record => record.extractedText.trim()));
+        setSkipped(filed.filter(record => !record.extractedText.trim()).map(record => record.filename));
+      }).catch(() => {
+        if (!cancelled && attempt === generation) { setRecords([]); setError("This browser could not open the Binder files."); }
+      });
+    };
+    read();
+    window.addEventListener(LOCAL_WORKSPACE_EVENT, read);
+    return () => { cancelled = true; window.removeEventListener(LOCAL_WORKSPACE_EVENT, read); };
+  }, [browserBinder, matterId, open, owner]);
+
+  const selected = records.filter(record => selection === null || selection.includes(record.key));
+  const overLimit = selected.length > BINDER_LIMIT_FILES ||
+    selected.reduce((sum, record) => sum + record.extractedText.length, 0) > BINDER_LIMIT_CHARS;
+  const noSelection = browserBinder && (!owner || !selected.length || overLimit);
 
   const base = `/api/workspace/cases/${encodeURIComponent(matterId)}/assessment`;
 
@@ -26,9 +69,25 @@ export default function CaseAssessmentPanel({ matterId }: { matterId: string }) 
   async function loadSaved() {
     setBusy(true); setError(""); setNotice("");
     try {
-      const saved = await readView(await apiFetch(base, { method: "GET" }));
+      let secret: string | null = null;
+      if (browserBinder && owner) {
+        try {
+          const cached = localStorage.getItem(storageKey(owner, matterId, "report"));
+          if (cached) {
+            const stored = JSON.parse(cached) as CaseAssessmentView;
+            if (stored.parent && (!("pendingSettlement" in stored) || stored.pendingSettlement !== true)) {
+              if (getOwner() === owner) setView(stored);
+              return;
+            }
+          }
+          secret = localStorage.getItem(storageKey(owner, matterId, "key"));
+        } catch { /* legacy online reports can still be loaded */ }
+      }
+      const saved = await readView(await apiFetch(base, { method: "GET", headers: secret ? { [BINDER_RECOVERY_HEADER]: secret } : {} }));
+      if (getOwner() !== owner) return;
       setView(saved);
       if (!saved) setNotice("No saved assessment for this case yet.");
+      else if (browserBinder && owner && secret) saveLocal(saved, owner);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The assessment could not be loaded.");
     } finally {
@@ -36,16 +95,45 @@ export default function CaseAssessmentPanel({ matterId }: { matterId: string }) 
     }
   }
 
+  function saveLocal(value: CaseAssessmentView, uid: string) {
+    try {
+      localStorage.setItem(storageKey(uid, matterId, "report"), JSON.stringify(value));
+      return true;
+    } catch { return false; }
+  }
+
   async function generate() {
+    if (noSelection || getOwner() !== owner) return;
     setConfirming(false); setBusy(true); setError(""); setNotice("");
     try {
+      const payload = { requestId: crypto.randomUUID() };
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (browserBinder && owner) {
+        const address = storageKey(owner, matterId, "key");
+        try {
+          let secret = localStorage.getItem(address);
+          if (!secret || !/^[a-f0-9]{64}$/.test(secret)) {
+            secret = Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, "0")).join("");
+            localStorage.setItem(address, secret);
+          }
+          headers[BINDER_RECOVERY_HEADER] = secret;
+        } catch {
+          throw new Error("Allow browser storage so you can reopen this assessment safely. Nothing was sent or charged.");
+        }
+        Object.assign(payload, {
+          shareBrowserText: true,
+          browserDocuments: selected.map(record => ({ name: record.filename, text: record.extractedText })),
+        });
+      }
       const created = await readView(await apiFetch(base, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: crypto.randomUUID() }),
+        method: "POST", headers, body: JSON.stringify(payload),
       }));
+      if (getOwner() !== owner) return;
       setView(created);
-      setNotice(created ? "Assessment ready. Check each point against the source it cites." : "");
+      if (!created) return;
+      const saved = !browserBinder || !owner || saveLocal(created, owner);
+      setNotice(saved ? "Assessment ready. Check each point against the source it cites."
+        : "Assessment ready. This browser could not save a copy. Download it now to keep it.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "The assessment could not be completed. Retry safely.");
     } finally {
@@ -90,11 +178,28 @@ export default function CaseAssessmentPanel({ matterId }: { matterId: string }) 
       </button>
       {open && <>
         <p className="text-sm">
-          The assessment reads only this case’s saved documents. Each point cites the document, page and paragraph it came from.
+          {browserBinder ? "The assessment compares the Binder files you select for this case."
+            : "The assessment reads this case’s online documents, not browser-only Binder files."}
+          {" "}Each point cites the document, page and paragraph it came from.
         </p>
+        {browserBinder && <>
+          <fieldset className="space-y-1 text-sm" disabled={busy || confirming}>
+            <legend className="font-semibold">Binder files to include</legend>
+            {!records.length && <p>No readable Binder files for this case. Run text extraction in the Analyzer or move unfiled documents into this case.</p>}
+            {records.map(record => <label key={record.key} className="flex gap-2">
+              <input type="checkbox" checked={selected.includes(record)} onChange={event => {
+                const keys = selected.map(file => file.key);
+                setSelection(event.target.checked ? [...keys, record.key] : keys.filter(key => key !== record.key));
+              }} />
+              <span>{record.filename}</span>
+            </label>)}
+          </fieldset>
+          {!!skipped.length && <p className="text-sm">Not included (no readable text): {skipped.join(", ")}.</p>}
+          {overLimit && <p className="text-sm">Select fewer files. One assessment can use up to {BINDER_LIMIT_FILES} files and {BINDER_LIMIT_CHARS.toLocaleString()} characters.</p>}
+        </>}
         <p className="text-sm">{ASSESSMENT_DISCLAIMER}</p>
         {!confirming ? (
-          <button type="button" disabled={busy} onClick={() => setConfirming(true)}
+          <button type="button" disabled={busy || noSelection} onClick={() => setConfirming(true)}
             className="rounded bg-indigo-900 px-4 py-2 text-white disabled:opacity-50">
             Generate assessment
           </button>
@@ -103,8 +208,13 @@ export default function CaseAssessmentPanel({ matterId }: { matterId: string }) 
             <p className="text-sm">
               This uses one assessment credit from your Pro allowance. Reopening a saved assessment and retrying a failed one add no charge.
             </p>
+            {browserBinder && <p className="text-sm">
+              Confirming sends the names and extracted text of the {selected.length} selected files for AI processing.
+              The original files stay in this browser. Navigator can recover an encrypted copy for 24 hours, then schedules it for deletion,
+              and saves your copy in this browser. The AI provider’s own retention rules may differ.
+            </p>}
             <div className="flex gap-2">
-              <button type="button" disabled={busy} onClick={() => void generate()} className="rounded bg-indigo-900 px-4 py-2 text-white">
+              <button type="button" disabled={busy || noSelection} onClick={() => void generate()} className="rounded bg-indigo-900 px-4 py-2 text-white">
                 Confirm and use one credit
               </button>
               <button type="button" onClick={() => setConfirming(false)} className="border rounded px-4 py-2">Cancel</button>
