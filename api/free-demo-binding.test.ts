@@ -46,6 +46,16 @@ describe("free demonstration document binding", () => {
     expect([...l.book(await freeDemoKey("demo@example.test")).keys()]).toEqual([`doc_${await canonicalDocumentId("A second synthetic document.")}`]);
   });
 
+  it("a run that only joins another request's temporary reservation is not treated as bound", async () => {
+    const l = ledger();
+    let calls = 0;
+    const racing = (async (name: string, a: Record<string, any>) => {
+      if (name === "free_reserve_scan" && String(a.p_uid).startsWith("fdd:") && ++calls === 2) return { status: "joined", reservation_id: null };
+      return (l.rpc as any)(name, a);
+    }) as unknown as CreditRpc;
+    expect((await run(racing, "A first synthetic document.")).status).toBe("unavailable");
+  });
+
   it("once a run passes, another document is refused", async () => {
     const l = ledger();
     expect((await run(l.rpc, "A first synthetic document.")).status).toBe("reserved");

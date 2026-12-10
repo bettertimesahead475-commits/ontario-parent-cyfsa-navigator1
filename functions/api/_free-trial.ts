@@ -257,8 +257,9 @@ async function bindFreeDemoDocument(key: string, documentId: string, rpc: Credit
   if (!/^[0-9a-f]{64}$/.test(documentId)) return 'unavailable';
   const requestId = `doc_${documentId}`;
   const r = await reserveFreeScan(key, requestId, rpc, FREE_DEMO_DOCUMENTS).catch(() => ({ status: 'unavailable' } as { status: string; reservation_id?: string | null }));
-  if (r.status === 'consumed' || r.status === 'joined') return 'same';
+  if (r.status === 'consumed') return 'same';
   if (r.status === 'limit') return 'other';
+  // 'joined': another request holds a temporary reservation that may yet be released, so this one is not bound.
   if (r.status !== 'reserved') return 'unavailable';
   const settled = await finalizeFreeScan(key, requestId, rpc).catch(() => ({ status: 'unavailable' }));
   if (settled.status === 'consumed') return 'same';
