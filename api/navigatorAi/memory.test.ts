@@ -1153,10 +1153,22 @@ describe('court-date confirmation: review round on a6f252d0', () => {
     const waiting = (await active(s)).filter((i) => i.slot?.startsWith('moved:'));
     expect(waiting).toHaveLength(2);
     const r = await sayM(s, 'June 21, 2027.');
-    expect(r.clarify.join(' ')).toMatch(/Ask which court date June 21, 2027 is for, and ask them to say the hearing and the date together, for example "My trial is now June 21, 2027\."/);
+    expect(r.clarify.join(' ')).toContain('your June 7, 2027 trial');
+    expect(r.clarify.join(' ')).toContain('your May 3, 2027 case conference');
+    expect(r.clarify.join(' ')).toMatch(/for example "My (?:trial|case conference) is now June 21, 2027\."/);
     expect(await dates(s)).toEqual(['2027-05-03', '2027-06-07']);
     const named = await sayM(s, 'My trial is now June 21, 2027.');
     expect(named.clarify.join(' ')).toMatch(/"Should I move your June 7, 2027 trial to June 21, 2027\?"/);
+  });
+
+  it('the example in that question names one of the postponed hearings, never a trial that is not saved', async () => {
+    const s = createInMemoryMemoryStore();
+    await sayM(s, 'My case conference is on May 3, 2027.');
+    await sayM(s, 'My settlement conference is on May 10, 2027.');
+    await sayM(s, 'My case conference was postponed. My settlement conference was postponed too.');
+    const r = await sayM(s, 'June 21, 2027.');
+    expect(r.clarify.join(' ')).toMatch(/for example "My (?:case conference|settlement conference) is now June 21, 2027\."/);
+    expect(r.clarify.join(' ')).not.toMatch(/trial/);
   });
 
   it('confirming the new date in the panel also closes the "new date not given" note', async () => {
