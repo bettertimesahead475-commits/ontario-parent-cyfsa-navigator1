@@ -1153,8 +1153,10 @@ describe('court-date confirmation: review round on a6f252d0', () => {
     const waiting = (await active(s)).filter((i) => i.slot?.startsWith('moved:'));
     expect(waiting).toHaveLength(2);
     const r = await sayM(s, 'June 21, 2027.');
-    expect(r.clarify.join(' ')).toMatch(/Ask which court date June 21, 2027 is for/);
+    expect(r.clarify.join(' ')).toMatch(/Ask which court date June 21, 2027 is for, and ask them to say the hearing and the date together, for example "My trial is now June 21, 2027\."/);
     expect(await dates(s)).toEqual(['2027-05-03', '2027-06-07']);
+    const named = await sayM(s, 'My trial is now June 21, 2027.');
+    expect(named.clarify.join(' ')).toMatch(/"Should I move your June 7, 2027 trial to June 21, 2027\?"/);
   });
 
   it('confirming the new date in the panel also closes the "new date not given" note', async () => {
