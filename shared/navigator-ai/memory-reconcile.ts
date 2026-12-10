@@ -190,6 +190,13 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     }
 
     const duplicate = current.find((i) => i.assertion !== 'question' && ((c.slot && i.slot === c.slot && sameValue(i.value, c.value)) || norm(i.content) === norm(c.content)));
+    if (duplicate && duplicate.category === 'court_date' && duplicate.assertion === 'belief' && c.assertion === 'stated' && !pending.has(duplicate.id)) {
+      // "I think it's still on", then "it is still on": a stated version replaces the belief (and any cancellation note below).
+      const next = recordFrom(c, ctx, { supersedes: duplicate.id });
+      insert(next);
+      retire(duplicate, 'supersede', next.id);
+      continue;
+    }
     if (duplicate) {
       // "Actually it's March 21, not March 14" when March 21 is already noted: the other value is retired.
       let kept = duplicate;

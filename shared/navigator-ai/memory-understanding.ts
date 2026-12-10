@@ -378,11 +378,13 @@ function readDates(text: string): { chosen: RegExpMatchArray | null; replaces: s
   return { chosen, replaces, ruledOut };
 }
 
-const CANCELLED = /\b(?:cancell?ed|vacated|called off|struck|is off|no longer (?:on|happening|going ahead|proceeding|scheduled)|(?:not|n['’]t)(?: be)? (?:going ahead|happening|proceeding|go ahead))\b/i;
+const CANCELLED = /\b(?:cancell?ed|vacated|called off|struck)\b/i;
+/** These say the date no longer holds unless only the venue or time changes ("not going ahead in person"). */
+const NOT_GOING_AHEAD = /\b(?:is off|no longer (?:on|happening|going ahead|proceeding|scheduled)|(?:not|n['’]t)(?: be)? (?:going ahead|happening|proceeding|go ahead))\b/i;
 /** "moved online, not cancelled": the cancellation is denied. */
 const NOT_CANCELLED = /\b(?:not|never|n['’]t)(?: been| being| be)? (?:cancell?ed|vacated|called off)\b/gi;
 /** A new time on the same day ("rescheduled to 2 pm") keeps the date. */
-const TIME_CHANGE = /\b(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|noon|morning|afternoon)/i;
+const TIME_CHANGE = /\b(?:to|until|for|at)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|noon|the morning|the afternoon)/i;
 /** These say the date no longer holds unless the change is only of venue ("moved online"). */
 const RESCHEDULED = /\b(?:adjourned|postponed|rescheduled|moved|changed)\b/i;
 const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|in[- ]person|courtroom|courthouse|room \d+)\b/i;
@@ -391,8 +393,8 @@ const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|i
 function cancelledCourtDates(clause: Clause): Array<{ slot: string | null; value: string; quote: string }> {
   if (clause.act !== 'statement' || clause.reportedBy || clause.belief || DEADLINE.test(clause.text)) return [];
   const text = clause.text.replace(NOT_CANCELLED, ' ');
-  if (text !== clause.text && !CANCELLED.test(text)) return [];
-  if (!CANCELLED.test(text) && !(RESCHEDULED.test(text) && !VENUE_CHANGE.test(text) && !TIME_CHANGE.test(text))) return [];
+  const sameDay = VENUE_CHANGE.test(text) || TIME_CHANGE.test(text);
+  if (!CANCELLED.test(text) && !((NOT_GOING_AHEAD.test(text) || RESCHEDULED.test(text)) && !sameDay)) return [];
   const read = readDates(clause.text);
   const event = EVENTS.find(([re]) => re.test(clause.text));
   if (!read || read.chosen || !event) return [];
@@ -521,17 +523,20 @@ export function understandMessage(text: string, options: { voice?: boolean } = {
       if (alleged) fromFrames.push(qualify(alleged, clause, ctx)!);
     }
     for (const c of fromFrames) {
-      if (candidates.some((o) => o.content.toLowerCase() === c.content.toLowerCase())) continue;
+      const seen = candidates.find((o) => o.content.toLowerCase() === c.content.toLowerCase());
+      if (seen) { clauseOf.set(seen, clause.index); continue; }
       candidates.push(c);
       clauseOf.set(c, clause.index);
     }
   }
-  // Within one message the later clause wins: "it's still on. Actually, it was cancelled."
-  const statedDate = (c: MemoryCandidate) => c.category === 'court_date' && c.assertion !== 'question';
+  // Within one message the later clause about the same court event wins: "it's still on. Actually, it was cancelled."
+  // Only the parent's own firm statement counts against a cancellation, not a belief or someone else's claim.
+  const sameEvent = (c: MemoryCandidate, g: { slot: string | null; value: string }) =>
+    c.category === 'court_date' && c.assertion === 'stated' && c.slot === (g.slot ?? 'court_date:next') && sameDate(c.value, g.value);
   const cancelled = cancelledAt
-    .filter((g) => !candidates.some((c) => statedDate(c) && sameDate(c.value, g.value) && (clauseOf.get(c) ?? -1) > g.at))
+    .filter((g) => !candidates.some((c) => sameEvent(c, g) && (clauseOf.get(c) ?? -1) > g.at))
     .map(({ at: _at, ...g }) => g);
-  const kept = candidates.filter((c) => !(statedDate(c) && cancelledAt.some((g) => sameDate(c.value, g.value) && g.at > (clauseOf.get(c) ?? -1))));
+  const kept = candidates.filter((c) => !cancelledAt.some((g) => sameEvent(c, g) && g.at > (clauseOf.get(c) ?? -1)));
   return { clauses, candidates: kept.slice(0, MAX_CANDIDATES_PER_MESSAGE), forget, cancelled, blocked };
 }
 
