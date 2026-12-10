@@ -1,3 +1,4 @@
+import { reportStampPrintStyles } from "./reportStamp";
 /**
  * Lawyer Case Brief export (print-to-PDF HTML and formatted plain text), built only from a saved analysis.
  * Nothing here calls the analyzer, so downloading a brief never spends a credit.
@@ -166,7 +167,7 @@ export function renderLawyerCaseBriefHtml(report: Loose, options: CaseBriefExpor
 <head>
 <meta charset="utf-8" />
 <title>Lawyer Case Brief — ${escapeHtml(id.title)} — CYFSA Navigator</title>
-<style>${STYLES}</style>
+<style>${STYLES}${reportStampPrintStyles}</style>
 </head>
 <body>
 <div class="screen-bar"><button type="button" data-print-button>Print / Save as PDF</button></div>

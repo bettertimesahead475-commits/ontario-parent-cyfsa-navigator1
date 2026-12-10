@@ -1,3 +1,4 @@
+import { reportStampPrintStyles } from "./reportStamp";
 /**
  * Professional Legal Report HTML/PDF Renderer for CYFSA Navigator Forensic Deep Scan.
  *
@@ -449,7 +450,7 @@ export function renderForensicReportHtml(report: Record<string, any>, options: P
             cursor: pointer;
           }
         }
-      </style>
+      ${reportStampPrintStyles}</style>
     </head>
     <body>
       <div class="no-print-bar">
