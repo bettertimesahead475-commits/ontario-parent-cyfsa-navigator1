@@ -192,9 +192,17 @@ export function reconcile(existing: readonly MemoryItem[], understanding: Unders
     const duplicate = current.find((i) => i.assertion !== 'question' && ((c.slot && i.slot === c.slot && sameValue(i.value, c.value)) || norm(i.content) === norm(c.content)));
     if (duplicate && duplicate.category === 'court_date' && duplicate.assertion === 'belief' && c.assertion === 'stated' && !pending.has(duplicate.id)) {
       // "I think it's still on", then "it is still on": a stated version replaces the belief (and any cancellation note below).
-      const next = recordFrom(c, ctx, { supersedes: duplicate.id });
+      const stale = c.correction || c.replaces
+        ? current.filter((i) => i.id !== duplicate.id && i.slot === duplicate.slot && i.assertion !== 'question' && !sameValue(i.value, duplicate.value)
+          && (sameValue(i.value, c.replaces) || duplicate.conflictsWith.includes(i.id) || i.conflictsWith.includes(duplicate.id)))
+        : [];
+      // "My June 7 trial is still on" keeps the year the belief already had.
+      const fuller = (duplicate.value?.length ?? 0) > (c.value?.length ?? 0);
+      const next = { ...recordFrom(c, ctx, { supersedes: duplicate.id }), ...(fuller ? { value: duplicate.value, content: duplicate.content } : {}) };
       insert(next);
       retire(duplicate, 'supersede', next.id);
+      // "Actually it is June 7, not June 14": the rejected date goes too.
+      for (const old of stale) retire(old, 'supersede', next.id);
       continue;
     }
     if (duplicate) {

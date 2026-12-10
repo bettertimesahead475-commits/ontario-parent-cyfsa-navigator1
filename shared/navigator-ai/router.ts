@@ -29,7 +29,7 @@ const LEGAL_TERMS = new RegExp([
   String.raw`case conference`, String.raw`settlement conference`, String.raw`\btrial\b`, String.raw`ombudsman`, String.raw`complaint`,
   String.raw`\bfirst nations?\b`, String.raw`\bindigenous\b`, String.raw`\binuit\b`, String.raw`\bm[eé]tis\b`, String.raw`band representative`,
   String.raw`summary judgment`, String.raw`status review`, String.raw`need of protection`, String.raw`best interests? of (?:the|a|my) child`,
-  String.raw`child welfare`, String.raw`\b(?:five|5)[- ]day (?:rule|limit|period|hold|deadline|timeline|requirement)s?\b`, String.raw`(?<!plan (?:my|a|the|our) )\b(?:five|5)[- ]day window\b(?! (?:in|at|to|for)\b)`, String.raw`place of safety`, String.raw`protection order`, String.raw`parental rights`, String.raw`\blegal(?:ly)?\b`, String.raw`\blaw\b`, String.raw`\bfoster\b`, String.raw`\badoption\b`, String.raw`consent order`,
+  String.raw`child welfare`, String.raw`\b(?:five|5)[- ]day (?:rule|limit|period|hold|deadline|timeline|requirement)s?\b`, String.raw`\b(?:five|5)[- ]day window (?:start|begin|include|count|end|expire|appl(?:y|ie)|run)s?\b`, String.raw`\bwhen (?:does|do|did|will) (?:the|my) (?:five|5)[- ]day window\b`, String.raw`place of safety`, String.raw`protection order`, String.raw`parental rights`, String.raw`\blegal(?:ly)?\b`, String.raw`\blaw\b`, String.raw`\bfoster\b`, String.raw`\badoption\b`, String.raw`consent order`,
 ].join('|'), 'i');
 
 const CASE_TERMS = new RegExp([
