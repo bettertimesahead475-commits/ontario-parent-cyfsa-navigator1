@@ -332,7 +332,7 @@ const RANGE_JOIN = /^,?\s*(?:to|through|until|till|-|–|—)\s*$/i;
 const RULED_OUT_AFTER = /^(?: [\w-]+)?(?: date| hearing| trial| motion| conference)? (?:was|is|has been|got) (?:cancell?ed|vacated|moved|adjourned|rescheduled|postponed|called off|off|no longer)\b|^ (?:is )?(?:off|cancell?ed|no longer)\b|^(?: [\w-]+)?(?: date| hearing| trial| motion| conference)? (?:is not|was not|will not be|isn['’]t|wasn['’]t|won['’]t be|won['’]t) (?:going ahead|happening|proceeding|go ahead)\b/;
 
 // "My March 21 hearing was moved up from March 14": the first date is the new one.
-const MOVED_FROM_AFTER = /^(?: \w+)?(?: date| hearing)? (?:was|is|has been|got) (?:moved|adjourned|rescheduled|postponed)(?: up| back| forward| ahead)? from\b/;
+const MOVED_FROM_AFTER = /^(?: [\w-]+)?(?: date| hearing| trial| motion| conference)? (?:was|is|has been|got) (?:moved|adjourned|rescheduled|postponed)(?: up| back| forward| ahead)? from\b/;
 
 /** "<date> hearing was moved from <other date>": this date is the new one, unless the "from" date is this same date. */
 function movedFromAnotherDate(after: string, value: string | null): boolean {
@@ -384,7 +384,7 @@ const NOT_GOING_AHEAD = /\b(?:is off|no longer (?:on|happening|going ahead|proce
 /** "moved online, not cancelled": the cancellation is denied. */
 const NOT_CANCELLED = /\b(?:not|never|n['’]t)(?: been| being| be)? (?:cancell?ed|vacated|called off)\b/gi;
 /** A new time on the same day ("rescheduled to 2 pm") keeps the date. */
-const TIME_CHANGE = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|\b(?:to|until|for|at|in)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|noon|(?:the\s+)?(?:(?:late|early|mid)[- ]?)?(?:morning|afternoon|evening))|\blater (?:that|the same|in the) day\b/i;
+const TIME_CHANGE = /\b\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)\s*(?:now|instead)\b|\b(?:to|until|for|at|in|on)\s+(?:\d{1,2}(?::\d{2})?\s*(?:a\.?m\b\.?|p\.?m\b\.?)|noon|(?:the\s+)?(?:(?:late|early|mid)[- ]?)?(?:morning|afternoon|evening))|\blater (?:that|the same|in the) day\b/i;
 /** These say the date no longer holds unless the change is only of venue ("moved online"). */
 const RESCHEDULED = /\b(?:adjourned|postponed|rescheduled|moved|changed)\b/i;
 const VENUE_CHANGE = /\b(?:zoom|teams|online|virtual(?:ly)?|by (?:video|phone)|in[- ]person|courtroom|courthouse|room \d+)\b/i;
