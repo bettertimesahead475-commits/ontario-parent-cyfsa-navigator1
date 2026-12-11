@@ -12,6 +12,7 @@ import type { CreditRpc } from "../functions/api/_paid-credit-reservation";
 import { canonicalDocumentId, freeDemoKey, freeFinalReportKey } from "../functions/api/_free-trial";
 import type { ObjectStore } from "../functions/api/_case-documents";
 import type { GenerateFn } from "./services/analyzerSections";
+import { createCloudflareGenerateFn } from "../functions/api/_analyzer-model-adapter";
 import { buildSourcePacket, type CaseDocumentText } from "../src/utils/caseWorkspace/caseSourcePacket";
 
 const OWNER_UID = "synthetic-owner-uid";
@@ -546,6 +547,25 @@ function seedFailed(s: ReturnType<typeof setup>, n: number, cls: "model-output" 
 describe("cost controls for model calls", () => {
   it("keeps the reservation lifetime far above the generation timeout", () => {
     expect(GENERATION_TIMEOUT_MS * 2).toBeLessThanOrEqual(RESERVATION_TTL_MS);
+  });
+
+  it("reproduces the isolated-staging failure with the real model adapter: no usable key or a provider rejection both release the credit", async () => {
+    const providerCalls: string[] = [];
+    const provider = (status: number) => (async (input: unknown) => {
+      providerCalls.push(String(input));
+      return new Response(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }), { status, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    for (const [key, status, expectedProviderCalls] of [["", 401, 0], ["sk-ant-synthetic-key-for-tests-only-000000", 401, 1]] as const) {
+      providerCalls.length = 0;
+      const s = setup();
+      s.deps.generate = createCloudflareGenerateFn({ ANTHROPIC_API_KEY: key } as never, provider(status));
+      const res = await handleRequestCaseAssessment(req(), ENV, MATTER, s.deps);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ code: "ASSESSMENT_UNAVAILABLE", retryable: true });
+      expect(providerCalls).toHaveLength(expectedProviderCalls);
+      expect(s.calls).toEqual(["paid_reserve_credit", "paid_release_credit"]);
+      expect(s.rest.tables.navigator_case_assessments[0]).toMatchObject({ status: "failed", report: null, failure_class: "upstream", failure_code: "ASSESSMENT_UNAVAILABLE" });
+    }
   });
 
   it("records what kind of failure it was, so the controls can tell them apart", async () => {
