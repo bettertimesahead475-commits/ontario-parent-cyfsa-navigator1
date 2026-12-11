@@ -7,6 +7,7 @@
 import { verifyFirebaseRequest } from '../../_auth-check';
 import { effectiveJob, jobObjectUrl, secretEquals } from '../../_analysis-jobs';
 import { DurableJobStorageError, latestOwnAttempt, loadPersistedReport, readDurableJob } from '../../_durable-analysis-jobs';
+import { expireStaleQueuedJob, isStaleQueuedJob } from '../../_queued-job-expiry';
 import { apiKeyHygiene, normalizeApiKey } from '../../_supabase-key';
 import { resolveSupabaseTarget } from '../../_supabase-target';
 
@@ -89,6 +90,12 @@ const handleJobStatus = async ({
       if (job) {
         if (!isAdmin && job.owner_uid !== callerUid) {
           return Response.json({ error: "Access denied. You cannot access another user's analysis job.", code: 'FORBIDDEN' }, { status: 403, headers: DEFAULT_HEADERS });
+        }
+        // A job no worker started within the bound is failed here, so the parent is not left polling forever.
+        // Only a job still queued is changed; a claimed or completed job is reported as it is.
+        if (job.status === 'queued' && isStaleQueuedJob(job)) {
+          const expired = await expireStaleQueuedJob(env, job);
+          if (expired) job = expired;
         }
         // A failed job may have been retried under <id>-rN (the browser keeps polling the original id after a lost
         // reply or a reload): report the owner's newest attempt instead, so a paid retry's result is shown.
