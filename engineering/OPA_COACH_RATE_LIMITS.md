@@ -1,7 +1,8 @@
-# OPA Coach rate limits (proposed defaults)
+# OPA Coach rate limits (approved defaults)
 
-Status: **proposed, not enabled in production.** The defaults below are in code on branch `claude/port-remaining-api-routes`
-(PR #233), which is not deployed. Chris must approve these values before production uses them.
+Status: **approved by Chris (2026-12-05, owner authorization item 8); in code on branch `claude/port-remaining-api-routes`
+(PR #233, head 3df5c94), not yet deployed.** The approved values are the defaults below, plus the input caps in
+"Input size caps". Production enablement still needs the release approval in `engineering/RELEASE_CHECKLIST.md`.
 
 ## What is limited
 
@@ -42,6 +43,18 @@ dashboard before relying on a live change. Disabling the limits is a deliberate 
 - Account identity: `functions/api/_auth-check.ts` (`verifyFirebaseRequest`), the same check the paid routes use.
 - The OPA path does not use paid-session or usage-ledger tables. It is free by design, so it has no entitlement to check.
 
+## Input size caps (free path, approved)
+
+Requests on the free `family-advocate` path are refused with `413 OPA_INPUT_TOO_LARGE` when they exceed any of these:
+
+| Cap | Limit | Constant |
+|---|---|---|
+| Files per request | 20 | `OPA_MAX_FILES` |
+| Characters per file | 200,000 | `OPA_MAX_FILE_CHARS` |
+| Characters in total | 1,000,000 | `OPA_MAX_TOTAL_CHARS` |
+
+Paid focus modes are not capped by these. Tests: `api/opa-coach-input-limits.test.ts`.
+
 ## Paid users are never throttled
 
 A request with a **verified** paid session (the session row is found and bound to the verified Firebase account) skips both
@@ -72,7 +85,8 @@ therefore cannot be used to skip the limits.
 2. **No `cf-connecting-ip`.** Anonymous requests without that header share one bucket (`ip:unknown`). That is safe against
    spoofing but would throttle everyone together outside Cloudflare. Cloudflare sets the header in production.
 3. **Multiple files on the free path.** The OPA path does not check case access for several files, as in Express. Retrieval
-   still uses only the top six files, so model cost per request is bounded. File size is not capped on this path.
+   still uses only the top six files, so model cost per request is bounded. File count and size are now capped (see
+   "Input size caps"); the caps are per request, not a global quota.
 
 ## Behaviour to know
 
@@ -84,7 +98,7 @@ therefore cannot be used to skip the limits.
 
 ## Open items before enabling in production
 
-1. Chris approves the three default values, or sets different ones.
+1. Done: Chris approved the three default values and the input caps (2026-12-05).
 2. Decide whether a shared (cross-isolate) counter is needed. The per-isolate counters can be exceeded when traffic is spread
    across many isolates.
 3. Watch the first week of production refusals (`429` count from `/api/rag-query`) and adjust the defaults if legitimate
