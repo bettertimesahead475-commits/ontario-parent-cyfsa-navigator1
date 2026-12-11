@@ -1,4 +1,5 @@
 import { reportStampPrintStyles } from "./reportStamp";
+import { reportSectionPrintStyle } from "./reportSectionTheme";
 /**
  * Standalone HTML export of the 16-section report. It uses the same contract, labels, and eight
  * answers as the on-screen view, so the export contains every finding the screen shows.
@@ -33,7 +34,9 @@ export function escapeHtml(value: string): string {
 
 const PRINT_CSS = `
 body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#0f172a;line-height:1.5;max-width:900px;margin:24px auto;padding:0 16px;}
-h1{font-size:1.6rem;} h2{font-size:1.25rem;margin-top:28px;border-bottom:1px solid #cbd5e1;padding-bottom:4px;}
+h1{font-size:1.6rem;} h2{font-size:1.25rem;margin-top:28px;}
+${reportSectionPrintStyle("h2")}
+h2 .badge{background-color:#fff;color:#334155;}
 .badge{display:inline-block;border:1px solid #94a3b8;border-radius:4px;padding:1px 6px;font-size:.8rem;margin-left:6px;}
 .finding{border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;margin:10px 0;break-inside:avoid;}
 dt{font-weight:600;} dd{margin:0 0 6px 0;} .muted{color:#475569;font-style:italic;}

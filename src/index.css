@@ -86,6 +86,33 @@ code, pre, kbd, samp, .font-code, .code-font {
   }
 }
 
+/* Report section bars carry the Navigator brand; report content stays dark on white. */
+.analyzer-report-section-heading {
+  background-color: #172554;
+  color: #f9db81;
+  border-inline-start: 3px solid #d4af37;
+  border-radius: .5rem;
+  padding: .625rem .875rem;
+  overflow-wrap: anywhere;
+  break-after: avoid;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+.analyzer-report-section-heading :where(.report-heading-icon, .report-foldable-title svg) {
+  color: inherit;
+  flex-shrink: 0;
+}
+.analyzer-report-section-heading:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -4px;
+}
+.analyzer-report-section-heading.report-foldable-header {
+  border-radius: 0;
+}
+.report-foldable-header:hover {
+  background-color: #1e3a8a;
+}
+
 /* Analyzer presentation only: keep all access, processing and report data unchanged. */
 #document-analyzer-tab {
   font-family: "Plus Jakarta Sans", "Inter", "Segoe UI", Arial, sans-serif;
