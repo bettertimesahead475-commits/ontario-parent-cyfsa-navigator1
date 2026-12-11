@@ -51,8 +51,8 @@ export function ParentReportSection({ report, enabled }: Props & { enabled: bool
 function ParentReportPanel({ report }: Props) {
   const view = useMemo(() => buildParentReportView(report as Record<string, unknown>), [report]);
   return (
-    <section aria-labelledby="parent-report-heading" className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4">
-      <h2 id="parent-report-heading" className="text-lg font-bold text-slate-900">
+    <section aria-labelledby="parent-report-heading" className="mt-6 rounded-xl border border-slate-200 bg-white p-4">
+      <h2 id="parent-report-heading" className="analyzer-report-section-heading text-lg font-bold">
         Parent report
       </h2>
       <p className="mt-1 text-sm text-slate-700">
@@ -65,7 +65,7 @@ function ParentReportPanel({ report }: Props) {
       )}
       {view.summary.map((part) => (
         <section key={part.heading} className="mt-4">
-          <h3 className="font-semibold text-slate-900">{part.heading}</h3>
+          <h3 className="analyzer-report-section-heading font-semibold">{part.heading}</h3>
           <p className="mt-1 text-sm text-slate-800">{part.body}</p>
         </section>
       ))}
@@ -74,7 +74,7 @@ function ParentReportPanel({ report }: Props) {
       </p>
       {(view.thresholdChecks.length > 0 || view.timelineChecks.length > 0) && (
         <section className="mt-6">
-          <h3 className="font-bold text-slate-900">Legal checks</h3>
+          <h3 className="analyzer-report-section-heading font-bold">Legal checks</h3>
           <p className="mt-1 text-sm text-slate-700">Each check says what to look for in the file. The result is not decided here.</p>
           <ul className="mt-1 list-disc space-y-2 pl-5 text-sm text-slate-800">
             {[...view.thresholdChecks, ...view.timelineChecks].map((check, i) => (
@@ -85,7 +85,7 @@ function ParentReportPanel({ report }: Props) {
       )}
       {view.chronology.length > 0 && (
         <section className="mt-6">
-          <h3 className="font-bold text-slate-900">Key dates</h3>
+          <h3 className="analyzer-report-section-heading font-bold">Key dates</h3>
           <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-800">
             {view.chronology.map((entry, i) => (
               <li key={i}>{entry}</li>
@@ -94,7 +94,7 @@ function ParentReportPanel({ report }: Props) {
         </section>
       )}
       <section className="mt-6">
-        <h3 className="font-bold text-slate-900">Points raised in this document</h3>
+        <h3 className="analyzer-report-section-heading font-bold">Points raised in this document</h3>
         {view.findings.length === 0 ? (
           <p className="mt-1 text-sm text-slate-700">The analyzer raised no points for this document.</p>
         ) : (
@@ -107,7 +107,7 @@ function ParentReportPanel({ report }: Props) {
       </section>
       {view.questionsForCourt.length > 0 && (
         <section className="mt-6">
-          <h3 className="font-bold text-slate-900">Questions for your lawyer</h3>
+          <h3 className="analyzer-report-section-heading font-bold">Questions for your lawyer</h3>
           <ul className="mt-1 list-disc space-y-1 pl-5 text-sm text-slate-800">
             {view.questionsForCourt.map((q, i) => (
               <li key={i}>
