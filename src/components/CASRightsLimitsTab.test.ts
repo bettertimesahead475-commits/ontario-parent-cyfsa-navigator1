@@ -38,7 +38,7 @@ describe("CAS Powers & Limits legal hub", () => {
     expect(component).not.toContain("first hearing 5 days after applicable removal");
   });
   it("registers a discoverable route and sitemap entry", () => {
-    expect(app).toContain('<Route path="/cas-powers-rights"><CASRightsLimitsTab /></Route>');
+    expect(app).toContain('<Route path="/cas-powers-rights"><RequireAuth><CASRightsLimitsTab /></RequireAuth></Route>');
     expect(sitemap).toContain("https://cyfsanavigator.com/cas-powers-rights");
   });
   it("does not claim a legal result or treat unverified case law as verified", () => {
