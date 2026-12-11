@@ -66,6 +66,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         await expectBranded(heading);
         await expect(heading).toHaveCSS("print-color-adjust", "exact");
         await expect(popup.locator("body")).toHaveCSS("color", INK);
+        expect(await popup.locator("style").textContent()).toMatch(/@top-left\s*\{\s*content:\s*url\("data:image\/svg\+xml,/);
         await expect(popup.getByText(/No warrant was produced to the Respondent\./).first()).toBeVisible();
         const pdf = await popup.pdf({ format: "Letter", printBackground: false, path: info.outputPath(file) });
         expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");

@@ -6,6 +6,7 @@ import { buildParentReportView, type ParentFindingView, type ParentReportView } 
 import { escapeHtml } from "./reportSectionsHtml";
 import { STATUTE_ROOT_URL } from "./statuteReference";
 import { reportSectionPrintStyle } from "./reportSectionTheme";
+import { reportStampPrintStyles } from "./reportStamp";
 
 export const PARENT_REPORT_DISCLAIMER =
   "This document is generated for informational/educational purposes only. It does not constitute legal advice or representation. Please consult a lawyer licensed by the Law Society of Ontario, or contact Legal Aid Ontario, before relying on any conclusion in this report.";
@@ -142,7 +143,7 @@ export function renderParentReportHtml(report: Record<string, any>, options: Par
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${options.reportLabel} for ${title} - CYFSA Navigator</title>
-<style>${CSS}</style>
+<style>${CSS}${reportStampPrintStyles}</style>
 </head>
 <body>
 <h1>${esc(options.reportLabel)}: your document explained</h1>
