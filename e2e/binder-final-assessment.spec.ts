@@ -52,7 +52,8 @@ test("two Analyzer files reach the Binder and one cited Final Case Assessment, w
   await page.goto("/case-workspace");
   const binder = page.getByRole("region", { name: "Files saved in this browser" });
   const panel = page.getByRole("region", { name: "Case assessment" });
-  for (const filename of filenames) await expect(binder.getByText(filename, { exact: true })).toBeVisible();
+  const savedDocuments = binder.getByRole("navigation", { name: "Saved documents" });
+  for (const filename of filenames) await expect(savedDocuments.getByRole("button", { name: filename, exact: true })).toBeVisible();
   async function open() {
     await panel.getByRole("button", { name: "Case assessment from your documents" }).click();
     for (const filename of filenames) await expect(panel.getByRole("checkbox", { name: filename })).toBeChecked();
