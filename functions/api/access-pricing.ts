@@ -5,7 +5,7 @@
  * Returns verified tier prices, product descriptions, and feature entitlements.
  */
 
-import { FREE_TRIAL_LIMITS, FREE_TRIAL_MAX_BYTES, FREE_TRIAL_MAX_PAGES } from './_free-trial';
+import { FREE_DEMO_DOCUMENTS, FREE_FINAL_REPORTS, FREE_TRIAL_LIMITS, FREE_TRIAL_MAX_BYTES, FREE_TRIAL_MAX_PAGES } from './_free-trial';
 
 const DEFAULT_HEADERS = {
   'Cache-Control': 'public, max-age=3600',
@@ -139,9 +139,9 @@ export const onRequestGet = async (): Promise<Response> => {
           ],
           restrictions: [
             'No premium report download/export/print unless included in paid access',
-            `${FREE_TRIAL_LIMITS.quick} Free Quick Document Review and ${FREE_TRIAL_LIMITS.forensic} Free Forensic Deep Scan, once per verified email (no monthly renewal)`,
+            `${FREE_DEMO_DOCUMENTS} free demonstration document per verified email, lifetime: ${FREE_TRIAL_LIMITS.quick} Quick Document Review and ${FREE_TRIAL_LIMITS.forensic} Forensic Deep Scan of that same document, plus ${FREE_FINAL_REPORTS} single-document Final Report of it in the Case Workspace; additional documents require a paid plan`,
             `Free documents: up to ${FREE_TRIAL_MAX_PAGES} pages and ${FREE_TRIAL_MAX_BYTES / (1024 * 1024)} MB`,
-            'Audio transcription and Final Case Assessment require a paid plan',
+            'Audio transcription and a Final Case Assessment of several documents require a paid plan',
           ],
         },
       },

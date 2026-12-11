@@ -111,6 +111,8 @@ export class E2EBackend {
   /** Scripted faults: the next N sync writes or analyses fail with a transient error. */
   faults = { sync: 0, analyze: 0 };
   ledger: { reserved: string[]; finalized: string[]; released: string[] } = { reserved: [], finalized: [], released: [] };
+  /** Free-usage rows by key, as free_reserve_scan keeps them: one row per (key, request). */
+  free = new Map<string, Map<string, { status: "reserved" | "consumed"; id: string }>>();
   private seq = 0;
 
   constructor() { this.reset(); }
@@ -138,6 +140,35 @@ export class E2EBackend {
     this.deepCalls = 0;
     this.faults = { sync: 0, analyze: 0 };
     this.ledger = { reserved: [], finalized: [], released: [] };
+    this.free = new Map();
+  }
+
+  /** Test helper: the free rows recorded under one key (a demonstration document, or a free Final Report). */
+  freeBook(key: string) {
+    if (!this.free.has(key)) this.free.set(key, new Map());
+    return this.free.get(key)!;
+  }
+
+  private freeRpc(name: string, a: Record<string, any>) {
+    const book = this.freeBook(String(a.p_uid));
+    const entry = book.get(String(a.p_request));
+    if (name === "free_reserve_scan") {
+      if (entry) return { status: entry.status === "consumed" ? "consumed" : "joined", reservation_id: null };
+      if (book.size >= Number(a.p_limit)) return { status: "limit", reservation_id: null };
+      const id = `free_res_${a.p_uid}_${randomUUID().replace(/-/g, "")}`;
+      book.set(String(a.p_request), { status: "reserved", id });
+      return { status: "reserved", reservation_id: id, used: book.size };
+    }
+    if (name === "free_finalize_scan") {
+      if (!entry) return { status: "missing" };
+      entry.status = "consumed";
+      return { status: "consumed" };
+    }
+    if (name === "free_release_scan" && entry?.status === "reserved" && entry.id === a.p_reservation_id) {
+      book.delete(String(a.p_request));
+      return { status: "released" };
+    }
+    return { status: "noop" };
   }
 
   /** Test helper: seed failed rows for the owner's account, as earlier attempts would have left them. */
@@ -279,6 +310,7 @@ export class E2EBackend {
     if (name === "paid_reserve_credit") { const id = `res-${++this.seq}`; this.ledger.reserved.push(id); return { status: "reserved", reservation_id: id }; }
     if (name === "paid_finalize_credit") { this.ledger.finalized.push(String(args.p_request)); return { status: "consumed" }; }
     if (name === "paid_release_credit") { this.ledger.released.push(String(args.p_request)); return { status: "released" }; }
+    if (name.startsWith("free_")) return this.freeRpc(name, args);
     throw new Error("unexpected rpc " + name);
   };
 

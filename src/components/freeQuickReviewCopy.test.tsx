@@ -20,16 +20,16 @@ describe("free-trial wording matches the server policy", () => {
   it("the CYFSA Guide states the one-time Quick + Forensic offer and nothing about 3 free reviews", () => {
     const { container } = render(<CYFSAGuideTab />);
     const text = container.textContent ?? "";
-    expect(text).toContain("1 Free Quick Review and 1 Free Forensic Deep Scan, then upgrade");
-    expect(text).toContain("1 free Quick Document Review and 1 free Forensic Deep Scan");
+    expect(text).toContain("1 free demonstration document (Quick Review, Forensic Deep Scan and Final Report), then upgrade");
+    expect(text).toContain("1 free demonstration document: a Quick Document Review, a Forensic Deep Scan and a single-document Final Report of that same document");
     expect(text).not.toMatch(/3 free quick/i);
   });
 
   it("/api/access-pricing lists the server's free allowance and the paid-only features", async () => {
     const text = JSON.stringify(await (await accessPricing()).json());
-    expect(text).toContain("1 Free Quick Document Review and 1 Free Forensic Deep Scan, once per verified email");
+    expect(text).toContain("1 free demonstration document per verified email, lifetime: 1 Quick Document Review and 1 Forensic Deep Scan of that same document, plus 1 single-document Final Report of it in the Case Workspace");
     expect(text).toContain("up to 30 pages and 10 MB");
-    expect(text).toContain("Audio transcription and Final Case Assessment require a paid plan");
+    expect(text).toContain("Audio transcription and a Final Case Assessment of several documents require a paid plan");
     expect(text).not.toMatch(/3 Free Quick/i);
   });
 });

@@ -1,3 +1,4 @@
+import { withDemoDocument } from './testSupport/freeDemoDocument';
 import { describe, expect, it, vi } from 'vitest';
 import { SPEND_CAPS_OFF, freeIdentity, withFreeUsage } from './helpers/freeTrialTestEnv';
 
@@ -67,7 +68,7 @@ describe('/api/analyze refuses before reserving credit, calling the AI or writin
       method: 'POST',
       headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json', 'X-Analysis-Id': ID, Accept: 'application/json', 'x-test-uid': uid },
       body: JSON.stringify({ documentText: 'Synthetic CAS file note. '.repeat(40), mode: 'fast', stream: false }),
-    }), env, { rpc, fetcher, generate } as never);
+    }), env, { rpc: withDemoDocument(rpc), fetcher, generate } as never);
     const writes = fetcher.mock.calls.filter(([url, init]) => String(url).includes('/storage/v1/object/') && !String(url).includes('/authenticated/') && (init as RequestInit | undefined)?.method === 'POST');
     return { status: response.status, body: await response.json(), rpc, generate, writes };
   }
@@ -162,7 +163,7 @@ describe('create-once claim of the direct-path job record (T-20 / review finding
       method: 'POST',
       headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json', 'X-Analysis-Id': ID, Accept: 'application/json', 'x-test-uid': 'user_a' },
       body: JSON.stringify({ documentText: 'Synthetic CAS file note. '.repeat(40), mode: 'fast', stream: false }),
-    }), env, { rpc, fetcher, generate } as never);
+    }), env, { rpc: withDemoDocument(rpc), fetcher, generate } as never);
     expect(response.status).toBe(409);
     expect((await response.json()).code).toBe('ANALYSIS_ID_CONFLICT');
     expect(rpc).not.toHaveBeenCalled();
@@ -192,7 +193,7 @@ describe('queued producer claims the report object too (re-review residual 2)', 
       method: 'POST',
       headers: { Authorization: 'Bearer t', 'Content-Type': 'application/json', 'X-Analysis-Id': ID, Accept: 'application/json', 'x-test-uid': 'user_a' },
       body: JSON.stringify({ documentText: 'Synthetic CAS file note. '.repeat(40), mode: 'fast', stream: false }),
-    }), { ...env, QUEUE_QUICK_ANALYSIS: 'true', ANALYZER_JOBS_QUEUE: { send } } as never, { rpc, fetcher } as never);
+    }), { ...env, QUEUE_QUICK_ANALYSIS: 'true', ANALYZER_JOBS_QUEUE: { send } } as never, { rpc: withDemoDocument(rpc), fetcher } as never);
     expect(response.status).toBe(409);
     expect((await response.json()).code).toBe('ANALYSIS_ID_CONFLICT');
     expect(send).not.toHaveBeenCalled();

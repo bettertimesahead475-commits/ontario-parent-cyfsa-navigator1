@@ -1,6 +1,7 @@
 /**
- * Free-trial entitlements (owner policy 2026-11-27): every eligible verified account gets ONE free Quick Document
- * Review and ONE free Forensic Deep Scan, lifetime, never replenished. Final Case Assessment and audio transcription
+ * Free-trial entitlements (owner policy 2026-11-27, narrowed by owner directive #272 on 2026-12-10): every eligible
+ * verified account gets ONE free Quick Document Review and ONE free Forensic Deep Scan, lifetime, never replenished,
+ * both of the same single demonstration document (`fdd:<h>` below). Final Case Assessment and audio transcription
  * are paid only. Engineering record: engineering/FREE_TRIAL_POLICY_20261127.md.
  *
  * Enforcement reuses the live, qualified free_reserve_scan / free_finalize_scan / free_release_scan functions
@@ -10,6 +11,7 @@
  *   (not the uid) means deleting and re-creating an account, or a Gmail dot/+tag alias, never gets a second trial.
  * - the legacy uid counter: an account that started under the earlier 3-free-Quick-Reviews offer keeps what it was
  *   granted (3 minus what it used), reserved on that same counter.
+ * - `fdd:<h>`: the demonstration document; its one reservation's request id is `doc_<canonical document id>`.
  * - `fox:<h>`: lifetime OCR extractions for an account without a paid session (OCR is only for entitled processing).
  * - `fip:<h>:<yyyymmdd>` / `fim:<h>:<yyyymm>`: trials started per client IP per day / month (abuse detection).
  * - `plat:<lane>:<yyyymmdd>`: platform-wide daily caps checked before any provider call (lanes: paid, fq, ff, ocr).
@@ -47,6 +49,15 @@ export const FREE_TRIAL_MAX_ATTEMPTS = 3;
 export function freeAttemptKey(reservationId: string | null | undefined, uid: string): string {
   return `fat:${freeCounterKey(reservationId, uid)}`;
 }
+
+/**
+ * Free demonstration document (owner directive #272, 2026-12-10): the free Quick Review and the free Forensic Deep Scan
+ * cover ONE document per verified email, lifetime. The binding is the free_usage counter `fdd:<h>` (limit 1) whose
+ * reservation request id is the canonical document id, so the existing reserve function decides it atomically:
+ * reserved (first document; finalized at once), joined/consumed (the same document again), limit (another document).
+ * Accounts on the earlier 3-Quick offer keep those Quick Reviews on any document.
+ */
+export const FREE_DEMO_DOCUMENTS = 1;
 
 export interface FreeTrialEnv extends SupabaseTargetEnv {
   STAGING_SUPABASE_URL?: string;
@@ -108,6 +119,15 @@ export function normalizeEmail(email: string | null | undefined): string | null 
 }
 
 export const freeTrialKey = async (kind: FreeTrialKind, normalizedEmail: string) => `${kind === 'quick' ? 'fq' : 'ff'}:${await hex(normalizedEmail, 40)}`;
+export const freeDemoKey = async (normalizedEmail: string) => `fdd:${await hex(normalizedEmail, 40)}`;
+/** The one free single-document Final Report of the demonstration document. */
+export const FREE_FINAL_REPORTS = 1;
+export const freeFinalReportKey = async (normalizedEmail: string) => `ffr:${await hex(normalizedEmail, 40)}`;
+/** Same id for the same document however it was extracted: case, spacing, punctuation and Unicode form are ignored. */
+export async function canonicalDocumentId(text: string): Promise<string> {
+  const letters = text.replace(/\[Page \d+\]/gi, ' ').normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
+  return hex(letters || text.trim(), 64);
+}
 export const freeOcrKey = async (normalizedEmail: string) => `fox:${await hex(normalizedEmail, 40)}`;
 const utcDay = (now: Date) => now.toISOString().slice(0, 10).replace(/-/g, '');
 export const ipDayKey = async (ip: string, now: Date) => `fip:${await hex(ip, 32)}:${utcDay(now)}`;
@@ -214,7 +234,7 @@ export async function readFreeTrialBalance(env: FreeTrialEnv, uid: string, email
 
 export type FreeTrialReservation =
   | { status: 'reserved'; reservationId: string }
-  | { status: 'joined' | 'consumed' | 'limit' | 'email_unverified' | 'captcha_failed' | 'ip_limit' | 'attempt_limit' | 'paused' | 'unavailable' };
+  | { status: 'joined' | 'consumed' | 'limit' | 'other_document' | 'email_unverified' | 'captcha_failed' | 'ip_limit' | 'attempt_limit' | 'paused' | 'unavailable' };
 
 export interface FreeTrialRequest {
   kind: FreeTrialKind;
@@ -224,10 +244,27 @@ export interface FreeTrialRequest {
   ip: string | null;
   captchaToken: string | null;
   requestId: string;
+  /** canonicalDocumentId of the text to analyse. Required for every entitlement bound to the demonstration document. */
+  documentId: string | null;
   rpc: CreditRpc;
   env: FreeTrialEnv;
   fetcher?: typeof fetch;
   now?: Date;
+}
+
+/** Binds the account's demonstration document, or says it is already bound to this one ('same') or another ('other'). */
+async function bindFreeDemoDocument(key: string, documentId: string, rpc: CreditRpc): Promise<'same' | 'other' | 'unavailable'> {
+  if (!/^[0-9a-f]{64}$/.test(documentId)) return 'unavailable';
+  const requestId = `doc_${documentId}`;
+  const r = await reserveFreeScan(key, requestId, rpc, FREE_DEMO_DOCUMENTS).catch(() => ({ status: 'unavailable' } as { status: string; reservation_id?: string | null }));
+  if (r.status === 'consumed') return 'same';
+  if (r.status === 'limit') return 'other';
+  // 'joined': another request holds a temporary reservation that may yet be released, so this one is not bound.
+  if (r.status !== 'reserved') return 'unavailable';
+  const settled = await finalizeFreeScan(key, requestId, rpc).catch(() => ({ status: 'unavailable' }));
+  if (settled.status === 'consumed') return 'same';
+  if (r.reservation_id) await releaseFreeScan(key, requestId, r.reservation_id, rpc).catch(() => undefined);
+  return 'unavailable';
 }
 
 /**
@@ -263,34 +300,102 @@ export async function reserveFreeTrial(req: FreeTrialRequest): Promise<FreeTrial
     return { status } as FreeTrialReservation;
   };
 
+  // One demonstration document: the legacy 3-Quick allowance (keyed on the uid) is the only entitlement not bound to it.
+  // It is checked first but bound only after the CAPTCHA and spend caps pass, so a refused run does not choose it.
+  const demoBound = key !== req.uid;
+  const demoKey = await freeDemoKey(email);
+  if (demoBound) {
+    if (!req.documentId) return refuse('unavailable');
+    const state = await demoDocumentState(demoKey, req.documentId, rpc);
+    if (state === 'other') return refuse('other_document');
+    if (state === 'unavailable') return refuse('unavailable');
+  }
+
   if (captchaRequired(env)) {
     const secret = normalizeApiKey(env.TURNSTILE_SECRET_KEY);
     if (!secret) return refuse('unavailable');
     if (!(await verifyTurnstile(secret, req.captchaToken, req.ip, fetcher))) return refuse('captcha_failed');
   }
+  const capped = await takeFreeRunCaps(req, key, req.kind === 'quick' ? 'fq' : 'ff', fetcher, now);
+  if (capped) return refuse(capped);
+  if (demoBound) {
+    const bound = await bindFreeDemoDocument(demoKey, req.documentId!, rpc);
+    if (bound !== 'same') return refuse(bound === 'other' ? 'other_document' : 'unavailable');
+  }
+  return { status: 'reserved', reservationId };
+}
 
+/** The spend caps every free run takes after its entitlement: paid priority, platform, IP, then attempts. Null when all pass. */
+async function takeFreeRunCaps(
+  req: { env: FreeTrialEnv; rpc: CreditRpc; requestId: string; ip: string | null },
+  key: string, lane: 'fq' | 'ff', fetcher: typeof fetch, now: Date,
+): Promise<'paused' | 'ip_limit' | 'attempt_limit' | 'unavailable' | null> {
+  const { env, rpc, requestId } = req;
   // Paid priority: free trials pause once paid volume today reaches the threshold.
   const pauseAt = spendLimit(env, 'FREE_TRIAL_PAUSE_AT_PAID_DAILY');
   if (Number.isFinite(pauseAt)) {
     const paidToday = await readCounter(env, platformDailyKey('paid', now), fetcher);
-    if (paidToday === null) return refuse('unavailable');
-    if (paidToday >= pauseAt) return refuse('paused');
+    if (paidToday === null) return 'unavailable';
+    if (paidToday >= pauseAt) return 'paused';
   }
-  const lane = req.kind === 'quick' ? 'fq' : 'ff';
-  const platform = await takeCapUnit(platformDailyKey(lane, now), requestId, spendLimit(env, req.kind === 'quick' ? 'FREE_QUICK_PLATFORM_DAILY_LIMIT' : 'FREE_FORENSIC_PLATFORM_DAILY_LIMIT'), rpc);
-  if (platform !== 'ok') return refuse(platform === 'limit' ? 'paused' : 'unavailable');
+  const platform = await takeCapUnit(platformDailyKey(lane, now), requestId, spendLimit(env, lane === 'fq' ? 'FREE_QUICK_PLATFORM_DAILY_LIMIT' : 'FREE_FORENSIC_PLATFORM_DAILY_LIMIT'), rpc);
+  if (platform !== 'ok') return platform === 'limit' ? 'paused' : 'unavailable';
   if (req.ip) {
     for (const [capKey, name] of [[await ipDayKey(req.ip, now), 'FREE_TRIAL_IP_DAILY_LIMIT'], [await ipMonthKey(req.ip, now), 'FREE_TRIAL_IP_MONTHLY_LIMIT']] as const) {
       const unit = await takeCapUnit(capKey, requestId, spendLimit(env, name), rpc);
-      if (unit !== 'ok') return refuse(unit === 'limit' ? 'ip_limit' : 'unavailable');
+      if (unit !== 'ok') return unit === 'limit' ? 'ip_limit' : 'unavailable';
     }
   }
   // Last, so a refusal above spends no run. Every fresh reservation is a new provider run, including a released
   // request id sent again, so the unit id is unique per reservation; a request still running joined above instead.
   const runId = `${requestId.slice(0, 80)}_run_${crypto.randomUUID().replace(/-/g, '')}`;
   const attempts = await takeCapUnit(`fat:${key}`, runId, spendLimit(env, 'FREE_TRIAL_MAX_ATTEMPTS'), rpc);
-  if (attempts !== 'ok') return refuse(attempts === 'limit' ? 'attempt_limit' : 'unavailable');
-  return { status: 'reserved', reservationId };
+  if (attempts !== 'ok') return attempts === 'limit' ? 'attempt_limit' : 'unavailable';
+  return null;
+}
+
+/** Whether the email's demonstration document is this one, another one, or not chosen yet. Never binds it. */
+async function demoDocumentState(key: string, documentId: string, rpc: CreditRpc): Promise<'same' | 'other' | 'unbound' | 'unavailable'> {
+  if (!/^[0-9a-f]{64}$/.test(documentId)) return 'unavailable';
+  const requestId = `doc_${documentId}`;
+  const r = await reserveFreeScan(key, requestId, rpc, FREE_DEMO_DOCUMENTS).catch(() => ({ status: 'unavailable' } as { status: string; reservation_id?: string | null }));
+  if (r.status === 'consumed') return 'same';
+  if (r.status === 'limit') return 'other';
+  if (r.status === 'reserved' && r.reservation_id) {
+    const released = await releaseFreeScan(key, requestId, r.reservation_id, rpc).catch(() => ({ status: 'unavailable' }));
+    return released.status === 'released' ? 'unbound' : 'unavailable';
+  }
+  return 'unavailable';
+}
+
+export type FreeFinalReportReservation =
+  | { status: 'reserved'; reservationId: string }
+  | { status: 'joined' | 'consumed' | 'limit' | 'other_document' | 'demo_not_started' | 'email_unverified' | 'ip_limit' | 'attempt_limit' | 'paused' | 'unavailable' };
+
+/**
+ * Reserves the one free single-document Final Report. It is only for the email's demonstration document, which a free
+ * Quick Review or Forensic Deep Scan (with its CAPTCHA) must already have chosen; this never chooses it. Fails closed.
+ */
+export async function reserveFreeFinalReport(req: {
+  uid: string; email: string | null; emailVerified: boolean; ip: string | null; requestId: string;
+  documentId: string; rpc: CreditRpc; env: FreeTrialEnv; fetcher?: typeof fetch; now?: Date;
+}): Promise<FreeFinalReportReservation> {
+  const { rpc, requestId } = req;
+  const email = req.emailVerified ? normalizeEmail(req.email) : null;
+  if (!email) return { status: 'email_unverified' };
+  const key = await freeFinalReportKey(email);
+  const r = await reserveFreeScan(key, requestId, rpc, FREE_FINAL_REPORTS).catch(() => ({ status: 'unavailable' } as { status: string; reservation_id?: string | null }));
+  if (r.status === 'limit' || r.status === 'joined' || r.status === 'consumed') return { status: r.status };
+  if (r.status !== 'reserved' || !r.reservation_id) return { status: 'unavailable' };
+  const reservationId = r.reservation_id;
+  const refuse = async (status: Exclude<FreeFinalReportReservation['status'], 'reserved'>): Promise<FreeFinalReportReservation> => {
+    await releaseFreeScan(key, requestId, reservationId, rpc).catch(() => undefined);
+    return { status } as FreeFinalReportReservation;
+  };
+  const demo = await demoDocumentState(await freeDemoKey(email), req.documentId, rpc);
+  if (demo !== 'same') return refuse(demo === 'other' ? 'other_document' : demo === 'unbound' ? 'demo_not_started' : 'unavailable');
+  const capped = await takeFreeRunCaps(req, key, 'ff', req.fetcher ?? fetch, req.now ?? new Date());
+  return capped ? refuse(capped) : { status: 'reserved', reservationId };
 }
 
 /** analyses_used for one counter row, 0 when the row does not exist yet, null when it cannot be read. */

@@ -1,3 +1,4 @@
+import { reportStampPrintStyles } from "../reportStamp";
 /**
  * Labels and the downloadable HTML for a case assessment. Pure: no network, no DOM.
  * The HTML is a standalone page; the parent can print it to PDF from their browser.
@@ -113,7 +114,7 @@ pre { white-space: pre-wrap; background: #f6f7f9; padding: 8px; }
 blockquote { border-left: 3px solid #999; margin: 8px 0; padding-left: 8px; }
 .point { margin-bottom: 1rem; }
 footer { margin-top: 2rem; font-size: 0.9rem; }
-</style>
+${reportStampPrintStyles}</style>
 </head>
 <body>
 ${content}

@@ -430,11 +430,11 @@ export default function CYFSAGuideTab() {
               <UploadCloud className="w-4 h-4 shrink-0" />
             </div>
             <h4 className="font-display font-bold text-slate-900 text-sm md:text-base tracking-tight">
-              1 Free Quick Review and 1 Free Forensic Deep Scan, then upgrade
+              1 free demonstration document (Quick Review, Forensic Deep Scan and Final Report), then upgrade
             </h4>
           </div>
           <p className="text-slate-600 text-xs md:text-sm leading-relaxed">
-            Ready to audit your casework paperwork? Each account with a verified email gets <span className="font-extrabold text-brand-900">1 free Quick Document Review and 1 free Forensic Deep Scan</span>, once, in our **Document Analyzer** tab for statutory cross-referencing and parent-focused strategy mapping (up to 30 pages and 10 MB per document). After that, purchase a plan to analyze more documents; your completed reports stay viewable.
+            Ready to audit your casework paperwork? Each account with a verified email gets <span className="font-extrabold text-brand-900">1 free demonstration document: a Quick Document Review, a Forensic Deep Scan and a single-document Final Report of that same document</span>, once, in our **Document Analyzer** tab for statutory cross-referencing and parent-focused strategy mapping (up to 30 pages and 10 MB per document). After that, purchase a plan to analyze more documents; your completed reports stay viewable.
           </p>
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 font-medium">
             <span className="flex items-center gap-1.5 text-emerald-700 font-semibold">

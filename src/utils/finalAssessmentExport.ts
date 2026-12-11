@@ -1,3 +1,4 @@
+import { reportStampPrintStyles } from "./reportStamp";
 import { escapeHtml } from "./reportSectionsHtml";
 import { printDocumentStyles } from "./caseBriefExport";
 import { REDACTED_COPY_NOTICE, redactForExport } from "../../shared/exportRedaction";
@@ -157,7 +158,7 @@ function renderHtml(report: AssessmentReport, options: FinalAssessmentExportOpti
 <head>
 <meta charset="utf-8" />
 <title>Final Case Assessment — ${escapeHtml(title)} — CYFSA Navigator</title>
-<style>${printDocumentStyles("CYFSA Navigator — Final Case Assessment")}${EXTRA_STYLES}</style>
+<style>${printDocumentStyles("CYFSA Navigator — Final Case Assessment")}${EXTRA_STYLES}${reportStampPrintStyles}</style>
 </head>
 <body>
 <div class="screen-bar"><button type="button" data-print-button>Print / Save as PDF</button></div>

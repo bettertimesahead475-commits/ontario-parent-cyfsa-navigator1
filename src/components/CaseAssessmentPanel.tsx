@@ -2,6 +2,7 @@ import React, { Fragment, useEffect, useState, useSyncExternalStore } from "reac
 import { onAuthStateChanged } from "firebase/auth";
 import { auth } from "../utils/firebase";
 import { listBrowserWorkspaceDocuments, LOCAL_WORKSPACE_EVENT, type LocalWorkspaceRecord } from "../utils/caseWorkspace/localWorkspace";
+import { ATTACHABLE_TEXT, attachBinderText, missingSources, uniqueBinderSources, type MissingSource } from "../utils/caseWorkspace/binderSources";
 import { BINDER_LIMIT_CHARS, BINDER_LIMIT_FILES, BINDER_RECOVERY_HEADER } from "../../shared/browserAssessmentLimits";
 import { apiFetch } from "../utils/api";
 import {
@@ -31,7 +32,7 @@ function CaseAssessment({ matterId, browserBinder, owner }: { matterId: string; 
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [records, setRecords] = useState<LocalWorkspaceRecord[]>([]);
-  const [skipped, setSkipped] = useState<string[]>([]);
+  const [missing, setMissing] = useState<MissingSource[]>([]);
   const [selection, setSelection] = useState<string[] | null>(null);
   useEffect(() => {
     if (!browserBinder || !owner || !open) return;
@@ -43,7 +44,7 @@ function CaseAssessment({ matterId, browserBinder, owner }: { matterId: string; 
         if (cancelled || attempt !== generation || owner !== getOwner()) return;
         const filed = result.filter(record => record.caseId === matterId);
         setRecords(filed.filter(record => record.extractedText.trim()));
-        setSkipped(filed.filter(record => !record.extractedText.trim()).map(record => record.filename));
+        setMissing(missingSources(filed));
       }).catch(() => {
         if (!cancelled && attempt === generation) { setRecords([]); setError("This browser could not open the Binder files."); }
       });
@@ -53,7 +54,8 @@ function CaseAssessment({ matterId, browserBinder, owner }: { matterId: string; 
     return () => { cancelled = true; window.removeEventListener(LOCAL_WORKSPACE_EVENT, read); };
   }, [browserBinder, matterId, open, owner]);
 
-  const selected = records.filter(record => selection === null || selection.includes(record.key));
+  const chosen = records.filter(record => selection === null || selection.includes(record.key));
+  const { include: selected, duplicates } = uniqueBinderSources(chosen);
   const overLimit = selected.length > BINDER_LIMIT_FILES ||
     selected.reduce((sum, record) => sum + record.extractedText.length, 0) > BINDER_LIMIT_CHARS;
   const noSelection = browserBinder && (!owner || !selected.length || overLimit);
@@ -187,14 +189,33 @@ function CaseAssessment({ matterId, browserBinder, owner }: { matterId: string; 
             <legend className="font-semibold">Binder files to include</legend>
             {!records.length && <p>No readable Binder files for this case. Run text extraction in the Analyzer or move unfiled documents into this case.</p>}
             {records.map(record => <label key={record.key} className="flex gap-2">
-              <input type="checkbox" checked={selected.includes(record)} onChange={event => {
-                const keys = selected.map(file => file.key);
+              <input type="checkbox" checked={chosen.includes(record)} onChange={event => {
+                const keys = chosen.map(file => file.key);
                 setSelection(event.target.checked ? [...keys, record.key] : keys.filter(key => key !== record.key));
               }} />
               <span>{record.filename}</span>
             </label>)}
           </fieldset>
-          {!!skipped.length && <p className="text-sm">Not included (no readable text): {skipped.join(", ")}.</p>}
+          {missing.map(({ record, analysed }) => <div key={record.key} className="text-sm space-y-1" data-testid="missing-source">
+            <p>
+              {analysed
+                ? <>“{record.filename}” has a saved analysis, but the report also needs its text, which this browser doesn’t have.</>
+                : <>“{record.filename}” has no readable text in this browser.</>}
+              {" "}Attach a text copy of {record.filename} to include it. {analysed ? "Its saved analysis is kept and isn’t run again. " : ""}Nothing is sent or charged until you confirm a report.
+            </p>
+            <label className="block">
+              <span className="font-semibold">Attach text for {record.filename}</span>{" "}
+              <input type="file" accept={ATTACHABLE_TEXT} disabled={busy || confirming} onChange={event => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file) return;
+                setError("");
+                void attachBinderText(record, file).then(() => setNotice(`Text attached to ${record.filename}. It stays in this browser.`),
+                  e => setError(e instanceof Error ? e.message : "The text could not be attached. Nothing was sent or charged."));
+              }} />
+            </label>
+          </div>)}
+          {!!duplicates.length && <p className="text-sm">Included once (same text): {duplicates.map(d => `${d.filename} matches ${d.sameAs}`).join("; ")}.</p>}
           {overLimit && <p className="text-sm">Select fewer files. One assessment can use up to {BINDER_LIMIT_FILES} files and {BINDER_LIMIT_CHARS.toLocaleString()} characters.</p>}
         </>}
         <p className="text-sm">{ASSESSMENT_DISCLAIMER}</p>
@@ -206,7 +227,7 @@ function CaseAssessment({ matterId, browserBinder, owner }: { matterId: string; 
         ) : (
           <div className="space-y-2 rounded border p-3">
             <p className="text-sm">
-              This uses one assessment credit from your Pro allowance. Reopening a saved assessment and retrying a failed one add no charge.
+              This uses one assessment credit from your Pro allowance. Without a plan, it uses your free Final Report, which covers your one demonstration document only. Reopening a saved assessment and retrying a failed one add no charge.
             </p>
             {browserBinder && <p className="text-sm">
               Confirming sends the names and extracted text of the {selected.length} selected files for AI processing.
