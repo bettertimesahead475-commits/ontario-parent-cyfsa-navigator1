@@ -38,8 +38,19 @@ test("Navigator reads the Analyzer's case and saved reports, remembers correctio
 
   // The fake's PostgREST subset, plus the one embedded join the case provider uses (matter -> owner account uid).
   const base = (backend as unknown as { fetcher(i: unknown, n?: RequestInit): Promise<Response> });
+  const outboundHosts = new Set<string>();
+  const PAID_PROVIDER = /(^|\.)(anthropic\.com|openai\.com|generativelanguage\.googleapis\.com|aiplatform\.googleapis\.com|x\.ai)$/;
+  const providerRequests: string[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const host = new URL(input instanceof Request ? input.url : String(input)).host;
+    if (PAID_PROVIDER.test(host)) { providerRequests.push(host); throw new Error("paid model provider called from a mocked test"); }
+    return realFetch(input, init);
+  }) as typeof fetch;
   const fetcher = (async (input: unknown, init?: RequestInit) => {
     const url = new URL(String(input));
+    outboundHosts.add(url.host);
+    if (PAID_PROVIDER.test(url.host)) providerRequests.push(url.host);
     if (url.pathname.endsWith("/navigator_matters") && (url.searchParams.get("select") ?? "").includes("accounts!inner")) {
       const uid = url.searchParams.get("accounts.firebase_uid")?.replace(/^eq\./, "");
       const id = url.searchParams.get("id")?.replace(/^eq\./, "");
@@ -107,6 +118,8 @@ test("Navigator reads the Analyzer's case and saved reports, remembers correctio
   }
 
   // The parent's browser already holds two analyzed documents for their case, and one for a different case.
+  const browserProviderRequests: string[] = [];
+  page.on("request", (r) => { const host = new URL(r.url()).host; if (PAID_PROVIDER.test(host)) browserProviderRequests.push(host); });
   await intercept(page);
   await page.goto("/case-workspace");
   await expect.poll(() => page.evaluate((uid) => localStorage.getItem("CYFSA_LOCAL_CASE_SELECTED_" + uid), E2E_UID)).toBe(E2E_MATTER);
@@ -161,9 +174,15 @@ test("Navigator reads the Analyzer's case and saved reports, remembers correctio
   expect(conflictPrompt).toContain('Saved analysis of "Worker affidavit.txt": Missed visit [allegation]');
   expect(conflictPrompt).toContain("No warrant was produced");
   expect(conflictPrompt).not.toContain("OUTSIDE CURRENT CASE");
+  const documentBlock = (name: string) => conflictPrompt.split(`[Document: ${name}]`)[1]?.split("[Document: ")[0] ?? "";
+  expect(documentBlock("Worker affidavit.txt")).toContain(AFFIDAVIT);
+  expect(documentBlock("Worker affidavit.txt")).not.toContain(VISIT_LOG);
+  expect(documentBlock("Visit log.txt")).toContain(VISIT_LOG);
+  expect(documentBlock("Visit log.txt")).not.toContain(AFFIDAVIT);
   expect(calls.at(-1)!.system).toContain("say which document says what");
   expect(calls.at(-1)!.system).toMatch(/practical next steps/);
   expect(chatBodies.at(-1)).toMatchObject({ case_id: E2E_MATTER, case_documents: [{ name: "Worker affidavit.txt" }, { name: "Visit log.txt" }] });
+  await expect(page.getByText("The worker's affidavit says you missed it. The visit log says you were there.").last()).toBeVisible();
   await expect(page.getByText("Next step: ask the society for a copy of the full visit log")).toBeVisible();
 
   // 3. Verified Ontario legislation: the citation survives verification and links to the official text.
@@ -197,6 +216,12 @@ test("Navigator reads the Analyzer's case and saved reports, remembers correctio
   // 5. No analysis was run and no credit moved.
   expect(JSON.stringify(backend.ledger)).toBe(ledgerBefore);
   expect([backend.analyzeCalls, backend.deepCalls, backend.modelCalls]).toEqual([0, 0, 0]);
+  // Zero paid model calls: the scripted model answered every turn and nothing reached a provider from either side.
+  expect(calls.length).toBeGreaterThan(0);
+  expect(providerRequests).toEqual([]);
+  expect(browserProviderRequests).toEqual([]);
+  expect([...outboundHosts]).toEqual(["e2e-db.test"]);
+  globalThis.fetch = realFetch;
   expect(backend.tables.chatbot_messages.every((m) => m.user_id === E2E_UID)).toBe(true);
 
   // 6. Another device, same account: the conversation reopens with its case.
