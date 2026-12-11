@@ -1,4 +1,4 @@
-import { reportStampPrintStyles } from "./reportStamp";
+import { reportStampImage } from "./reportStamp";
 /**
  * Lawyer Case Brief export (print-to-PDF HTML and formatted plain text), built only from a saved analysis.
  * Nothing here calls the analyzer, so downloading a brief never spends a credit.
@@ -116,7 +116,18 @@ thead th { background: #f1f5f9; } tr { break-inside: avoid; }
 .muted { color: #64748b; font-style: italic; }
 `;
 
-const STYLES = printDocumentStyles("CYFSA Navigator — Lawyer Case Brief");
+const STYLES = `${printDocumentStyles("CYFSA Navigator — Lawyer Case Brief")}
+.brief-shield { display: block; width: 1in; height: 1in; object-fit: contain; }
+/* The table header repeats the real image on each printed page. */
+.brief-pages > thead > tr > td, .brief-pages > tbody > tr > td { border: 0; padding: 0; }
+.brief-pages > tbody > tr { break-inside: auto; }
+.brief-pages > thead { display: table-header-group; break-inside: avoid; }
+@media print {
+  @page { margin-top: 0.2in; }
+  .brief-shield { margin-bottom: 0.2in; }
+  .cover { padding-top: 0; }
+}
+`;
 
 export function renderLawyerCaseBriefHtml(report: Loose, options: CaseBriefExportOptions = {}): string {
   const id = identification(report, options);
@@ -167,10 +178,13 @@ export function renderLawyerCaseBriefHtml(report: Loose, options: CaseBriefExpor
 <head>
 <meta charset="utf-8" />
 <title>Lawyer Case Brief — ${escapeHtml(id.title)} — CYFSA Navigator</title>
-<style>${STYLES}${reportStampPrintStyles}</style>
+<style>${STYLES}</style>
 </head>
 <body>
 <div class="screen-bar"><button type="button" data-print-button>Print / Save as PDF</button></div>
+<table class="brief-pages" role="presentation">
+<thead><tr><td><img class="brief-shield" src="${reportStampImage}" alt="CYFSA Navigator shield"></td></tr></thead>
+<tbody><tr><td>
 <section class="cover">
   <div class="brand">CYFSA Navigator</div>
   <h1>Lawyer Case Brief</h1>
@@ -187,6 +201,8 @@ ${renderContradictions(report)}
 ${renderList("Questions for Counsel", questions)}
 ${renderList("Items to Verify", verify)}
 ${renderList("Missing Information and Evidentiary Limitations", missing)}
+</td></tr></tbody>
+</table>
 </body>
 </html>`;
 }

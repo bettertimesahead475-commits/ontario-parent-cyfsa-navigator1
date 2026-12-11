@@ -39,6 +39,10 @@ describe("renderLawyerCaseBriefHtml", () => {
     expect(html).not.toContain("Court file number");
   });
 
+  it("embeds the shield in the printable document", () => {
+    expect(html).toMatch(/<img class="brief-shield" src="data:image\/jpeg;base64,[^"]+" alt="CYFSA Navigator shield">/);
+  });
+
   it("includes contents, page numbers, questions, contradictions and the notice", () => {
     expect(html).toContain("<h2>Contents</h2>");
     expect(html).toContain('counter(page) " of " counter(pages)');
