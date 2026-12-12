@@ -1,0 +1,63 @@
+name: Isolated Navigator traffic preview 286
+on:
+  push:
+    branches: [qa/traffic-analytics-286]
+permissions:
+  contents: read
+concurrency:
+  group: navigator-analytics-qa-286
+  cancel-in-progress: false
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: cloudflare-staging
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+      - name: Refuse non-analytics changes
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          test "$(git diff --name-only "$BASE_SHA" HEAD)" = ".github/workflows/traffic-qa-286.yml"
+          node -e 'if(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).projectId!=="cyfsa-navigator-e2e-20261108") process.exit(1);' <(printf '%s' "$VITE_STAGING_FIREBASE_CONFIG")
+        env:
+          BASE_SHA: a5a7e6bb14105085993579c4ddea032d36a00d42
+          VITE_STAGING_FIREBASE_CONFIG: '{"apiKey":"AIzaSyC0Hil5k1EpfjbUxchJELfDS1c3z0bmZgU","authDomain":"cyfsa-navigator-e2e-20261108.firebaseapp.com","projectId":"cyfsa-navigator-e2e-20261108","storageBucket":"cyfsa-navigator-e2e-20261108.firebasestorage.app","messagingSenderId":"972561735988","appId":"1:972561735988:web:6f3fdfd64f2906420c8561"}'
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Build opt-in QA frontend
+        env:
+          VITE_STAGING_FIREBASE_CONFIG: '{"apiKey":"AIzaSyC0Hil5k1EpfjbUxchJELfDS1c3z0bmZgU","authDomain":"cyfsa-navigator-e2e-20261108.firebaseapp.com","projectId":"cyfsa-navigator-e2e-20261108","storageBucket":"cyfsa-navigator-e2e-20261108.firebasestorage.app","messagingSenderId":"972561735988","appId":"1:972561735988:web:6f3fdfd64f2906420c8561"}'
+          VITE_TRAFFIC_ANALYTICS_ENABLED: 'true'
+          VITE_ANALYTICS_ENABLED: 'false'
+          VITE_LEGAL_CHAT_ENABLED: 'false'
+        run: |
+          npx --no-install vite build
+          node scripts/prerender.mjs
+          test -s dist/index.html
+      - name: Upload to the dedicated analytics preview branch only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          SOURCE_SHA: a5a7e6bb14105085993579c4ddea032d36a00d42
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo 'The staging deployment token is not configured.'; exit 1; }
+          test "$CLOUDFLARE_ACCOUNT_ID" = '6dea4d69ac820b3b1736b302971190df'
+          project='cyfsa-navigator-staging'
+          branch='analytics-qa-286'
+          printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN" |
+            curl -fsS --config - "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$project" |
+            jq -e --arg branch "$branch" '.success and (.result.name == "cyfsa-navigator-staging") and (.result.production_branch != $branch) and (.result.domains == ["cyfsa-navigator-staging.pages.dev"])' >/dev/null
+          npx --no-install wrangler pages deploy dist --project-name="$project" --branch="$branch" --commit-hash="$SOURCE_SHA" --commit-message="Analytics 286 isolated QA" --commit-dirty=false
+      - name: Check preview reachability and private admin guard
+        run: |
+          set -euo pipefail
+          site='https://analytics-qa-286.cyfsa-navigator-staging.pages.dev'
+          curl -fsS --retry 5 --retry-delay 4 "$site/" >/dev/null
+          test "$(curl -sS -o /dev/null -w '%{http_code}' "$site/api/admin/traffic-analytics")" = '401'
