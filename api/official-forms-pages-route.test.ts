@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { handleOfficialForms } from "../functions/api/official-forms/[[path]]";
 
@@ -80,5 +82,44 @@ describe("environment guard for the official-form route", () => {
     const seen: string[] = [];
     await handleOfficialForms(req("/api/official-forms"), { ...ENV, ...PROD, APP_ENVIRONMENT: "staging" }, { fetcher: fakeFetch([], seen) });
     expect(seen[0].startsWith(ENV.STAGING_SUPABASE_URL)).toBe(true);
+  });
+});
+
+describe("Cloudflare Workers redirect mode compatibility", () => {
+  it("uses redirect: 'manual' on official-forms upstream fetch and fails closed on 3xx redirects", async () => {
+    let seenRedirect: RequestRedirect | undefined;
+    const redirectFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenRedirect = init?.redirect;
+      return new Response(null, { status: 302, headers: { Location: "https://evil.example/steal" } });
+    }) as unknown as typeof fetch;
+
+    const res = await handleOfficialForms(req("/api/official-forms"), ENV, { fetcher: redirectFetch });
+    expect(seenRedirect).toBe("manual");
+    expect(res.status).toBe(503);
+  });
+
+  it("never uses Workers-unsupported redirect: 'error' in functions/api or workers", () => {
+    const root = process.cwd();
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      if (!fs.existsSync(dir)) return;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.isFile() && entry.name.endsWith(".ts")) {
+          const content = fs.readFileSync(full, "utf8");
+          const lines = content.split("\n");
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].replace(/\/\/.*$/, "");
+            if (/redirect\s*:\s*['"]error['"]/.test(line)) {
+              offenders.push(`${path.relative(root, full)}:${i + 1}`);
+            }
+          }
+        }
+      }
+    };
+    walk(path.join(root, "functions", "api"));
+    walk(path.join(root, "workers"));
+    expect(offenders).toEqual([]);
   });
 });

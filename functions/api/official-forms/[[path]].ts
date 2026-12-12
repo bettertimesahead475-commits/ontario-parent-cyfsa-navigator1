@@ -48,7 +48,8 @@ export async function handleOfficialForms(request: Request, env: OfficialFormsEn
       const res = await fetcher(endpoint.toString(), {
         method: 'GET',
         headers: { apikey: key!, Authorization: 'Bearer ' + key!, Accept: 'application/json' },
-        redirect: 'error',
+        // Workers reject redirect:'error'; manual never follows redirects and non-2xx fails closed below.
+        redirect: 'manual',
         signal: AbortSignal.timeout(8000)
       });
       if (!res.ok) throw new RegistryError(503, 'REGISTRY_UNAVAILABLE', 'The official form registry is not available right now.');

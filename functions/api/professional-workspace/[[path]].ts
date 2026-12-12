@@ -24,7 +24,7 @@ export async function handleProfessionalWorkspace(request: Request, env: Env, de
     async function query(table: string, filters: Record<string, string>, count = false) {
       const url = new URL('/rest/v1/' + table, databaseUrl);
       for (const [key, value] of Object.entries(filters)) url.searchParams.set(key, value);
-      const res = await fetcher(url.toString(), { method: count ? 'HEAD' : 'GET', headers: { ...headers, ...(count ? { Prefer: 'count=exact' } : {}) }, redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const res = await fetcher(url.toString(), { method: count ? 'HEAD' : 'GET', headers: { ...headers, ...(count ? { Prefer: 'count=exact' } : {}) }, redirect: 'manual', signal: AbortSignal.timeout(8000) });
       if (!res.ok) throw new WorkspaceError(503, 'REVIEW_DATABASE_UNAVAILABLE');
       if (count) {
         const total = Number(res.headers.get('Content-Range')?.split('/')[1]);
@@ -48,7 +48,7 @@ export async function handleProfessionalWorkspace(request: Request, env: Env, de
       // Read-only Lawyer Case Brief. Requires an accepted, unrevoked grant plus REVIEWER membership, checked on every
       // request by the shared reviewer gate. It never writes and never exports.
       const rest: RestCall = async (_method, pathWithQuery) => {
-        const res = await fetcher(new URL('/rest/v1/' + pathWithQuery, databaseUrl).toString(), { method: 'GET', headers, redirect: 'error', signal: AbortSignal.timeout(8000) });
+        const res = await fetcher(new URL('/rest/v1/' + pathWithQuery, databaseUrl).toString(), { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(8000) });
         if (!res.ok) throw new WorkspaceError(503, 'REVIEW_DATABASE_UNAVAILABLE');
         return res.json();
       };

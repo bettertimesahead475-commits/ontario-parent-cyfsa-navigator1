@@ -180,7 +180,8 @@ export async function consumeFreeToolUse(
     method: 'POST',
     headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
     body: JSON.stringify({ email, tool }),
-    redirect: 'error',
+    // Workers reject redirect:'error'; manual never follows redirects and non-2xx fails closed below.
+    redirect: 'manual',
     signal: AbortSignal.timeout(8000),
   });
   if (res.ok) return 'granted';
