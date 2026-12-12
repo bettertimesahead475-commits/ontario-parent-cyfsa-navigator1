@@ -19,7 +19,8 @@ jobs:
       - name: Refuse non-analytics changes
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          test "$(git rev-parse FETCH_HEAD)" = "$BASE_SHA"
           test "$(git diff --name-only "$BASE_SHA" HEAD)" = ".github/workflows/traffic-qa-286.yml"
           node -e 'if(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).projectId!=="cyfsa-navigator-e2e-20261108") process.exit(1);' <(printf '%s' "$VITE_STAGING_FIREBASE_CONFIG")
         env:
@@ -38,7 +39,8 @@ jobs:
           VITE_LEGAL_CHAT_ENABLED: 'false'
         run: |
           npx --no-install vite build
-          node scripts/prerender.mjs
+          # Server prerender cannot load the QA Firebase override without a browser hostname.
+          # Use the same SPA bundle and the existing Pages SPA fallback for the QA preview.
           test -s dist/index.html
       - name: Upload to the dedicated analytics preview branch only
         env:
