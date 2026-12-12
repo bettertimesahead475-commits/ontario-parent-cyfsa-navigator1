@@ -8,6 +8,7 @@ import { lazyWithReload as lazy } from "./utils/lazyWithReload";
 import { Link, Route, Switch, useLocation, Redirect } from "wouter";
 import { PUBLISHED_LEARN_ARTICLES } from "./data/learnArticles";
 import AnalyticsConsentBanner from "./components/AnalyticsConsentBanner";
+import PublicTrafficObserver from "./components/PublicTrafficObserver";
 import ParentJourney from "./components/ParentJourney";
 import { useGlobalResetListener } from "./hooks/useAppReset";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -185,6 +186,7 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col justify-between font-sans selection:bg-brand-100 selection:text-brand-900" id="root-viewport">
       <SeoMetadata />
+      <PublicTrafficObserver path={location} />
       
       {/* Top Professional Header Bar */}
       <header className="bg-white/90 backdrop-blur-md border-b border-slate-200/80 sticky top-0 z-50 no-print shadow-xs" id="app-header">
