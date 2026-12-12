@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { apiFetch } from "../../utils/api";
 import { setInternalAnalyticsExcluded } from "../../lib/analytics";
+import { trafficBuildEnabled } from "../../lib/trafficAnalytics";
+import TrafficPanel from "./TrafficPanel";
 
 type Section = "overview" | "analytics" | "payments" | "trust" | "customers" | "codes" | "jobs" | "audit";
 const SECTIONS: Array<[Section, string]> = [
@@ -256,7 +258,10 @@ export default function AdminConsole({ initialSection = "overview" }: { initialS
       <Card title="Packages">{rv?.byPlan ? <><ReportingWarnings warnings={rv.reporting?.warnings} /><Table head={["Package", "Approved", "Amount", "Pending"]} rows={rv.byPlan.map((r: any) => [r.plan, count(r.approved), money(r.approvedAmount), count(r.pending)])} /></> : <p className="text-sm">Loading…</p>}</Card>
     </div>}
 
-    {section === "analytics" && <AnalyticsPanel analytics={data.analytics} revenue={data.revenue} codes={data.codes} />}
+    {section === "analytics" && <>
+      {trafficBuildEnabled() && <TrafficPanel />}
+      <AnalyticsPanel analytics={data.analytics} revenue={data.revenue} codes={data.codes} />
+    </>}
     {section === "payments" && <Card title="Payments and entitlements">{data.payments ? <><ReportingWarnings warnings={data.payments.reporting?.warnings} /><Table
       head={["Reference", "Customer", "Package", "Amount", "Submitted", "Status", "Bank", "Access", "Credits", "Actions"]}
       rows={data.payments.payments.map((p: any) => [p.referenceNumber, p.customerEmail ?? "—", p.package, money(p.amount), when(p.submittedAt), p.status, p.bankSettlementStatus, p.accessStatus,

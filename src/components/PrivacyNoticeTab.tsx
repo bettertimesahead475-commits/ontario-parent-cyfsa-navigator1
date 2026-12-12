@@ -1,6 +1,8 @@
 import React from 'react';
+import { setTrafficChoice, trafficBuildEnabled, trafficChoice } from '../lib/trafficAnalytics';
 
 export default function PrivacyNoticeTab() {
+  const [saved, setSaved] = React.useState(false);
   return (
     <main className="max-w-4xl mx-auto px-4 sm:px-6 py-8 md:py-12 text-slate-900" aria-labelledby="privacy-page-title">
       <div className="border-b border-slate-200 pb-6 mb-8">
@@ -169,6 +171,16 @@ export default function PrivacyNoticeTab() {
             </li>
           </ul>
         </section>
+
+        {trafficBuildEnabled() && <section aria-labelledby="traffic-choice-heading" className="space-y-2">
+          <h2 id="traffic-choice-heading" className="text-xl font-bold text-slate-900 border-b pb-2">Optional public-page measurement</h2>
+          <p>If you opt in, Navigator measures public page views, broad referral categories, and active time. Random, short-lived tab labels group visits. If you’re signed in, a separate account check confirms whether the visit is from a verified account without storing your identity in this report. We do not record raw IP addresses, private case routes, uploads, message text, or full links in this report. Samples older than 35 days are scheduled for daily cleanup. Withdrawing stops future collection from this browser.</p>
+          <button type="button" className="rounded border px-3 py-1" onClick={() => {
+            setTrafficChoice(false);
+            setSaved(trafficChoice() === 'no');
+          }}>Turn off public-page measurement</button>
+          {saved && <p role="status">Public-page measurement is off in this browser.</p>}
+        </section>}
 
         {/* Security & Legal Preservation */}
         <section aria-labelledby="legal-heading" className="space-y-3">
