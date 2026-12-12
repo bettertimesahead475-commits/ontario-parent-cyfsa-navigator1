@@ -45,7 +45,7 @@ jobs:
       - name: Upload to the dedicated analytics preview branch only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_ACCOUNT_ID: '6dea4d69ac820b3b1736b302971190df'
           SOURCE_SHA: a5a7e6bb14105085993579c4ddea032d36a00d42
         run: |
           set -euo pipefail
