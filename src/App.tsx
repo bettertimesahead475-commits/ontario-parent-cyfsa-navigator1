@@ -368,9 +368,8 @@ export default function App() {
         </div>
 
         {/* Mobile Navigation Drawer Dropdown */}
-        {mobileMenuOpen && (
-          <nav ref={mobilePanelRef} aria-label="Mobile navigation" className="md:hidden bg-white border-t border-slate-200 py-3 px-4 space-y-1.5 shadow-md max-h-[calc(100dvh-5rem)] overflow-y-auto" id="mobile-nav-panel">
-            {navGroups.map(group => {
+        <nav hidden={!mobileMenuOpen} ref={mobilePanelRef} aria-label="Mobile navigation" className="md:hidden bg-white border-t border-slate-200 py-3 px-4 space-y-1.5 shadow-md max-h-[calc(100dvh-5rem)] overflow-y-auto" id="mobile-nav-panel">
+            {navGroups.map((group, index) => {
               const active = location === group.path || group.children.some(child => child.path === location);
               return group.children.length === 0 ? (
                 <Link key={group.name} href={group.path} aria-current={location === group.path ? "page" : undefined} onClick={() => { setMobileMenuOpen(false); setMobileGroup(null); }} className={`flex items-center gap-3 px-3 py-2.5 rounded-xl text-xs font-semibold ${active ? "bg-brand-600 text-white" : "text-slate-700 hover:bg-slate-50 border border-slate-100"}`}>
@@ -378,12 +377,12 @@ export default function App() {
                 </Link>
               ) : (
                 <div key={group.name} className="rounded-xl border border-slate-200 bg-white">
-                  <button type="button" aria-expanded={mobileGroup === group.name} onClick={() => setMobileGroup(mobileGroup === group.name ? null : group.name)} className="w-full text-left cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-brand-600">{group.name}</button>
-                  {mobileGroup === group.name && <div className="px-2 pb-2 space-y-1">
+                  <button type="button" aria-controls={`mobile-nav-group-${index}`} aria-expanded={mobileGroup === group.name} onClick={() => setMobileGroup(mobileGroup === group.name ? null : group.name)} className="w-full text-left cursor-pointer px-3 py-3 text-xs font-semibold text-slate-800 focus-visible:ring-2 focus-visible:ring-brand-600">{group.name}</button>
+                  <div id={`mobile-nav-group-${index}`} hidden={mobileGroup !== group.name} className="px-2 pb-2 space-y-1">
                     {group.children.map(child => (
                       <Link key={child.path} href={child.path} aria-current={location === child.path ? "page" : undefined} onClick={() => { setMobileMenuOpen(false); setMobileGroup(null); }} className={`block rounded-lg px-3 py-2 text-xs ${location === child.path ? "bg-brand-100 text-brand-900 font-bold" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</Link>
                     ))}
-                  </div>}
+                  </div>
                 </div>
               );
             })}
@@ -420,7 +419,6 @@ export default function App() {
               </button>
             )}
           </nav>
-        )}
       </header>
 
       <Suspense fallback={null}>
@@ -434,22 +432,22 @@ export default function App() {
       <nav ref={desktopNavRef} aria-label="Main navigation" className="bg-white border-b border-slate-200/80 no-print py-1.5 hidden md:block" id="desktop-routing-rail">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex gap-2 flex-wrap py-1">
-            {navGroups.map(group => {
+            {navGroups.map((group, index) => {
               const active = location === group.path || group.children.some(child => child.path === location);
               return group.children.length === 0 ? (
                 <Link key={group.name} href={group.path} aria-current={location === group.path ? "page" : undefined} onClick={() => setDesktopGroup(null)}>
-                  <div className={`px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name}</div>
+                  <div className={`px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap focus-visible:ring-2 focus-visible:ring-brand-600 ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name}</div>
                 </Link>
               ) : (
                 <div key={group.name} className="relative group rounded-lg">
-                  <button type="button" data-nav-group={group.name} aria-expanded={desktopGroup === group.name} onClick={() => setDesktopGroup(desktopGroup === group.name ? null : group.name)} className={`list-none cursor-pointer select-none px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name} <span aria-hidden="true">⌄</span></button>
-                  {desktopGroup === group.name && <div ref={desktopPanelRef} className="absolute top-full left-0 z-[60] mt-1 w-56 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+                  <button type="button" data-nav-group={group.name} aria-controls={`desktop-nav-group-${index}`} aria-expanded={desktopGroup === group.name} onClick={() => setDesktopGroup(desktopGroup === group.name ? null : group.name)} className={`list-none cursor-pointer select-none px-3 py-2.5 rounded-lg text-xs font-semibold whitespace-nowrap focus-visible:ring-2 focus-visible:ring-brand-600 ${active ? "bg-brand-600 text-white" : "text-slate-600 hover:bg-slate-100"}`}>{group.name} <span aria-hidden="true">⌄</span></button>
+                  <div id={`desktop-nav-group-${index}`} hidden={desktopGroup !== group.name} ref={desktopGroup === group.name ? desktopPanelRef : undefined} className="absolute top-full left-0 z-[60] mt-1 w-56 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
                     {group.children.map(child => (
                       <Link key={child.path} href={child.path} onClick={() => setDesktopGroup(null)} aria-current={location === child.path ? "page" : undefined}>
                         <div className={`rounded-lg px-3 py-2 text-xs font-semibold ${location === child.path ? "bg-brand-100 text-brand-900" : "text-slate-700 hover:bg-slate-50"}`}>{child.name}</div>
                       </Link>
                     ))}
-                  </div>}
+                  </div>
                 </div>
               );
             })}

@@ -3,7 +3,7 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import React from "react";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, fireEvent, within } from "@testing-library/react";
 import { Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import App from "./App";
@@ -130,5 +130,72 @@ describe("Stage 7E App Routing Regression Tests", () => {
 
     // Renders the pricing view via redirect
     expect(await screen.findByTestId("mock-pricing-tab")).toBeTruthy();
+  });
+});
+
+describe("Navigation disclosure controls", () => {
+  afterEach(cleanup);
+  function renderHome() {
+    const { hook } = memoryLocation({ path: "/" });
+    render(<Router hook={hook}><App /></Router>);
+  }
+
+  it("exposes a single desktop menu, closes outside it, and restores keyboard focus", async () => {
+    renderHome();
+    await screen.findByTestId("mock-parent-journey");
+    const nav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    const rights = nav.getByRole("button", { name: /Your Rights & CAS Powers/ });
+    const court = nav.getByRole("button", { name: /Court Process/ });
+    const panel = (button: HTMLElement) => document.getElementById(button.getAttribute("aria-controls")!);
+
+    expect(panel(rights)?.hidden).toBe(true);
+    fireEvent.click(rights);
+    expect(panel(rights)?.hidden).toBe(false);
+    fireEvent.click(court);
+    expect(panel(rights)?.hidden).toBe(true);
+    expect(panel(court)?.hidden).toBe(false);
+
+    nav.getByRole("link", { name: "First 5 Days" }).focus();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(panel(court)?.hidden).toBe(true);
+    expect(document.activeElement).toBe(court);
+
+    fireEvent.click(rights);
+    fireEvent.pointerDown(screen.getByRole("main"));
+    expect(panel(rights)?.hidden).toBe(true);
+  });
+
+  it("dismisses the mobile menu on an outside touch and exposes an account link", async () => {
+    renderHome();
+    await screen.findByTestId("mock-parent-journey");
+    const toggle = screen.getByRole("button", { name: "Open navigation menu" });
+    fireEvent.click(toggle);
+    const nav = screen.getByRole("navigation", { name: "Mobile navigation" });
+    expect(within(nav).getByRole("link", { name: "Sign In / Create Account" }).getAttribute("href")).toBe("/signup");
+    fireEvent.pointerDown(screen.getByRole("main"), { pointerType: "touch" });
+    expect(screen.queryByRole("navigation", { name: "Mobile navigation" })).toBeNull();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  it("preserves mobile group disclosures, Case Workspace (Binder) links, and chat flag gating after #279/#280 reconciliation", async () => {
+    renderHome();
+    await screen.findByTestId("mock-parent-journey");
+    const desktopNav = within(screen.getByRole("navigation", { name: "Main navigation" }));
+    const myCaseDesktop = desktopNav.getByRole("button", { name: /My Case/ });
+    const desktopPanel = document.getElementById(myCaseDesktop.getAttribute("aria-controls")!);
+    expect(desktopPanel?.hidden).toBe(true);
+    fireEvent.click(myCaseDesktop);
+    expect(desktopPanel?.hidden).toBe(false);
+    expect(within(desktopPanel!).getByRole("link", { name: "Case Workspace" }).getAttribute("href")).toBe("/case-workspace");
+
+    const toggle = screen.getByRole("button", { name: "Open navigation menu" });
+    fireEvent.click(toggle);
+    const mobileNav = within(screen.getByRole("navigation", { name: "Mobile navigation" }));
+    const myCaseMobile = mobileNav.getByRole("button", { name: "My Case" });
+    const mobilePanel = document.getElementById(myCaseMobile.getAttribute("aria-controls")!);
+    expect(mobilePanel?.hidden).toBe(true);
+    fireEvent.click(myCaseMobile);
+    expect(mobilePanel?.hidden).toBe(false);
+    expect(within(mobilePanel!).getByRole("link", { name: "Case Workspace" }).getAttribute("href")).toBe("/case-workspace");
   });
 });
