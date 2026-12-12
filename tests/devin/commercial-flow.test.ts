@@ -114,6 +114,10 @@ function commercialBackend() {
       pending = { session: body.p_session, request: body.p_request, counter };
       return Response.json({ status: 'reserved', reservation_id: reservationId });
     }
+    if (pathname === '/rest/v1/rpc/paid_record_refund' && init.method === 'POST') {
+      // Pre-Migration-H mock: PostgREST returns PGRST202 when paid_record_refund is not installed yet.
+      return Response.json({ code: 'PGRST202', message: 'Could not find the function public.paid_record_refund' }, { status: 404 });
+    }
     if (pathname === '/rest/v1/rpc/paid_release_credit' && init.method === 'POST') {
       if (!pending || pending.session !== body.p_session || pending.request !== body.p_request || body.p_reservation_id !== reservationId) {
         return Response.json({ status: 'noop' });
