@@ -436,7 +436,10 @@ export default function DocumentAnalyzerTab() {
     | "ERROR";
 
   const [analyzerState, setAnalyzerState] = useState<AnalyzerProcessingState>("IDLE");
-  const [activeJobId, setActiveJobId] = useState<string | null>(() => readSavedAnalysisJobId());
+  const [activeJobId, setActiveJobId] = useState<string | null>(() => {
+    const owner = currentQueueOwner();
+    return readSavedAnalysisJobId(undefined, owner, owner ? jobId => Boolean(readAnalysisRecoveryTarget(owner, jobId)) : undefined);
+  });
   const [streamingProgress, setStreamingProgress] = useState<{
     stage: string;
     percent: number;
@@ -534,7 +537,7 @@ export default function DocumentAnalyzerTab() {
     const clearActiveJob = () => {
       const owner = currentQueueOwner();
       if (owner) forgetAnalysisRecoveryTarget(owner, activeJobId);
-      forgetAnalysisJobId();
+      forgetAnalysisJobId(undefined, owner, activeJobId);
       setActiveJobId(null);
     };
     setIsRecoveringJob(true);
@@ -555,6 +558,7 @@ export default function DocumentAnalyzerTab() {
             f.id === target.fileId && !f.analysisId && verifiedDocumentKey(f.content) === target.documentId
           ) : undefined);
         if (outcome.status === "completed") {
+          if (matchedFile) setSelectedFileId(matchedFile.id);
           setSelectedReport(outcome.report);
           setAnalyzerState("COMPLETE");
           setIsRecoveringJob(false);
@@ -2185,7 +2189,7 @@ export default function DocumentAnalyzerTab() {
   const dismissSavedJob = () => {
     const owner = currentQueueOwner();
     if (owner && activeJobId) forgetAnalysisRecoveryTarget(owner, activeJobId);
-    forgetAnalysisJobId();
+    forgetAnalysisJobId(undefined, owner, activeJobId);
     setActiveJobId(null);
     setSingleAnalysisErrorCode(null);
     setSingleAnalysisError("");
@@ -2222,7 +2226,7 @@ export default function DocumentAnalyzerTab() {
     // Persist the job ID so it can be recovered after a page reload. Do NOT set activeJobId here:
     // that starts the recovery poller alongside this live request, which overwrote real progress
     // (e.g. during text extraction) with status-endpoint data and left the UI stuck at 45%.
-    saveAnalysisJobId(analysisId);
+    saveAnalysisJobId(analysisId, undefined, workspaceTarget?.owner ?? currentQueueOwner());
 
     try {
       const payload: any = {};
@@ -2413,7 +2417,7 @@ export default function DocumentAnalyzerTab() {
       await saveCompletedToWorkspace(workspaceTarget, workspaceMode, report, payload.textContent || "", file, localDocumentId);
       if (!isCurrent()) return;
       if (workspaceTarget) forgetAnalysisRecoveryTarget(workspaceTarget.owner, analysisId);
-      forgetAnalysisJobId();
+      forgetAnalysisJobId(undefined, workspaceTarget?.owner ?? currentQueueOwner(), analysisId);
       setActiveJobId(null);
 
     } catch (err: any) {
@@ -2430,7 +2434,7 @@ export default function DocumentAnalyzerTab() {
         setActiveJobId(analysisId);
       } else {
         if (workspaceTarget) forgetAnalysisRecoveryTarget(workspaceTarget.owner, analysisId);
-        forgetAnalysisJobId();
+        forgetAnalysisJobId(undefined, workspaceTarget?.owner ?? currentQueueOwner(), analysisId);
         setActiveJobId(null);
       }
       if (err.isRateLimit || err.status === 429) {

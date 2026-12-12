@@ -4,6 +4,11 @@
 
 export const SAVED_ANALYSIS_JOB_KEY = "OPA_ACTIVE_ANALYZER_JOB_ID";
 
+/** Scopes the saved job pointer to the signed-in account so a shared browser never polls or clears another user's job. */
+export function savedAnalysisJobKey(owner?: string | null): string {
+  return owner ? `${SAVED_ANALYSIS_JOB_KEY}_${owner}` : SAVED_ANALYSIS_JOB_KEY;
+}
+
 /** Storage the page can use. Private windows and blocked site data can make these accessors throw. */
 export interface JobStorage {
   getItem(key: string): string | null;
@@ -20,30 +25,45 @@ function defaultStorage(): JobStorage | null {
 }
 
 /** The saved job id, or null when there is none or storage is unavailable. */
-export function readSavedAnalysisJobId(storage: JobStorage | null = defaultStorage()): string | null {
+export function readSavedAnalysisJobId(
+  storage: JobStorage | null = defaultStorage(),
+  owner?: string | null,
+  isLegacyOwned?: (jobId: string) => boolean
+): string | null {
   if (!storage) return null;
   try {
-    return storage.getItem(SAVED_ANALYSIS_JOB_KEY) || null;
+    const scoped = storage.getItem(savedAnalysisJobKey(owner)) || null;
+    if (scoped || !owner) return scoped;
+    // Legacy unscoped pointer: resume only if a recovery target proves it belongs to this owner.
+    const legacy = storage.getItem(SAVED_ANALYSIS_JOB_KEY) || null;
+    return legacy && isLegacyOwned?.(legacy) ? legacy : null;
   } catch {
     return null;
   }
 }
 
 /** Remembers the job a browser is waiting on. Failure to store is not fatal: the job can still be polled this session. */
-export function saveAnalysisJobId(id: string, storage: JobStorage | null = defaultStorage()): void {
+export function saveAnalysisJobId(id: string, storage: JobStorage | null = defaultStorage(), owner?: string | null): void {
   if (!storage) return;
   try {
-    storage.setItem(SAVED_ANALYSIS_JOB_KEY, id);
+    storage.setItem(savedAnalysisJobKey(owner), id);
   } catch {
     // Storage refused the write (quota, private mode). The job still runs; a reload just cannot resume it.
   }
 }
 
 /** Forgets the saved job. Called only once the outcome is known: completed, failed, or not started. */
-export function forgetAnalysisJobId(storage: JobStorage | null = defaultStorage()): void {
+export function forgetAnalysisJobId(
+  storage: JobStorage | null = defaultStorage(),
+  owner?: string | null,
+  expectedJobId?: string | null
+): void {
   if (!storage) return;
   try {
-    storage.removeItem(SAVED_ANALYSIS_JOB_KEY);
+    storage.removeItem(savedAnalysisJobKey(owner));
+    if (owner && expectedJobId && storage.getItem(SAVED_ANALYSIS_JOB_KEY) === expectedJobId) {
+      storage.removeItem(SAVED_ANALYSIS_JOB_KEY);
+    }
   } catch {
     // Nothing to do: a stale id is re-checked on the next load and then cleared.
   }

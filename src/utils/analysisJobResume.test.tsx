@@ -149,3 +149,22 @@ describe("which analysis id a retry sends", () => {
     expect(analysisIdForRetry(undefined, () => "req_fresh")).toBe("req_fresh");
   });
 });
+
+describe("account-scoped saved analysis job isolation", () => {
+  it("keeps Account A's pending job invisible and untouchable to Account B on a shared browser", () => {
+    const storage = memoryStorage();
+    saveAnalysisJobId(JOB, storage, "uid-owner-a");
+    expect(readSavedAnalysisJobId(storage, "uid-owner-b")).toBeNull();
+    forgetAnalysisJobId(storage, "uid-owner-b", JOB);
+    expect(readSavedAnalysisJobId(storage, "uid-owner-a")).toBe(JOB);
+  });
+
+  it("reads a legacy unscoped job only when a recovery target proves ownership", () => {
+    const storage = memoryStorage();
+    storage.setItem(SAVED_ANALYSIS_JOB_KEY, JOB);
+    expect(readSavedAnalysisJobId(storage, "uid-owner-b", () => false)).toBeNull();
+    expect(readSavedAnalysisJobId(storage, "uid-owner-a", id => id === JOB)).toBe(JOB);
+    forgetAnalysisJobId(storage, "uid-owner-a", JOB);
+    expect(storage.getItem(SAVED_ANALYSIS_JOB_KEY)).toBeNull();
+  });
+});
