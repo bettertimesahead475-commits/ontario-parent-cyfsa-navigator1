@@ -336,6 +336,8 @@ describe.skipIf(!isLocal)("Migration E: an early one-off re-purchase keeps unuse
       if (table === "rpc/paid_restore_credits" && method === "POST") {
         return Response.json((await restoreClient.query("select public.paid_restore_credits(p_session => $1, p_scope => $2, p_credits => $3, p_expected_used => $4) as r", [body.p_session, body.p_scope, body.p_credits, body.p_expected_used])).rows[0].r);
       }
+      // Like PostgREST before Migration H: its function paid_record_refund does not exist.
+      if (table === "rpc/paid_record_refund") return Response.json({ code: "PGRST202" }, { status: 404 });
       if (table === "payments") {
         const r = u.searchParams.get("reference_number")?.slice(3) ?? ""; const p = payments[r];
         return Response.json(p ? [{ id: randomUUID(), reference_number: r, plan: p.plan, amount: 49.99, status: "approved", notes: `email:${p.email};uid:${p.uid}` }] : []);
