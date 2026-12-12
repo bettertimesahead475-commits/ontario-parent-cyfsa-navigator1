@@ -24,6 +24,9 @@ import { readVerifiedPaidSession } from './_supabase-paid-session';
 import { reserveVerifiedPaidCredit, type CreditRpc } from './_paid-credit-reservation';
 import { finalizePaidReservation, releasePaidReservation } from './_paid-credit-lifecycle';
 import { createStagingCreditRpc } from './_staging-credit-rpc';
+import {
+  canonicalDocumentId, finalizeFreeReservation, releaseFreeReservation, reserveFreeFinalReport, type FreeTrialEnv,
+} from './_free-trial';
 import { createCloudflareGenerateFn, type ModelAdapterEnv } from './_analyzer-model-adapter';
 import { DEFAULT_FORENSIC_MODEL } from '../../api/services/analyzerModels';
 import type { GenerateFn } from '../../api/services/analyzerSections';
@@ -34,7 +37,32 @@ import {
   validateCaseAssessment, type CaseAssessmentSections,
 } from '../../src/utils/caseWorkspace/caseAssessment';
 
-export type AssessmentEnv = BrowserAssessmentEnv & ModelAdapterEnv & { ANALYZER_ENABLED?: string };
+export type AssessmentEnv = BrowserAssessmentEnv & ModelAdapterEnv & FreeTrialEnv & { ANALYZER_ENABLED?: string };
+
+/** session_id of an attempt paid by the free demonstration's single-document Final Report, not by a plan. */
+export const FREE_DEMO_SESSION = 'free-demo';
+
+const settleCredit = (row: { session_id?: string | null; request_id?: string | null; reservation_id?: string | null }, rpc: CreditRpc) =>
+  row.session_id === FREE_DEMO_SESSION
+    ? finalizeFreeReservation('', row.request_id ?? '', row.reservation_id, rpc)
+    : finalizePaidReservation(row.session_id ?? '', row.request_id ?? '', rpc);
+
+const releaseCredit = (sessionId: string, requestId: string, reservationId: string, rpc: CreditRpc) =>
+  sessionId === FREE_DEMO_SESSION
+    ? releaseFreeReservation('', requestId, reservationId, rpc)
+    : releasePaidReservation(sessionId, requestId, reservationId, rpc);
+
+const FREE_REFUSALS: Record<string, [number, string, string]> = {
+  limit: [402, 'FREE_FINAL_REPORT_USED', 'Your free Final Report has been used. Purchase a plan for more assessments. Nothing was charged.'],
+  consumed: [402, 'FREE_FINAL_REPORT_USED', 'Your free Final Report has been used. Purchase a plan for more assessments. Nothing was charged.'],
+  other_document: [402, 'FREE_DEMO_OTHER_DOCUMENT', 'Your free Final Report covers your demonstration document only, and this is a different document. Purchase a plan to assess it. Nothing was charged.'],
+  demo_not_started: [403, 'FREE_DEMO_NOT_STARTED', 'Run your free Quick Review or Forensic Deep Scan on this document first. Its free Final Report is then available here. Nothing was charged.'],
+  email_unverified: [403, 'EMAIL_UNVERIFIED', 'Verify your email address to use the free demonstration. Nothing was charged.'],
+  ip_limit: [429, 'FREE_TRIAL_IP_LIMIT', 'Too many free requests from this network today. Try again tomorrow. Nothing was charged.'],
+  attempt_limit: [429, 'FREE_TRIAL_ATTEMPT_LIMIT', 'The free Final Report could not be completed after several attempts. Contact support. Nothing was charged.'],
+  paused: [503, 'FREE_TRIAL_PAUSED', 'Free reports are paused for today. Try again tomorrow. Nothing was charged.'],
+  unavailable: [503, 'ALLOWANCE_UNAVAILABLE', 'Your free report could not be checked. Nothing was charged. Try again shortly.'],
+};
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,128}$/;
@@ -236,9 +264,9 @@ async function recentExceptionCount(rest: Rest, accountId: string): Promise<numb
  */
 async function settleGenerated(
   rest: Rest, accountId: string, matterId: string,
-  row: { id: string; session_id?: string | null; request_id?: string | null }, rpc: CreditRpc,
+  row: { id: string; session_id?: string | null; request_id?: string | null; reservation_id?: string | null }, rpc: CreditRpc,
 ): Promise<'completed' | 'pending'> {
-  const settled = await finalizePaidReservation(row.session_id ?? '', row.request_id ?? '', rpc);
+  const settled = await settleCredit(row, rpc);
   if (settled.status === 'unavailable') {
     await recordException(rest, accountId, matterId, row.id, 'settlement-unavailable');
     return 'pending';
@@ -325,7 +353,7 @@ export async function handleRequestCaseAssessment(
   const fetcher = deps.fetcher || fetch;
   let rest: Rest | null = null;
   let accountId = '';
-  let claim: { rowId: string; requestId: string; sessionId: string } | null = null;
+  let claim: { rowId: string; requestId: string; sessionId: string; priorAttempts: number } | null = null;
   let reservationId: string | null = null;
   let rpc: CreditRpc | null = null;
   let generated = false;
@@ -338,15 +366,14 @@ export async function handleRequestCaseAssessment(
     if (auth.status !== 'verified') {
       throw new CaseError(auth.status === 'denied' ? 401 : 503, 'SIGN_IN_REQUIRED', 'Sign in to request an assessment.');
     }
-    const sessionId = extractSessionId(request.headers.get('X-PS-Session'));
-    if (!sessionId) throw new CaseError(403, 'ENTITLEMENT_REQUIRED', 'An assessment needs an active plan.');
-    const paid = await (deps.readPaidSession || readVerifiedPaidSession)(env, auth.uid, sessionId, fetcher);
-    if (paid.status === 'unavailable') {
+    // A Pro session pays from its allowance. Anyone else may only use the free demonstration's single-document Final Report.
+    const paidSessionId = extractSessionId(request.headers.get('X-PS-Session'));
+    const paid = paidSessionId ? await (deps.readPaidSession || readVerifiedPaidSession)(env, auth.uid, paidSessionId, fetcher) : null;
+    if (paid?.status === 'unavailable') {
       throw new CaseError(503, 'ENTITLEMENT_UNAVAILABLE', 'Your plan could not be checked. Nothing was charged. Try again shortly.');
     }
-    if (paid.status !== 'verified' || paid.session.tier !== 'Pro') {
-      throw new CaseError(403, 'ENTITLEMENT_REQUIRED', 'An assessment needs an active plan.');
-    }
+    const pro = paid?.status === 'verified' && paid.session.tier === 'Pro' ? paid.session : null;
+    const sessionId = pro ? paidSessionId! : FREE_DEMO_SESSION;
 
     const body = await boundedAssessmentBody(request);
     if (!body || typeof body.requestId !== 'string' || !REQUEST_ID.test(body.requestId)) {
@@ -397,7 +424,7 @@ export async function handleRequestCaseAssessment(
     // new attempt reserves, so no one holds two units. If the release cannot be confirmed, do not reclaim.
     if (latest?.status === 'running' && latest.reservation_id) {
       rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
-      const released = await releasePaidReservation(latest.session_id ?? '', latest.request_id ?? '', latest.reservation_id, rpc);
+      const released = await releaseCredit(latest.session_id ?? '', latest.request_id ?? '', latest.reservation_id, rpc);
       if (released.status === 'unavailable') {
         throw new CaseError(503, 'ALLOWANCE_UNAVAILABLE', 'An earlier attempt could not be closed yet. Nothing was charged. Try again shortly.');
       }
@@ -426,18 +453,34 @@ export async function handleRequestCaseAssessment(
         'Several recent assessments could not be checked, so new ones are paused for a short time. Nothing was charged.', cooldown);
     }
 
+    // The free demonstration covers one document. A case-wide assessment of several documents needs a plan.
+    if (!pro && (docs.length !== 1 || sourceDocumentIds.size !== 1 || withoutText.length)) {
+      throw new CaseError(403, 'ENTITLEMENT_REQUIRED',
+        'An assessment of several documents needs a plan. Your free Final Report covers your one demonstration document. Nothing was charged.');
+    }
+
     // 1. Claim the attempt (no credit yet).
     const rowId = await claimAttempt(rest, accountId, matterId, digest, latest, { requestId, sessionId, sourceCount: packet.sources.length });
-    claim = { rowId, requestId, sessionId };
+    claim = { rowId, requestId, sessionId, priorAttempts: latest?.attempts ?? 0 };
 
     // 2. Reserve the credit for this claim.
     rpc = deps.rpc || createStagingCreditRpc(env, fetcher);
-    const credit = await reserveVerifiedPaidCredit(paid.session, 'forensic', requestId, rpc);
-    if (credit.status === 'limit') throw new CaseError(402, 'ALLOWANCE_USED', 'You have used this month\'s assessments. Nothing was charged.');
-    if (credit.status === 'denied') throw new CaseError(403, 'ENTITLEMENT_REQUIRED', 'An assessment needs an active plan.');
-    if (credit.status === 'unavailable') throw new CaseError(503, 'ALLOWANCE_UNAVAILABLE', 'Your allowance could not be checked. Nothing was charged. Try again shortly.');
-    if (credit.status !== 'reserved' || !credit.reservation_id) throw inProgress();
-    reservationId = credit.reservation_id;
+    if (pro) {
+      const credit = await reserveVerifiedPaidCredit(pro, 'forensic', requestId, rpc);
+      if (credit.status === 'limit') throw new CaseError(402, 'ALLOWANCE_USED', 'You have used this month\'s assessments. Nothing was charged.');
+      if (credit.status === 'denied') throw new CaseError(403, 'ENTITLEMENT_REQUIRED', 'An assessment needs an active plan.');
+      if (credit.status === 'unavailable') throw new CaseError(503, 'ALLOWANCE_UNAVAILABLE', 'Your allowance could not be checked. Nothing was charged. Try again shortly.');
+      if (credit.status !== 'reserved' || !credit.reservation_id) throw inProgress();
+      reservationId = credit.reservation_id;
+    } else {
+      const free = await reserveFreeFinalReport({
+        uid: auth.uid, email: auth.email ?? null, emailVerified: auth.emailVerified, ip: request.headers.get('cf-connecting-ip'),
+        requestId, documentId: await canonicalDocumentId(docs[0].extractedText), rpc, env, fetcher,
+      });
+      if (free.status === 'joined') throw inProgress();
+      if (free.status !== 'reserved') throw new CaseError(...FREE_REFUSALS[free.status]);
+      reservationId = free.reservationId;
+    }
     await setRow(rest, accountId, rowId, { reservation_id: reservationId });
 
     // 3. Generate from the case's own sources only. One call, no automatic retry: retries are the customer's
@@ -490,12 +533,12 @@ export async function handleRequestCaseAssessment(
     // The ledger stores only expiry/object metadata for Binder files, never their text or report.
     await setRow(rest, accountId, rowId, { status: 'generated', report: saved });
     generated = true;
-    const state = await settleGenerated(rest, accountId, matterId, { id: rowId, session_id: sessionId, request_id: requestId }, rpc);
+    const state = await settleGenerated(rest, accountId, matterId, { id: rowId, session_id: sessionId, request_id: requestId, reservation_id: reservationId }, rpc);
     return reply({ reused: false, pendingSettlement: state === 'pending', ...view });
   } catch (error) {
     if (claim && rest && !generated) {
       if (reservationId && rpc) {
-        const released = await releasePaidReservation(claim.sessionId, claim.requestId, reservationId, rpc)
+        const released = await releaseCredit(claim.sessionId, claim.requestId, reservationId, rpc)
           .catch(() => ({ status: 'unavailable' as const }));
         // If the release cannot be confirmed, the row stays running and keeps its reservation id. The stale-claim path
         // releases it before any new attempt, so the unit is never orphaned and nothing is charged twice.
@@ -505,7 +548,8 @@ export async function handleRequestCaseAssessment(
       // unclassified: no model cost, so it counts nowhere. In every case the credit was released above.
       const cls: FailureClass | null = modelCalled ? (failureClass ?? 'upstream') : null;
       const code = error instanceof CaseError ? error.code : 'ASSESSMENT_UNAVAILABLE';
-      await setRow(rest, accountId, claim.rowId, { status: 'failed', report: null, failure_class: cls, failure_code: code })
+      // A refusal before any model call (allowance, free entitlement) is not an attempt at this source set.
+      await setRow(rest, accountId, claim.rowId, { status: 'failed', report: null, failure_class: cls, failure_code: code, ...(cls ? {} : { attempts: claim.priorAttempts }) })
         .catch(() => undefined);
     }
     return fail(error);

@@ -84,6 +84,7 @@ describe('createSupabaseCaseProvider', () => {
     const { rest, calls } = fakeRest([[matter], []]);
     await createSupabaseCaseProvider(rest).getCase(CASE, { uid: 'uid-a' });
     expect(calls[0].path).toContain('accounts.firebase_uid=eq.uid-a');
+    expect(calls[0].path).toContain('accounts.status=eq.active');
     expect(calls[0].path).toContain(`id=eq.${CASE}`);
   });
 

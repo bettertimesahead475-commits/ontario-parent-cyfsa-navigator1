@@ -390,7 +390,7 @@ export function adaptLegacyReport(legacy: unknown, options: AdaptOptions = {}): 
         legalTestResult: null,
         concern: "NOT_INDEPENDENTLY_VERIFIED",
         sources: [{ documentId, locator: text(item.locationInDocument) || "Location not given", quote: "" }],
-        authorities: authorities(text(item.citation)),
+        authorities: authorities(text(item.citation), text(item.citationStatus)),
       })
     );
   }
@@ -411,7 +411,7 @@ export function adaptLegacyReport(legacy: unknown, options: AdaptOptions = {}): 
         whyItMatters: text(t.reasoning),
         legalTestResult: text(t.isMet) || null,
         concern: "NOT_INDEPENDENTLY_VERIFIED",
-        authorities: authorities(text(t.primarySourceLaw)),
+        authorities: authorities(text(t.primarySourceLaw), text(t.citationStatus)),
       })
     );
   }

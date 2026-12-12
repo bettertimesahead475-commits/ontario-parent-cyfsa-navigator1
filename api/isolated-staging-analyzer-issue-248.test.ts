@@ -110,9 +110,15 @@ describe('isolated Wrangler configuration', () => {
     expect(isolatedTopologyViolations({ consumer, executor })).toEqual([]);
   });
 
-  it('keeps the executor disabled with a placeholder database', () => {
+  it('keeps the executor disabled with the approved isolated QA database', () => {
     expect(executor.vars?.ANALYZER_ENABLED).toBe('false');
-    expect(executor.vars?.ISOLATED_STAGING_DATABASE_ORIGIN).toBe(ISOLATED_PLACEHOLDER_ORIGIN);
+    expect(executor.vars?.ISOLATED_STAGING_DATABASE_ORIGIN).toBe('https://ebdnxzcvcyogjaiqydkt.supabase.co');
+    expect(executor.vars?.STAGING_SUPABASE_URL).toBe(executor.vars?.ISOLATED_STAGING_DATABASE_ORIGIN);
+  });
+
+  it('rejects an unapproved database even when the executor is disabled', () => {
+    const bad = { ...executor, vars: { ...executor.vars, ISOLATED_STAGING_DATABASE_ORIGIN: FIXTURE_ORIGIN, STAGING_SUPABASE_URL: FIXTURE_ORIGIN } };
+    expect(isolatedTopologyViolations({ consumer, executor: bad }).join(' ')).toMatch(/approved isolated QA origin/);
   });
 
   it('binds the consumer only to its own executor, never to a live Worker', () => {

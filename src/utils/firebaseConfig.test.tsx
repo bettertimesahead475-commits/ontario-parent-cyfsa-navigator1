@@ -13,4 +13,8 @@ describe('isolated staging Firebase configuration', () => {
   it('rejects a production project or a foreign auth domain on staging', () => {
     for (const bad of [{...testConfig, projectId:'gen-lang-client-0105737183'},{...testConfig,authDomain:'foreign.test'}]) expect(() => selectFirebaseConfig(production, JSON.stringify(bad),'cyfsa-navigator-staging.pages.dev')).toThrow();
   });
+  it('build-time prerender (no browser origin) uses the validated isolated project, never production', () => {
+    expect(selectFirebaseConfig(production, JSON.stringify(testConfig), '')).toEqual(testConfig);
+    for (const bad of [{...testConfig, projectId:'gen-lang-client-0105737183'},{...testConfig,authDomain:'foreign.test'}]) expect(() => selectFirebaseConfig(production, JSON.stringify(bad), '')).toThrow();
+  });
 });

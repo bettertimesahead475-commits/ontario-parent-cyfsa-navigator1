@@ -1,3 +1,4 @@
+import { withDemoDocument } from './testSupport/freeDemoDocument';
 import { describe, expect, it, vi } from 'vitest';
 import { SPEND_CAPS_OFF, freeIdentity, withFreeUsage } from './helpers/freeTrialTestEnv';
 import { freeTrialKey } from '../functions/api/_free-trial';
@@ -219,7 +220,7 @@ describe('Cloudflare Direct-First Analyzer Staging Integration', () => {
 
     const queueSend = vi.fn();
     const response = await handleAnalyzeRequest(request, { ...env, ANALYZER_JOBS_QUEUE: { send: queueSend } }, {
-      rpc: mockRpc,
+      rpc: withDemoDocument(mockRpc),
       generate: mockGenerate,
       fetcher: withFreeUsage((successfulJobStorageWrite()) as typeof fetch),
     });
@@ -282,7 +283,7 @@ describe('Cloudflare Direct-First Analyzer Staging Integration', () => {
     });
 
     const response = await handleAnalyzeRequest(request, env, {
-      rpc: mockRpc,
+      rpc: withDemoDocument(mockRpc),
       generate: mockGenerate,
       fetcher: withFreeUsage((successfulJobStorageWrite()) as typeof fetch),
     });
@@ -327,7 +328,7 @@ describe('Cloudflare Direct-First Analyzer Staging Integration', () => {
     const freshIdFetcher = vi.fn(async (url: string) => url.includes('/rpc/analyzer_get_job')
       ? Response.json(null)
       : new Response(JSON.stringify({ statusCode: '404', error: 'not_found', message: 'Object not found' }), { status: 400 })) as unknown as typeof fetch;
-    const response = await handleAnalyzeRequest(request, env, { rpc: mockRpc as any, fetcher: withFreeUsage((freshIdFetcher) as typeof fetch) });
+    const response = await handleAnalyzeRequest(request, env, { rpc: withDemoDocument(mockRpc) as any, fetcher: withFreeUsage((freshIdFetcher) as typeof fetch) });
     expect(response.status).toBe(503);
     const body = await response.json();
     expect(body).toEqual({
@@ -374,7 +375,7 @@ describe('Cloudflare Direct-First Analyzer Staging Integration', () => {
     });
 
     const response = await handleAnalyzeRequest(request, env, {
-      rpc: mockRpc,
+      rpc: withDemoDocument(mockRpc),
       generate: mockGenerate,
       fetcher: withFreeUsage((successfulJobStorageWrite()) as typeof fetch),
     });
@@ -449,7 +450,7 @@ describe('Cloudflare Direct-First Analyzer Staging Integration', () => {
     });
 
     const response = await handleAnalyzeRequest(request, env, {
-      rpc: mockRpc,
+      rpc: withDemoDocument(mockRpc),
       generate: mockGenerate,
       fetcher: withFreeUsage((successfulJobStorageWrite()) as typeof fetch),
     });
@@ -522,7 +523,7 @@ describe('Cloudflare Direct-First Analyzer Staging Integration', () => {
       }),
     });
 
-    const response = await handleAnalyzeRequest(request, env, { rpc: mockRpc });
+    const response = await handleAnalyzeRequest(request, env, { rpc: withDemoDocument(mockRpc) });
     expect(response.status).toBe(402);
     const json = await response.json();
     expect(json.code).toBe('CREDIT_LIMIT_REACHED');
@@ -559,7 +560,7 @@ describe('Cloudflare Direct-First Analyzer Staging Integration', () => {
       }),
     });
 
-    const response = await handleAnalyzeRequest(request, env, { rpc: mockRpc, generate: mockGenerate, fetcher: withFreeUsage(fetch) });
+    const response = await handleAnalyzeRequest(request, env, { rpc: withDemoDocument(mockRpc), generate: mockGenerate, fetcher: withFreeUsage(fetch) });
     expect(response.status).toBe(422);
     const json = await response.json();
     expect(json.code).toBe('AI_RESPONSE_INVALID');
@@ -590,7 +591,7 @@ describe('Cloudflare Direct-First Analyzer Staging Integration', () => {
       }),
     });
 
-    const response = await handleAnalyzeRequest(request, env, { rpc: mockRpc, generate: mockGenerate, fetcher: withFreeUsage(fetch) });
+    const response = await handleAnalyzeRequest(request, env, { rpc: withDemoDocument(mockRpc), generate: mockGenerate, fetcher: withFreeUsage(fetch) });
     expect(response.status).toBe(413);
     const json = await response.json();
     expect(json.code).toBe('FREE_TRIAL_DOCUMENT_TOO_LARGE');
@@ -627,7 +628,7 @@ describe('Cloudflare Direct-First Analyzer Staging Integration', () => {
       }),
     });
 
-    const response = await handleAnalyzeRequest(request, env, { rpc: mockRpc, generate: mockGenerate, fetcher: withFreeUsage(fetch) });
+    const response = await handleAnalyzeRequest(request, env, { rpc: withDemoDocument(mockRpc), generate: mockGenerate, fetcher: withFreeUsage(fetch) });
     expect(response.status).toBe(422);
     const json = await response.json();
     expect(json.code).toBe('AI_RESPONSE_INVALID');

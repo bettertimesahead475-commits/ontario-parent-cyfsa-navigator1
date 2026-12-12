@@ -163,8 +163,11 @@ export function isolatedTopologyViolations(topology: IsolatedTopology): string[]
   if (executor.vars?.APP_ENVIRONMENT !== ISOLATED_APP_ENVIRONMENT) v.push('executor: APP_ENVIRONMENT must be staging');
 
   if (executor.vars?.ANALYZER_ENABLED !== 'false') v.push('executor: ANALYZER_ENABLED must stay false until the isolated database is configured');
-  if (executor.vars?.ISOLATED_STAGING_DATABASE_ORIGIN !== ISOLATED_PLACEHOLDER_ORIGIN) {
-    v.push('executor: ISOLATED_STAGING_DATABASE_ORIGIN must be the committed placeholder');
+  const configuredOrigin = executor.vars?.ISOLATED_STAGING_DATABASE_ORIGIN;
+  if (configuredOrigin !== ISOLATED_PLACEHOLDER_ORIGIN &&
+      (configuredOrigin !== 'https://ebdnxzcvcyogjaiqydkt.supabase.co' ||
+       originOf(executor.vars?.STAGING_SUPABASE_URL) !== configuredOrigin)) {
+    v.push('executor: database must be the approved isolated QA origin with matching URL, or the disabled placeholder');
   }
   if (executor.vars?.ANALYZER_JOBS_QUEUE_NAME !== ISOLATED_JOBS_QUEUE) v.push(`executor: ANALYZER_JOBS_QUEUE_NAME must be ${ISOLATED_JOBS_QUEUE}`);
   if (executor.vars?.ANALYZER_JOBS_DLQ_NAME !== ISOLATED_DEAD_LETTER_QUEUE) v.push(`executor: ANALYZER_JOBS_DLQ_NAME must be ${ISOLATED_DEAD_LETTER_QUEUE}`);
