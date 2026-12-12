@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { Link } from "wouter";
-import { hasAnalyticsDecision, isAnalyticsBuildEnabled, setAnalyticsConsent } from "../lib/analytics";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation } from "wouter";
+import { captureFirstTouch, hasAnalyticsConsent, isInternalAnalyticsExcluded, trackEvent, hasAnalyticsDecision, isAnalyticsBuildEnabled, setAnalyticsConsent } from "../lib/analytics";
+import { normalizeAnalyticsPath } from "../../shared/campaignAnalytics";
 
 /**
  * Consent prompt for campaign measurement. Rendered only when the analytics build flag is on
@@ -8,6 +9,22 @@ import { hasAnalyticsDecision, isAnalyticsBuildEnabled, setAnalyticsConsent } fr
  */
 export default function AnalyticsConsentBanner() {
   const [visible, setVisible] = useState(() => isAnalyticsBuildEnabled() && !hasAnalyticsDecision());
+  // Stay mounted after the choice so client-side navigation is measured too.
+  const [path] = useLocation();
+  const lastPage = useRef<string | null>(null);
+  useEffect(() => {
+    const page = normalizeAnalyticsPath(path);
+    if (page === "other" || window.location.hostname !== "cyfsanavigator.com" ||
+        !isAnalyticsBuildEnabled() || isInternalAnalyticsExcluded() || !hasAnalyticsConsent()) {
+      lastPage.current = null;
+      return;
+    }
+    if (lastPage.current === page) return;
+    lastPage.current = page;
+    captureFirstTouch();
+    trackEvent("page_view", { pathname: page });
+  }, [path, visible]);
+
   if (!visible) return null;
 
   const choose = (granted: boolean) => {
