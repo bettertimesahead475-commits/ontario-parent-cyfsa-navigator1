@@ -24,13 +24,15 @@ export function FoldableSection({ title, icon, count, summary, isOpen, onToggle,
         type="button"
         onClick={onToggle}
         aria-expanded={isOpen}
-        className="w-full p-5 bg-slate-50 flex items-center justify-between hover:bg-slate-100 transition-colors text-left"
+        className="analyzer-report-section-heading report-foldable-header flex w-full items-center justify-between gap-3 text-left transition-colors"
       >
-        <h5 className="font-display font-bold text-gray-900 text-sm md:text-base tracking-wide flex items-center gap-2 text-slate-800">
-          {icon} {title} {count !== undefined && `(${count})`}
-        </h5>
-        {!isOpen && summary ? <span className="mt-1 block text-xs text-slate-600">{summary}</span> : null}
-        {isOpen ? <ChevronDown className="w-4 h-4 text-slate-500" /> : <ChevronRight className="w-4 h-4 text-slate-500" />}
+        <span className="min-w-0">
+          <span className="report-foldable-title flex flex-wrap items-center gap-2 font-display text-sm font-bold md:text-base">
+            {icon} {title} {count !== undefined && `(${count})`}
+          </span>
+          {!isOpen && summary ? <span className="mt-1 block text-xs font-normal">{summary}</span> : null}
+        </span>
+        {isOpen ? <ChevronDown aria-hidden="true" className="h-4 w-4 shrink-0" /> : <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0" />}
       </button>
       <div className="foldable-body" hidden={!isOpen}>
         <div className="p-5 md:p-6 text-[15px] md:text-base leading-7 text-slate-800 space-y-4">{children}</div>

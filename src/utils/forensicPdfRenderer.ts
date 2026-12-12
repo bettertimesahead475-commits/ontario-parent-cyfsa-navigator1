@@ -1,4 +1,5 @@
 import { reportStampPrintStyles } from "./reportStamp";
+import { reportSectionPrintStyle } from "./reportSectionTheme";
 /**
  * Professional Legal Report HTML/PDF Renderer for CYFSA Navigator Forensic Deep Scan.
  *
@@ -195,14 +196,12 @@ export function renderForensicReportHtml(report: Record<string, any>, options: P
           font-family: 'Cinzel', serif;
           font-size: 13px;
           font-weight: 700;
-          color: #0f172a;
-          border-bottom: 1px solid #cbd5e1;
-          padding-bottom: 4px;
           margin: 18px 0 10px 0;
           letter-spacing: 0.04em;
           text-transform: uppercase;
-          page-break-after: avoid;
         }
+
+        ${reportSectionPrintStyle(".section-heading")}
 
         .prose-text {
           font-size: 10.5px;

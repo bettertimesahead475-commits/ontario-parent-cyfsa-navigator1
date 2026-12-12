@@ -5,6 +5,8 @@
 import { buildParentReportView, type ParentFindingView, type ParentReportView } from "./parentReportView";
 import { escapeHtml } from "./reportSectionsHtml";
 import { STATUTE_ROOT_URL } from "./statuteReference";
+import { reportSectionPrintStyle } from "./reportSectionTheme";
+import { reportStampPrintStyles } from "./reportStamp";
 
 export const PARENT_REPORT_DISCLAIMER =
   "This document is generated for informational/educational purposes only. It does not constitute legal advice or representation. Please consult a lawyer licensed by the Law Society of Ontario, or contact Legal Aid Ontario, before relying on any conclusion in this report.";
@@ -46,7 +48,8 @@ const CSS = `
   @page { size: letter; margin: 18mm; }
   body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; font-size: 10.5pt; line-height: 1.4; margin: 0; }
   h1 { font-size: 18pt; margin: 0 0 2mm; }
-  h2 { font-size: 12pt; margin: 4mm 0 1.5mm; border-bottom: 1px solid #cbd5e1; padding-bottom: 1mm; break-after: avoid; }
+  h2 { font-size: 12pt; margin: 4mm 0 1.5mm; }
+  ${reportSectionPrintStyle("h2")}
   h3 { font-size: 10.5pt; margin: 3mm 0 1mm; break-after: avoid; }
   p { margin: 1.5mm 0; }
   .meta { color: #475569; font-size: 9.5pt; margin-bottom: 4mm; }
@@ -140,7 +143,7 @@ export function renderParentReportHtml(report: Record<string, any>, options: Par
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${options.reportLabel} for ${title} - CYFSA Navigator</title>
-<style>${CSS}</style>
+<style>${CSS}${reportStampPrintStyles}</style>
 </head>
 <body>
 <h1>${esc(options.reportLabel)}: your document explained</h1>

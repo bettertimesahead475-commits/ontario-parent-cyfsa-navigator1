@@ -89,6 +89,7 @@ import { containsTrigger } from "../../shared/glossaryMatch";
 import { ParentReportSection } from "./ParentReportPanel";
 import { EducationalQa } from "./EducationalQa";
 import { CourtPrepWorkspace } from "./CourtPrepWorkspace";
+import { reportSectionPrintStyle } from "../utils/reportSectionTheme";
 import { renderReportSectionsHtml } from "../utils/reportSectionsHtml";
 import { REDACTED_COPY_NOTICE, redactForExport } from "../../shared/exportRedaction";
 import { isScored, renderForensicReportHtml } from "../utils/forensicPdfRenderer";
@@ -2719,13 +2720,10 @@ export default function DocumentAnalyzerTab() {
           page-break-inside: auto;
         }
         .data-table tr { page-break-inside: avoid; }
-        .section-title { page-break-after: avoid; }
+        ${reportSectionPrintStyle(".section-title")}
         .section-title {
           font-size: 15px;
           font-weight: 800;
-          color: #0f172a;
-          border-bottom: 1.5px solid #e2e8f0;
-          padding-bottom: 6px;
           margin-bottom: 16px;
           text-transform: uppercase;
           letter-spacing: 0.05em;
@@ -4368,17 +4366,17 @@ export default function DocumentAnalyzerTab() {
                       )}
                       {/* Deep Scan Report Content */}
                       {deepScanReports[activeSelectedFile.id] && !isDeepScanning && (
-                        <div className="space-y-4 pt-2 border-t border-slate-800 animate-fadeIn text-left">
+                        <div className="space-y-4 rounded-xl border border-slate-200 bg-white p-3 text-left text-slate-800 animate-fadeIn sm:p-4">
                           
                           {/* Block 1: Omissions */}
                           <div className="space-y-2">
-                            <h5 className="text-xs text-rose-300 font-bold uppercase tracking-wider flex items-center gap-1.5 font-display">
-                              <ShieldAlert className="w-3.5 h-3.5 text-rose-400 font-bold" />
+                            <h5 className="analyzer-report-section-heading flex items-center gap-1.5 text-sm font-bold">
+                              <ShieldAlert className="report-heading-icon h-3.5 w-3.5" />
                               <span>Statutory Omissions Identified (What CAS Omitted)</span>
                             </h5>
                             <div className="grid grid-cols-1 gap-2">
                               {(deepScanReports[activeSelectedFile.id].gaps || []).map((gap: string, i: number) => (
-                                <div key={i} className="bg-rose-950/20 border border-rose-900/30 p-3 rounded-xl text-slate-200 text-xs font-sans leading-relaxed">
+                                <div key={i} className="rounded-xl border border-rose-200 bg-white p-3 font-sans text-sm leading-relaxed text-slate-800">
                                   <strong>Omits Details:</strong> {gap}
                                 </div>
                               ))}
@@ -4388,14 +4386,14 @@ export default function DocumentAnalyzerTab() {
 
                           {/* Block 2: Missing evidence items */}
                           <div className="space-y-2">
-                            <h5 className="text-xs text-amber-300 font-bold uppercase tracking-wider flex items-center gap-1.5 font-display">
-                              <Info className="w-3.5 h-3.5 text-amber-400" />
+                            <h5 className="analyzer-report-section-heading flex items-center gap-1.5 text-sm font-bold">
+                              <Info className="report-heading-icon h-3.5 w-3.5" />
                               <span>Parent's Evidence Response Checklist (To prove missing gaps)</span>
                             </h5>
                             <div className="grid grid-cols-1 gap-2">
                               {(deepScanReports[activeSelectedFile.id].missingEvidence || []).map((ev: string, i: number) => (
-                                <div key={i} className="bg-amber-950/20 border border-amber-900/30 p-3 rounded-xl text-slate-200 text-xs font-sans leading-relaxed flex items-start gap-2">
-                                  <span className="text-amber-400 font-bold shrink-0">☑</span>
+                                <div key={i} className="flex items-start gap-2 rounded-xl border border-amber-200 bg-white p-3 font-sans text-sm leading-relaxed text-slate-800">
+                                  <span className="shrink-0 font-bold text-amber-800">☑</span>
                                   <span>{ev}</span>
                                 </div>
                               ))}
@@ -4404,22 +4402,22 @@ export default function DocumentAnalyzerTab() {
 
                           {/* Block 3: Defense retorts */}
                           <div className="space-y-2">
-                            <h5 className="text-xs text-brand-300 font-bold uppercase tracking-wider flex items-center gap-1.5 font-display">
-                              <Scale className="w-3.5 h-3.5 text-brand-400" />
+                            <h5 className="analyzer-report-section-heading flex items-center gap-1.5 text-sm font-bold">
+                              <Scale className="report-heading-icon h-3.5 w-3.5" />
                               <span>Avenue of Defense & Hearing Retorts</span>
                             </h5>
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pb-1">
                               {(deepScanReports[activeSelectedFile.id].retorts || []).map((ret: any, i: number) => (
-                                <div key={i} className="bg-slate-900 border border-slate-800 p-3.5 rounded-xl space-y-2 text-xs">
-                                  <div className="border-b border-slate-800 pb-1.5">
-                                    <span className="text-[10px] font-sans text-rose-400 font-bold uppercase">Society Assert:</span>
-                                    <p className="text-slate-300 italic mt-0.5 font-medium">"{ret.claim}"</p>
+                                <div key={i} className="space-y-2 rounded-xl border border-slate-200 bg-white p-3.5 text-sm">
+                                  <div className="border-b border-slate-200 pb-1.5">
+                                    <span className="font-sans text-xs font-bold uppercase text-rose-800">Society Assert:</span>
+                                    <p className="mt-0.5 font-medium italic text-slate-800">"{ret.claim}"</p>
                                   </div>
                                   <div className="space-y-1">
-                                    <span className="text-[10px] font-sans text-brand-400 font-bold uppercase block">Legal Rebuttal Rule:</span>
-                                    <p className="text-slate-200">{ret.objection}</p>
+                                    <span className="block font-sans text-xs font-bold uppercase text-brand-800">Legal Rebuttal Rule:</span>
+                                    <p className="text-slate-800">{ret.objection}</p>
                                   </div>
-                                  <div className="bg-brand-950/40 border border-brand-900/30 p-2 rounded-lg text-brand-200 text-[11px] leading-relaxed">
+                                  <div className="rounded-lg border border-brand-100 bg-brand-50 p-2 text-sm leading-relaxed text-brand-950">
                                     <strong>Step Action:</strong> {ret.action}
                                   </div>
                                 </div>
@@ -4544,14 +4542,14 @@ export default function DocumentAnalyzerTab() {
                       {displayedReport.fileSummary && (
                         <div 
                           id="report-file-summary-block" 
-                          className={`p-4 bg-slate-50 border border-slate-200 rounded-xl space-y-2 text-xs text-slate-800 transition-all ${
+                          className={`p-4 bg-white border border-slate-200 rounded-xl space-y-2 text-xs text-slate-800 transition-all ${
                             narration.isSegmentActive("summary-main") ? "ring-2 ring-brand-500 bg-amber-50/60 shadow-sm" : ""
                           }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-sans font-bold text-[11px] uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                              <Sparkles className="w-3.5 h-3.5 text-brand-600" /> Executive Case Summary
-                            </span>
+                          <div className="analyzer-report-section-heading flex flex-wrap items-center justify-between gap-2">
+                            <h4 className="flex min-w-0 items-center gap-1.5 text-sm font-bold">
+                              <Sparkles className="report-heading-icon h-3.5 w-3.5" /> Executive Case Summary
+                            </h4>
                             <ParagraphListenButton 
                               segment={getReportSegment("summary-main") || {
                                 id: "summary-main",
@@ -4911,8 +4909,8 @@ export default function DocumentAnalyzerTab() {
                             <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-4 text-xs font-sans" id="report-chronology">
                               {(displayedReport.chronology?.length ?? 0) > 0 && (
                                 <div className="space-y-2">
-                                  <div className="flex items-center justify-between gap-2 pb-1">
-                                    <h4 className="font-display font-bold text-slate-900 text-sm">Chronology (as stated in the document)</h4>
+                                  <div className="analyzer-report-section-heading flex flex-wrap items-center justify-between gap-2">
+                                    <h4 className="min-w-0 text-sm font-bold">Chronology (as stated in the document)</h4>
                                     <SectionListenButton 
                                       sectionId="chronology" 
                                       segments={reportSegments} 
@@ -4968,7 +4966,7 @@ export default function DocumentAnalyzerTab() {
                               )}
                               {(displayedReport.contradictions?.length ?? 0) > 0 && (
                                 <div className="space-y-2 pt-2 border-t border-slate-100">
-                                  <h4 className="font-display font-bold text-slate-900 text-sm">Internal Contradictions</h4>
+                                  <h4 className="analyzer-report-section-heading text-sm font-bold">Internal Contradictions</h4>
                                   <ul className="space-y-2">
                                     {displayedReport.contradictions!.map((c: any, i: number) => {
                                       const isContraActive = narration.isSegmentActive(`contra-${i}`);
@@ -5345,8 +5343,8 @@ export default function DocumentAnalyzerTab() {
                         <div className="space-y-5 animate-fadeIn">
                           {/* Section Header Explanation */}
                           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <h5 className="font-display font-bold text-sm text-slate-900">Findings &amp; Legal Assessment</h5>
+                            <div className="analyzer-report-section-heading flex flex-wrap items-center justify-between gap-2">
+                              <h5 className="min-w-0 text-sm font-bold">Findings &amp; Legal Assessment</h5>
                               <SectionListenButton 
                                 sectionId="guidance" 
                                 segments={reportSegments} 
@@ -5495,8 +5493,8 @@ export default function DocumentAnalyzerTab() {
                               {/* Statutory Omissions */}
                               {((currentDeepReport?.gaps || displayedReport.gaps || []).length > 0) && (
                                 <div className="space-y-2">
-                                  <h5 className="text-xs text-rose-800 font-bold uppercase tracking-wider flex items-center gap-1.5 font-display">
-                                    <ShieldAlert className="w-3.5 h-3.5 text-rose-600 font-bold" />
+                                  <h5 className="analyzer-report-section-heading flex items-center gap-1.5 text-sm font-bold">
+                                    <ShieldAlert className="report-heading-icon h-3.5 w-3.5" />
                                     <span>Statutory Omissions Identified (What CAS Omitted)</span>
                                   </h5>
                                   <div className="grid grid-cols-1 gap-2">
@@ -5512,8 +5510,8 @@ export default function DocumentAnalyzerTab() {
                               {/* Hearing Retorts */}
                               {((currentDeepReport?.retorts || displayedReport.retorts || []).length > 0) && (
                                 <div className="space-y-2">
-                                  <h5 className="text-xs text-brand-800 font-bold uppercase tracking-wider flex items-center gap-1.5 font-display">
-                                    <Scale className="w-3.5 h-3.5 text-brand-600" />
+                                  <h5 className="analyzer-report-section-heading flex items-center gap-1.5 text-sm font-bold">
+                                    <Scale className="report-heading-icon h-3.5 w-3.5" />
                                     <span>Avenue of Defense & Hearing Retorts</span>
                                   </h5>
                                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
