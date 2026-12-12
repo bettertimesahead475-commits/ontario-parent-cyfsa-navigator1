@@ -62,4 +62,14 @@ jobs:
           set -euo pipefail
           site='https://analytics-qa-286.cyfsa-navigator-staging.pages.dev'
           curl -fsS --retry 5 --retry-delay 4 "$site/" >/dev/null
-          test "$(curl -sS -o /dev/null -w '%{http_code}' "$site/api/admin/traffic-analytics")" = '401'
+          # The preview alias can serve static assets before the Functions version starts routing.
+          for i in $(seq 1 15); do
+            code=$(curl -sS --max-time 8 -o /dev/null -w '%{http_code}' "$site/api/admin/traffic-analytics" || true)
+            if [ "$code" = '401' ]; then
+              printf 'Preview functions ready; logged-out admin denied (401).\n'
+              exit 0
+            fi
+            printf 'Waiting for preview functions (HTTP %s).\n' "$code"
+            sleep 3
+          done
+          exit 1
