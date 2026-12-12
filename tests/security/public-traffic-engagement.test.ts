@@ -3,9 +3,10 @@ import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { classifyTraffic, sanitizeTrafficSample, trafficAttribution, trafficPage, type TrafficSample } from '../../shared/trafficAnalytics';
 import { onRequestPost } from '../../functions/api/traffic-event';
+import { verifyTrafficVisit } from '../../functions/api/traffic-verify';
 import { trafficAdminGet, trafficAdminPost } from '../../functions/api/admin/traffic-analytics';
 import { adminError, type AdminIdentity } from '../../functions/api/_admin-auth';
-import { makeModeCookie, verifiedTrafficMode, type TrafficDb, type TrafficEnv, type TrafficStatement } from '../../functions/api/_traffic-runtime';
+import { makeModeCookie, makeTrafficProof, verifiedTrafficMode, type TrafficDb, type TrafficEnv, type TrafficStatement } from '../../functions/api/_traffic-runtime';
 import { pruneTraffic } from '../../workers/traffic-retention';
 
 const root = 'https://cyfsanavigator.com';
@@ -101,8 +102,8 @@ describe('Optional public engagement', () => {
     expect(rows()).toHaveLength(2);
     let result = await adminReport();
     expect(result.segments['likely-visitor']).toEqual({ visits: 1, views: 2, ms: 6000 });
-    expect(result.sources).toEqual([{ label: 'facebook', campaign: 'ontario_parent_30d', visits: 1, views: 2, ms: 6000 }]);
-    expect(result.pages).toHaveLength(2);
+    expect(result.guests.sources).toEqual([{ label: 'facebook', campaign: 'ontario_parent_30d', visits: 1, views: 2, ms: 6000 }]);
+    expect(result.guests.pages).toHaveLength(2);
     expect(JSON.stringify(rows())).not.toContain(mk(1));
     expect(JSON.stringify(result)).not.toContain('visit_key');
     // A late signed tag for an existing visit excludes every view, even older visitor-class samples.
@@ -111,8 +112,45 @@ describe('Optional public engagement', () => {
     result = await adminReport();
     expect(result.segments['likely-visitor'].visits).toBe(0);
     expect(result.segments['product-test']).toEqual({ visits: 1, views: 3, ms: 6100 });
-    expect(result.sources).toEqual([]);
-    expect(result.pages).toEqual([]);
+    expect(result.guests.sources).toEqual([]);
+    expect(result.guests.pages).toEqual([]);
+  });
+
+  it('only promotes tab-bound, fresh proofs from accounts with verified email', async () => {
+    const path = '/api/traffic-verify';
+    const customer = { status: 'verified' as const, emailVerified: true, uid: 'customer-id-test', email: 'customer@example.invalid' };
+    const visit = mk(55);
+    const auth = async () => customer;
+    expect((await verifyTrafficVisit({ request: request(path, { visit }), env }, async () => ({ status: 'denied' }))).status).toBe(401);
+    expect((await verifyTrafficVisit({ request: request(path, { visit }), env }, async () => ({ ...customer, emailVerified: false }))).status).toBe(403);
+    expect((await verifyTrafficVisit({ request: request(path, { visit, customer: 'x@example.invalid' }), env }, auth)).status).toBe(400);
+    expect((await verifyTrafficVisit({ request: request(path, { visit }, { origin: 'https://unknown.invalid' }), env }, auth)).status).toBe(403);
+    const r = await verifyTrafficVisit({ request: request(path, { visit }), env }, auth);
+    expect(r.status).toBe(200);
+    const p = await r.json();
+    expect(Object.keys(p).sort()).toEqual(['expiresAt', 'proof']);
+    expect(JSON.stringify(p)).not.toContain('customer');
+    await put(sample({ visit, view: mk(44), source: 'facebook' }));
+    let summary = await adminReport();
+    expect(summary.segments['verified-account'].visits).toBe(0);
+    await put(sample({ visit, view: mk(44), engaged: false, verification: p.proof }));
+    await put(sample({ visit, view: mk(43), page: '/pricing', verification: p.proof }));
+    await put(sample({ visit: mk(56), view: mk(45), verification: p.proof }));
+    const expired = await makeTrafficProof(mk(57), 'verified-account', secret, Date.now() - 130_000);
+    await put(sample({ visit: mk(57), view: mk(46), verification: expired.proof }));
+    summary = await adminReport();
+    expect(summary.segments['verified-account']).toEqual({ visits: 1, views: 2, ms: 4000 });
+    expect(summary.segments['likely-visitor'].visits).toBe(2);
+    expect(summary.verified.sources[0]).toMatchObject({ label: 'facebook', visits: 1, views: 2 });
+    expect(summary.verified.pages).toHaveLength(2);
+    expect(JSON.stringify(rows())).not.toMatch(/customer|verified-account|example.invalid/);
+    const ownerVisit = mk(58);
+    const own = await verifyTrafficVisit({ request: request(path, { visit: ownerVisit }), env },
+      async () => ({ status: 'verified', ...owner, emailVerified: true }));
+    await put(sample({ visit: ownerVisit, view: mk(47), verification: (await own.json()).proof }));
+    summary = await adminReport();
+    expect(summary.segments.owner.visits).toBe(1);
+    expect(summary.segments['verified-account'].visits).toBe(1);
   });
 
   it('requires admin access and verifies owner and test labels without a uid or email in the cookie', async () => {

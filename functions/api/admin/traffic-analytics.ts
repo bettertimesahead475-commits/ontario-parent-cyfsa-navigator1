@@ -33,27 +33,35 @@ export async function trafficAdminGet({ request, env }: Context, verify: Verify 
   const start = new Date(end.getTime() - Number(days) * 86_400_000);
   const endISO = end.toISOString();
   const startISO = start.toISOString();
-  const src = `SELECT source AS label, campaign, COUNT(*) AS visits, SUM(views) AS views, SUM(ms) AS ms
-    FROM visits WHERE rank = 1 GROUP BY source, campaign ORDER BY visits DESC, source, campaign`;
-  const pages = `SELECT s.page AS label, COUNT(DISTINCT s.visit_key) AS visits, COUNT(*) AS views, SUM(s.active_ms) AS ms
-    FROM samples s JOIN visits v ON v.visit_key = s.visit_key WHERE v.rank = 1
-    GROUP BY s.page ORDER BY views DESC, s.page`;
-  const daysSql = `SELECT substr(first_seen,1,10) AS label, COUNT(*) AS visits, SUM(views) AS views, SUM(ms) AS ms
-    FROM visits WHERE rank = 1 GROUP BY label ORDER BY label DESC`;
+  const verifiedRank = TRAFFIC_CLASSES.indexOf('verified-account');
+  const guestRank = TRAFFIC_CLASSES.indexOf('likely-visitor');
+  const src = `SELECT rank, source AS label, campaign, COUNT(*) AS visits, SUM(views) AS views, SUM(ms) AS ms
+    FROM visits WHERE rank IN (?, ?) GROUP BY rank, source, campaign ORDER BY visits DESC, source, campaign`;
+  const pages = `SELECT v.rank, s.page AS label, COUNT(DISTINCT s.visit_key) AS visits, COUNT(*) AS views, SUM(s.active_ms) AS ms
+    FROM samples s JOIN visits v ON v.visit_key = s.visit_key WHERE v.rank IN (?, ?)
+    GROUP BY v.rank, s.page ORDER BY views DESC, s.page`;
+  const daysSql = `SELECT rank, substr(first_seen,1,10) AS label, COUNT(*) AS visits, SUM(views) AS views, SUM(ms) AS ms
+    FROM visits WHERE rank IN (?, ?) GROUP BY rank, label ORDER BY label DESC`;
   const classes = `SELECT rank, COUNT(*) AS visits, SUM(views) AS views, SUM(ms) AS ms FROM visits GROUP BY rank`;
-  async function report<T>(sql: string): Promise<T[]> {
-    return (await env.TRAFFIC_DB!.prepare(selection + '\n' + sql).bind(startISO, endISO).all<T>()).results ?? [];
+  type Ranked = Dimension & { rank: number };
+  async function report<T>(sql: string, ...ranks: number[]): Promise<T[]> {
+    return (await env.TRAFFIC_DB!.prepare(selection + '\n' + sql).bind(startISO, endISO, ...ranks).all<T>()).results ?? [];
   }
   try {
-    const [raw, sources, byPage, byDay] = await Promise.all([
-      report<Metrics & { rank: number }>(classes), report<Dimension>(src), report<Dimension>(pages), report<Dimension>(daysSql),
+    const ranks = [verifiedRank, guestRank];
+    const [raw, sources, byPage, dates] = await Promise.all([
+      report<Metrics & { rank: number }>(classes), report<Ranked>(src, ...ranks),
+      report<Ranked>(pages, ...ranks), report<Ranked>(daysSql, ...ranks),
     ]);
+    const forRank = (rows: Ranked[], rank: number) =>
+      rows.filter(r => r.rank === rank).map(({ rank: _rank, ...row }) => row);
+    const dimensions = (rank: number) => ({ sources: forRank(sources, rank), pages: forRank(byPage, rank), days: forRank(dates, rank) });
     const segments = Object.fromEntries(TRAFFIC_CLASSES.map((label, rank) => {
       const row = raw.find(v => v.rank === rank);
       return [label, row ? { visits: row.visits, views: row.views, ms: row.ms } : zero];
     })) as Record<TrafficClass, Metrics>;
     return reply({ configured: true, canMarkOwner, range: { from: startISO.slice(0, 10), through: new Date(end.getTime() - 1).toISOString().slice(0, 10), zone: 'UTC' },
-      segments, sources, pages: byPage, days: byDay });
+      segments, verified: dimensions(verifiedRank), guests: dimensions(guestRank) });
   } catch {
     return reply({ error: 'Engagement storage is unavailable. No zero totals were assumed.' }, 503);
   }

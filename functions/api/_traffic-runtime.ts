@@ -1,4 +1,4 @@
-import { isTrafficLiveHost, isTrafficQaPreview, TRAFFIC_QA_HOST, TRAFFIC_MAX_BYTES } from '../../shared/trafficAnalytics';
+import { isTrafficLiveHost, isTrafficQaPreview, TRAFFIC_QA_HOST, TRAFFIC_MAX_BYTES, TRAFFIC_PROOF, type TrafficVerification } from '../../shared/trafficAnalytics';
 
 export type TrafficStatement = {
   bind(...values: unknown[]): TrafficStatement;
@@ -89,3 +89,23 @@ export async function verifiedTrafficMode(request: Request, secret: string, now 
 }
 
 export const trafficHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
+
+// These proofs are tab-bound, short-lived, and contain no identity. They have no authority
+// outside the analytics intake and are not written to D1 or cached on disk.
+const verifyAge = 120;
+export async function makeTrafficProof(visit: string, type: TrafficVerification, secret: string, now = Date.now()) {
+  const until = Math.floor(now / 1000) + verifyAge;
+  const label = type + '.' + until;
+  const mac = hex(await crypto.subtle.sign('HMAC', await key(secret), enc.encode('verified-traffic:v1:' + visit + ':' + label)));
+  return { proof: label + '.' + mac, expiresAt: until * 1000 };
+}
+
+export async function checkTrafficProof(proof: string | undefined, visit: string, secret: string, now = Date.now()): Promise<TrafficVerification | undefined> {
+  if (!proof || !TRAFFIC_PROOF.test(proof)) return;
+  const [type, until, mac] = proof.split('.');
+  const t = Math.floor(now / 1000);
+  if (Number(until) <= t || Number(until) > t + verifyAge) return;
+  const bytes = Uint8Array.from(mac.match(/../g)!, x => parseInt(x, 16));
+  if (await crypto.subtle.verify('HMAC', await key(secret), bytes,
+    enc.encode('verified-traffic:v1:' + visit + ':' + type + '.' + until))) return type as TrafficVerification;
+}

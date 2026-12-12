@@ -68,6 +68,34 @@ describe('traffic consent and active time in the browser', () => {
     expect(f.sessionStorage.getItem('cyfsa_traffic_tab_v1')).toBeNull();
   });
 
+  it('only sends a current account token to the separate opt-in verification route', async () => {
+    const f = fixture();
+    const lib = await import('../../src/lib/trafficAnalytics');
+    const token = vi.fn(async () => 'local-auth-fixture');
+    const proof = 'verified-account.' + String(Math.floor(Date.now() / 1000) + 110) + '.' + '0'.repeat(64);
+    f.fetch.mockImplementation(async input => input === '/api/traffic-verify'
+      ? Response.json({ proof, expiresAt: Date.now() + 110_000 }) : new Response(null, { status: 204 }));
+    expect(lib.observePublicTraffic('/', token)).toBeUndefined();
+    expect(token).not.toHaveBeenCalled();
+    lib.setTrafficChoice(true);
+    expect(lib.observePublicTraffic('/case-workspace', token)).toBeUndefined();
+    const signed = lib.observePublicTraffic('/', token)!;
+    await f.step(1);
+    const visit = f.fetch.mock.calls.find(([input]) => input === '/api/traffic-event');
+    const check = f.fetch.mock.calls.find(([input]) => input === '/api/traffic-verify');
+    expect(visit?.[1].headers).not.toHaveProperty('Authorization');
+    expect(check?.[1].headers).toMatchObject({ Authorization: 'Bearer local-auth-fixture' });
+    expect(Object.keys(JSON.parse(check?.[1].body as string))).toEqual(['visit']);
+    expect(f.fetch.mock.calls.filter(([input]) => input === '/api/traffic-event').at(-1)?.[1].body).toContain(proof);
+    signed();
+    const guest = lib.observePublicTraffic('/pricing')!;
+    await f.step(10);
+    const guestPayload = JSON.parse(f.fetch.mock.calls.filter(([input]) => input === '/api/traffic-event').at(-1)![1].body as string);
+    expect(guestPayload.visit).not.toBe(JSON.parse(visit?.[1].body as string).visit);
+    expect(guestPayload).not.toHaveProperty('verification');
+    guest();
+  });
+
   it('uses the same visit across route transitions but rotates the view id', async () => {
     const f = fixture();
     const lib = await import('../../src/lib/trafficAnalytics');

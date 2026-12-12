@@ -1,6 +1,6 @@
 import { isAutomatedUserAgent } from '../../shared/campaignAnalytics';
 import { classifyTraffic, sanitizeTrafficSample, TRAFFIC_CLASSES } from '../../shared/trafficAnalytics';
-import { sameOriginWrite, trafficConfigured, trafficHeaders, trafficKeys, trafficPayload, verifiedTrafficMode, transientTrafficRateKey, type TrafficEnv } from './_traffic-runtime';
+import { sameOriginWrite, trafficConfigured, trafficHeaders, trafficKeys, trafficPayload, verifiedTrafficMode, transientTrafficRateKey, checkTrafficProof, type TrafficEnv } from './_traffic-runtime';
 
 import { rateLimitRetryAfter } from './_rate-limit';
 
@@ -28,9 +28,10 @@ export async function onRequestPost({ request, env }: { request: Request; env: T
     }
     const [visit, view] = await trafficKeys(secret, s.visit, s.view);
     const mode = await verifiedTrafficMode(request, secret);
+    const verification = mode ? undefined : await checkTrafficProof(s.verification, s.visit, secret);
     const ua = request.headers.get('user-agent');
     const bot = (request as Request & { cf?: { botManagement?: { verifiedBot?: boolean; score?: number } } }).cf?.botManagement;
-    const bucket = classifyTraffic(s, { mode, userAgent: ua, automatedUA: isAutomatedUserAgent(ua), bot });
+    const bucket = classifyTraffic(s, { mode, verification, userAgent: ua, automatedUA: isAutomatedUserAgent(ua), bot });
     await env.TRAFFIC_DB!.prepare(UPSERT).bind(view, visit, s.page, s.source, s.campaign, s.activeMs, TRAFFIC_CLASSES.indexOf(bucket)).run();
   } catch {
     // Do not log page samples, identifiers, or request headers. The admin probe can distinguish unavailable storage.

@@ -16,7 +16,7 @@ export type TrafficSource = typeof TRAFFIC_SOURCES[number];
 export const TRAFFIC_CAMPAIGNS = ['', 'ontario_parent_30d'] as const;
 export type TrafficCampaign = typeof TRAFFIC_CAMPAIGNS[number];
 export const TRAFFIC_CLASSES = [
-  'unknown', 'likely-visitor', 'likely-bot', 'verified-bot', 'internal-unverified', 'product-test', 'owner',
+  'unknown', 'likely-visitor', 'verified-account', 'likely-bot', 'verified-bot', 'internal-unverified', 'product-test', 'owner',
 ] as const; // rank for a whole visit: known automation or internal traffic overrides likely-visitor
 export type TrafficClass = typeof TRAFFIC_CLASSES[number];
 export const TRAFFIC_MAX_ACTIVE_MS = 3_600_000;
@@ -29,7 +29,10 @@ export const TRAFFIC_QA_HOST = 'cyfsa-navigator-staging.pages.dev';
 export const isTrafficLiveHost = (h: string) => h === TRAFFIC_HOST || h === 'www.' + TRAFFIC_HOST;
 export const isTrafficQaPreview = (h: string) => /^[a-z0-9-]{1,63}\.cyfsa-navigator-staging\.pages\.dev$/.test(h);
 
+export type TrafficVerification = 'verified-account' | 'owner' | 'internal-unverified';
 const v4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const isTrafficNonce = (v: unknown): v is string => typeof v === 'string' && v4.test(v);
+export const TRAFFIC_PROOF = /^(verified-account|owner|internal-unverified)\.[0-9]{10}\.[0-9a-f]{64}$/;
 const dimension = <T extends string>(allowed: readonly T[], v: unknown): v is T =>
   typeof v === 'string' && allowed.includes(v as T);
 
@@ -79,29 +82,33 @@ export function trafficAttribution(search: string, referrer: string, ownHost: st
 
 export type TrafficSample = TrafficAttribution & {
   visit: string; view: string; page: TrafficPage; activeMs: number;
-  engaged: boolean; automated: boolean; internal: boolean;
+  engaged: boolean; automated: boolean; internal: boolean; verification?: string;
 };
 const keys = ['visit', 'view', 'page', 'activeMs', 'engaged', 'automated', 'internal', 'source', 'campaign'];
 export function sanitizeTrafficSample(raw: unknown): TrafficSample | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const s = raw as Record<string, unknown>;
-  if (Object.keys(s).length !== keys.length || !keys.every(k => Object.hasOwn(s, k))) return null;
-  if (typeof s.visit !== 'string' || !v4.test(s.visit) || typeof s.view !== 'string' || !v4.test(s.view)) return null;
+  if (!keys.every(k => Object.hasOwn(s, k)) || Object.keys(s).some(k => !keys.includes(k) && k !== 'verification')) return null;
+  if (s.verification !== undefined && (typeof s.verification !== 'string' || !TRAFFIC_PROOF.test(s.verification))) return null;
+  if (!isTrafficNonce(s.visit) || !isTrafficNonce(s.view)) return null;
   if (!dimension(PUBLIC_TRAFFIC_PAGES, s.page) || !dimension(TRAFFIC_SOURCES, s.source) || !dimension(TRAFFIC_CAMPAIGNS, s.campaign)) return null;
   if (typeof s.activeMs !== 'number' || !Number.isSafeInteger(s.activeMs) || s.activeMs < 0 || s.activeMs > TRAFFIC_MAX_ACTIVE_MS) return null;
   if (typeof s.engaged !== 'boolean' || typeof s.automated !== 'boolean' || typeof s.internal !== 'boolean') return null;
   return { visit: s.visit, view: s.view, page: s.page, activeMs: s.activeMs, engaged: s.engaged,
-    automated: s.automated, internal: s.internal, source: s.source, campaign: s.campaign };
+    automated: s.automated, internal: s.internal, source: s.source, campaign: s.campaign,
+    ...(typeof s.verification === 'string' ? { verification: s.verification } : {}) };
 }
 
 export function classifyTraffic(s: TrafficSample, inputs: {
-  mode?: 'owner' | 'product-test'; userAgent?: string | null; automatedUA?: boolean; bot?: { verifiedBot?: boolean; score?: number };
+  mode?: 'owner' | 'product-test'; verification?: TrafficVerification; userAgent?: string | null; automatedUA?: boolean; bot?: { verifiedBot?: boolean; score?: number };
 } = {}): TrafficClass {
   if (inputs.mode) return inputs.mode;
-  if (s.internal) return 'internal-unverified';
+  if (inputs.verification === 'owner') return 'owner';
+  if (s.internal || inputs.verification === 'internal-unverified') return 'internal-unverified';
   if (inputs.bot?.verifiedBot === true) return 'verified-bot';
   const score = inputs.bot?.score;
   if (s.automated || (inputs.automatedUA && Boolean(inputs.userAgent)) || (typeof score === 'number' && score >= 1 && score < 30)) return 'likely-bot';
+  if (inputs.verification === 'verified-account') return 'verified-account';
   if (s.engaged && inputs.userAgent) return 'likely-visitor';
   // Missing browser or interaction signals are not evidence of a person or a bot.
   return 'unknown';

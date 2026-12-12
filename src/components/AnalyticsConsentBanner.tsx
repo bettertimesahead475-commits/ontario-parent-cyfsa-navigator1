@@ -26,7 +26,7 @@ export default function AnalyticsConsentBanner() {
       <div className="mx-auto flex max-w-5xl flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-sm leading-relaxed text-slate-700">
           {traffic
-            ? "Help us understand where visits come from, which public pages people use, and how long the pages are active. We use temporary random browser labels, not your identity, and never record what you type or upload."
+            ? "Help us understand where visits come from, which public pages people use, and how long the pages are active. If you’re signed in, we check that your account is verified without storing your name or email in this report. We never record what you type or upload."
             : "We would like to count visits from our social media campaigns and whether people sign up or use the free analyzer. We record only the campaign name and page area, never anything you type or upload."}
           {traffic && campaign ? " We also record campaign-level signup and Analyzer results, not the documents." : ""}
           {" You can decline and still use the site in full. See our "}<Link href="/privacy" className="font-semibold text-brand-600 underline">Privacy Policy</Link>.

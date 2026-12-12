@@ -8,7 +8,7 @@ CREATE TABLE IF NOT EXISTS public_traffic_views (
   source TEXT NOT NULL,
   campaign TEXT NOT NULL,
   active_ms INTEGER NOT NULL CHECK(active_ms BETWEEN 0 AND 3600000),
-  class_rank INTEGER NOT NULL CHECK(class_rank BETWEEN 0 AND 6)
+  class_rank INTEGER NOT NULL CHECK(class_rank BETWEEN 0 AND 7)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS public_traffic_time ON public_traffic_views(captured_at);
 CREATE INDEX IF NOT EXISTS public_traffic_visit ON public_traffic_views(visit_key);
