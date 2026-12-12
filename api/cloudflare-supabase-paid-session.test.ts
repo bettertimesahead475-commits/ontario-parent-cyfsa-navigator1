@@ -96,6 +96,32 @@ describe('staging paid session read adapter', () => {
     expect(await readVerifiedPaidSession(env, 'u1', sid, denied, options)).toEqual({ status: 'unavailable' });
     expect(denied).toHaveBeenCalledTimes(1);
   });
+  it('falls back cleanly on PostgREST PGRST204 missing granted_credits and fails closed if fallback or redirect fails', async () => {
+    const options = { includeGrantedCredits: true };
+    const pgrst204 = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(init?.redirect).toBe('manual');
+      const search = new URL(url).searchParams;
+      return search.get('select')?.includes('granted_credits')
+        ? Response.json({ code: 'PGRST204', message: "Could not find the 'granted_credits' column" }, { status: 400 })
+        : Response.json([row]);
+    });
+    const ok = await readVerifiedPaidSession(env, 'u1', sid, pgrst204 as typeof fetch, options);
+    expect(ok.status).toBe('verified');
+    expect(ok.status === 'verified' && ok.session).not.toHaveProperty('grantedCredits');
+    expect(pgrst204).toHaveBeenCalledTimes(2);
+
+    const doubleFail = vi.fn(async (url: string) =>
+      new URL(url).searchParams.get('select')?.includes('granted_credits')
+        ? Response.json({ code: 'PGRST204' }, { status: 400 })
+        : new Response('', { status: 503 })
+    );
+    expect(await readVerifiedPaidSession(env, 'u1', sid, doubleFail as typeof fetch, options)).toEqual({ status: 'unavailable' });
+    expect(doubleFail).toHaveBeenCalledTimes(2);
+
+    const redirect302 = vi.fn(async () => new Response('', { status: 302, headers: { Location: 'https://evil.invalid' } }));
+    expect(await readVerifiedPaidSession(env, 'u1', sid, redirect302 as typeof fetch, options)).toEqual({ status: 'unavailable' });
+    expect(redirect302).toHaveBeenCalledTimes(1);
+  });
   it('denies revoked, expired, future-issued and unauthorized paid sessions', async () => {
     const fetcher = (value: unknown) => vi.fn(async () => Response.json([value]));
     const invalid = [
