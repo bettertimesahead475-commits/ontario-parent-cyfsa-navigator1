@@ -73,3 +73,4 @@ jobs:
             sleep 3
           done
           exit 1
+# Refresh the isolated preview after the hosted expiry gate passed on 2026-12-12.
