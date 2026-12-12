@@ -9,6 +9,7 @@ import { E2EBackend, E2E_OTHER_UID, E2E_SESSION, E2E_UID } from "./backend";
 const backend = new E2EBackend();
 const TEXT = "Synthetic record for testing. No warrant was produced to the Respondent.";
 const FILE = "synthetic-affidavit.txt";
+const TEXT_FINDING = "The affidavit says no warrant was produced to the respondent.";
 
 for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "phone", width: 390, height: 844 }]) {
   test(`${viewport.name}: analyzer files a report locally; refresh reopens it and downloads the original`, async ({ page }) => {
@@ -78,22 +79,41 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "
 
     await page.goto("/case-workspace");
     const docs = page.getByRole("region", { name: "Files saved in this browser" });
-    await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
-    if (rapidSecond) await expect(docs.getByText(secondName, { exact: true })).toBeVisible();
+    const savedButtons = docs.getByRole("navigation", { name: "Saved documents" });
+    const savedButton = (name: string) => savedButtons.getByRole("button", { name, exact: true });
+    const selectedPanel = docs.getByRole("article");
+    await expect(savedButton(FILE)).toBeVisible();
+    if (rapidSecond) await expect(savedButton(secondName)).toBeVisible();
     await expect(docs.getByRole("heading", { name: "Parent Case Binder" })).toBeVisible();
     await expect(docs.getByText(/Oldest upload first/)).toBeVisible();
     const findFile = docs.getByRole("searchbox", { name: "Find a file in this binder" });
     await findFile.fill("not a matching filename");
     await expect(docs.getByText("No files match that filename.")).toBeVisible();
-    await expect(docs.getByText(FILE, { exact: true })).toHaveCount(0);
+    await expect(savedButton(FILE)).toHaveCount(0);
+    await expect(selectedPanel).toHaveCount(0);
     await findFile.fill("affidavit");
-    await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
-    if (rapidSecond) await expect(docs.getByText(secondName, { exact: true })).toHaveCount(0);
+    await expect(savedButton(FILE)).toBeVisible();
+    if (rapidSecond) await expect(savedButton(secondName)).toHaveCount(0);
     await page.reload();
-    await expect(docs.getByText(FILE, { exact: true })).toBeVisible();
-    const docRow = docs.getByRole("listitem").filter({ has: page.getByText(FILE, { exact: true }) });
+    await expect(savedButton(FILE)).toBeVisible();
+    // Switching documents shows only the selected document and its own report.
+    if (rapidSecond) {
+      await savedButton(secondName).click();
+      await expect(savedButton(secondName)).toHaveAttribute("aria-pressed", "true");
+      await expect(selectedPanel).toHaveCount(1);
+      await expect(selectedPanel.getByText(secondName, { exact: true })).toBeVisible();
+      await expect(selectedPanel.getByText(FILE, { exact: true })).toHaveCount(0);
+    }
+    await savedButton(FILE).click();
+    await expect(savedButton(FILE)).toHaveAttribute("aria-pressed", "true");
+    if (rapidSecond) await expect(savedButton(secondName)).toHaveAttribute("aria-pressed", "false");
+    await expect(selectedPanel).toHaveCount(1);
+    await expect(selectedPanel.getByText(FILE, { exact: true })).toBeVisible();
+    if (rapidSecond) await expect(selectedPanel.getByText(secondName, { exact: true })).toHaveCount(0);
+    const docRow = selectedPanel;
     await docRow.getByText("Quick Review", { exact: true }).click();
     await expect(docRow.getByRole("button", { name: "Download report data" })).toBeVisible();
+    await expect(docRow.getByText(TEXT_FINDING)).toBeAttached();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 
     const [download] = await Promise.all([page.waitForEvent("download"), docRow.getByRole("button", { name: "Download original" }).click()]);
@@ -102,7 +122,8 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "
     await page.evaluate(uid => localStorage.setItem("e2e_identity", JSON.stringify({ uid, email: "other.e2e@example.test" })), E2E_OTHER_UID);
     await page.reload();
     await expect(docs.getByText("No files saved in this browser for this case yet.", { exact: false })).toBeVisible();
-    await expect(docs.getByText(FILE, { exact: true })).toHaveCount(0);
+    await expect(savedButtons.getByRole("button")).toHaveCount(0);
+    await expect(selectedPanel).toHaveCount(0);
     expect(privateWrites).toEqual([]);
     expect(backend.tables.navigator_case_documents).toHaveLength(0);
     expect(backend.analyzeCalls).toBe(analyzedCount);
