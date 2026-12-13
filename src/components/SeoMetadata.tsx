@@ -22,7 +22,7 @@ function parseRouteTable(table: string): Record<string, PageMeta> {
  * user-count or lawyer-matching claims while the directory is paused).
  */
 export const PUBLIC_ROUTE_META = parseRouteTable(`
-/ :: CYFSA Navigator | Ontario CAS Document Analyzer for Parents :: Understand your CAS documents, explore your rights as an Ontario parent and prepare questions for your lawyer. See a sample report. Information only, no legal advice.
+/ :: CYFSA Navigator | Ontario CAS Document Analyzer for Parents :: Understand CAS documents and your rights as an Ontario parent. See a sample report and prepare questions for your lawyer. Information only, no legal advice.
 /rights :: Parents' Rights in an Ontario CAS Case (CYFSA) :: Plain-language overview of a parent's rights, responsibilities and family impact in an Ontario CAS case under the CYFSA. Legal information, not legal advice.
 /cas-powers-rights :: What a CAS Can and Cannot Do in Ontario :: The legal limits on children's aid society powers under the CYFSA, and the rights parents keep. An issue-spotting guide, not a legal opinion.
 /charter-rights :: Charter Rights in Ontario Child Protection Cases :: How Charter rights relate to CAS interactions and child protection proceedings in Ontario, explained in plain language for parents.
