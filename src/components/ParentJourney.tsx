@@ -392,6 +392,19 @@ export default function ParentJourney({ page }: { page: JourneyPage }) {
       </div>
     </section>
 
+    <section className="mx-auto max-w-5xl px-6 py-10 sm:px-10">
+      <h2 className="font-display text-3xl font-bold text-slate-900">CAS help for parents in Ontario</h2>
+      <p className="mt-3 text-slate-700">If a Children’s Aid Society (CAS) has contacted you about a child protection concern, start with the question on your mind.</p>
+      <ul className="mt-5 grid gap-4 md:grid-cols-2">
+        <li><Link href="/investigation" className="font-semibold text-brand-700 underline underline-offset-4">A CAS worker called. What happens during an investigation?</Link></li>
+        <li><Link href="/rights" className="font-semibold text-brand-700 underline underline-offset-4">What are my rights as a parent dealing with CAS?</Link></li>
+        <li><Link href="/cas-powers-rights" className="font-semibold text-brand-700 underline underline-offset-4">What can Children’s Aid do in Ontario?</Link></li>
+        <li><Link href="/family-court" className="font-semibold text-brand-700 underline underline-offset-4">What happens at a child protection court hearing?</Link></li>
+        <li><Link href="/analysis-example" className="font-semibold text-brand-700 underline underline-offset-4">How can I make sense of my CAS documents?</Link></li>
+        <li><Link href="/cyfsa-guide" className="font-semibold text-brand-700 underline underline-offset-4">What does the CYFSA mean for my family?</Link></li>
+      </ul>
+    </section>
+
     {/* WHAT THIS IS / ISN'T */}
     <section className="space-y-5 px-6 py-10 sm:px-10 md:py-12 bg-slate-50">
       <div className="mx-auto max-w-5xl">
