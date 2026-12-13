@@ -48,7 +48,7 @@ describe('traffic consent and active time in the browser', () => {
     const stop = lib.observePublicTraffic('/')!;
     await f.step(0);
     expect(f.sent().at(-1)).toMatchObject({ source: 'facebook', campaign: 'ontario_parent_30d', activeMs: 0, engaged: false });
-    expect(f.fetch.mock.calls[0][1].referrerPolicy).toBe('no-referrer');
+    expect(f.fetch.mock.calls[0][1]).toMatchObject({ mode: 'cors', referrerPolicy: 'no-referrer', redirect: 'error', credentials: 'same-origin' });
     expect(JSON.stringify(f.sent())).not.toMatch(/profile|must-not-track/);
     await f.step(10_000);
     f.document.visibilityState = 'hidden';
@@ -84,6 +84,7 @@ describe('traffic consent and active time in the browser', () => {
     const visit = f.fetch.mock.calls.find(([input]) => input === '/api/traffic-event');
     const check = f.fetch.mock.calls.find(([input]) => input === '/api/traffic-verify');
     expect(visit?.[1].headers).not.toHaveProperty('Authorization');
+    expect(check?.[1]).toMatchObject({ mode: 'cors', referrerPolicy: 'no-referrer', redirect: 'error', credentials: 'omit' });
     expect(check?.[1].headers).toMatchObject({ Authorization: 'Bearer local-auth-fixture' });
     expect(Object.keys(JSON.parse(check?.[1].body as string))).toEqual(['visit']);
     expect(f.fetch.mock.calls.filter(([input]) => input === '/api/traffic-event').at(-1)?.[1].body).toContain(proof);
