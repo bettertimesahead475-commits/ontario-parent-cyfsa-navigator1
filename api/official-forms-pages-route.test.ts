@@ -1,5 +1,11 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { handleOfficialForms } from "../functions/api/official-forms/[[path]]";
+import { handleAssessment } from "../functions/api/final-case-assessment";
+import { handleProfessionalWorkspace } from "../functions/api/professional-workspace/[[path]]";
+import { consumeFreeToolUse } from "../functions/api/_express-port-auth";
+import { handleMatterAccess } from "../functions/api/_matter-access-handler";
 
 const ENV = { STAGING_SUPABASE_URL: "https://nxfhvebzzobegubefcda.supabase.co", STAGING_SUPABASE_SERVICE_ROLE_KEY: "test-key-not-real" };
 const ID = "7f1c2a3e-1111-4222-8333-944455556666";
@@ -80,5 +86,111 @@ describe("environment guard for the official-form route", () => {
     const seen: string[] = [];
     await handleOfficialForms(req("/api/official-forms"), { ...ENV, ...PROD, APP_ENVIRONMENT: "staging" }, { fetcher: fakeFetch([], seen) });
     expect(seen[0].startsWith(ENV.STAGING_SUPABASE_URL)).toBe(true);
+  });
+});
+
+describe("Cloudflare Workers redirect mode compatibility", () => {
+  it("uses redirect: 'manual' on official-forms upstream fetch and fails closed on 3xx redirects", async () => {
+    let seenRedirect: RequestRedirect | undefined;
+    const redirectFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenRedirect = init?.redirect;
+      return new Response(null, { status: 302, headers: { Location: "https://evil.example/steal" } });
+    }) as unknown as typeof fetch;
+
+    const res = await handleOfficialForms(req("/api/official-forms"), ENV, { fetcher: redirectFetch });
+    expect(seenRedirect).toBe("manual");
+    expect(res.status).toBe(503);
+  });
+
+  it("uses redirect: 'manual' and rejects 3xx redirects for authenticated FCA, professional workspace, free-tool, and matter-access handlers", async () => {
+    const verifiedAuth = async () => ({
+      status: "verified" as const,
+      uid: "synthetic-uid-281",
+      email: "synthetic@example.test",
+      emailVerified: true,
+    });
+
+    const seenRedirects: (RequestRedirect | undefined)[] = [];
+    const redirectFetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seenRedirects.push(init?.redirect);
+      return new Response(null, { status: 302, headers: { Location: "https://evil.example/redirect" } });
+    }) as unknown as typeof fetch;
+
+    const okAuthFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seenRedirects.push(init?.redirect);
+      const u = String(input);
+      if (u.includes("/rest/v1/accounts")) return Response.json([{ id: ID, status: "active" }]);
+      if (u.includes("/rest/v1/navigator_matters")) return Response.json([{ id: ID, title: "Synthetic Matter" }]);
+      if (u.includes("/rest/v1/navigator_matter_members")) return Response.json([]);
+      if (u.includes("/rest/v1/free_tool_usage")) return new Response(null, { status: 201 });
+      return Response.json([]);
+    }) as unknown as typeof fetch;
+
+    // 1. Authenticated FCA: OK synthetic fixture + 302 redirect rejection
+    const fcaOk = await handleAssessment(req("/api/final-case-assessment"), { ...ENV, ANALYZER_ENABLED: "true" }, {
+      authenticate: verifiedAuth,
+      fetcher: okAuthFetch,
+    });
+    expect(fcaOk.status).toBe(200);
+    expect(((await fcaOk.json()) as any).matters).toHaveLength(1);
+
+    const fcaRedirect = await handleAssessment(req("/api/final-case-assessment"), { ...ENV, ANALYZER_ENABLED: "true" }, {
+      authenticate: verifiedAuth,
+      fetcher: redirectFetch,
+    });
+    expect(fcaRedirect.status).toBe(503);
+
+    // 2. Authenticated Professional Workspace: OK synthetic fixture + 302 redirect rejection
+    const pwOk = await handleProfessionalWorkspace(req("/api/professional-workspace/matters"), ENV, {
+      authenticate: verifiedAuth,
+      fetcher: okAuthFetch,
+    });
+    expect(pwOk.status).toBe(200);
+
+    const pwRedirect = await handleProfessionalWorkspace(req("/api/professional-workspace/matters"), ENV, {
+      authenticate: verifiedAuth,
+      fetcher: redirectFetch,
+    });
+    expect(pwRedirect.status).toBe(503);
+
+    // 3. Free tool usage: OK + 302 redirect rejection
+    expect(await consumeFreeToolUse(ENV, "synthetic@example.test", "timeline", okAuthFetch)).toBe("granted");
+    await expect(consumeFreeToolUse(ENV, "synthetic@example.test", "timeline", redirectFetch)).rejects.toThrow();
+
+    // 4. Matter access events: 302 redirect rejection fails closed
+    const maRedirect = await handleMatterAccess(
+      req(`/api/matters/${ID}/access-events`),
+      { ...ENV, MATTER_ACCESS_ENABLED: "true" },
+      { authenticate: verifiedAuth, fetcher: redirectFetch },
+    );
+    expect(maRedirect.status).toBe(503);
+
+    expect(seenRedirects.length).toBeGreaterThanOrEqual(6);
+    expect(seenRedirects.every(r => r === "manual")).toBe(true);
+  });
+
+  it("never uses Workers-unsupported redirect: 'error' in functions/api or workers", () => {
+    const root = process.cwd();
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      if (!fs.existsSync(dir)) return;
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.isFile() && entry.name.endsWith(".ts")) {
+          const content = fs.readFileSync(full, "utf8");
+          const lines = content.split("\n");
+          for (let i = 0; i < lines.length; i++) {
+            const line = lines[i].replace(/\/\/.*$/, "");
+            if (/redirect\s*:\s*['"]error['"]/.test(line)) {
+              offenders.push(`${path.relative(root, full)}:${i + 1}`);
+            }
+          }
+        }
+      }
+    };
+    walk(path.join(root, "functions", "api"));
+    walk(path.join(root, "workers"));
+    expect(offenders).toEqual([]);
   });
 });

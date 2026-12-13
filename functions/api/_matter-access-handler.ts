@@ -64,7 +64,8 @@ export function supabaseRpc(env: MatterAccessEnv, fetcher: typeof fetch): RpcFn 
       method: 'POST',
       headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
       body: JSON.stringify(body),
-      redirect: 'error',
+      // Workers reject redirect:'error'; manual never follows redirects and non-2xx fails closed below.
+      redirect: 'manual',
       signal: AbortSignal.timeout(8000),
     });
     const text = await res.text();

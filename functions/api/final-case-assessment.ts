@@ -109,7 +109,7 @@ export async function handleAssessment(request: Request, env: AnalyzerEnv, deps:
     if (request.method === 'POST' && url.searchParams.get('action') === 'create-matter') {
       const input = await boundedJson(request);
       if (typeof input.title !== 'string' || !input.title.trim() || input.title.trim().length > 200 || typeof input.requestId !== 'string' || !uuid.test(input.requestId)) throw new AssessmentError(400, 'INVALID_MATTER');
-      const res = await fetcher(new URL('/rest/v1/rpc/navigator_parent_matter_setup', resolveSupabaseTarget(env).url).toString(), { method: 'POST', headers, body: JSON.stringify({ p_uid: uid, p_title: input.title.trim(), p_request: input.requestId }), redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const res = await fetcher(new URL('/rest/v1/rpc/navigator_parent_matter_setup', resolveSupabaseTarget(env).url).toString(), { method: 'POST', headers, body: JSON.stringify({ p_uid: uid, p_title: input.title.trim(), p_request: input.requestId }), redirect: 'manual', signal: AbortSignal.timeout(8000) });
       if (!res.ok) throw new AssessmentError(res.status === 403 ? 403 : 503, 'MATTER_SETUP_UNAVAILABLE');
       const matter = await res.json() as { id?: string; title?: string };
       if (matter.id !== input.requestId || typeof matter.title !== 'string') throw new AssessmentError(503, 'MATTER_SETUP_UNAVAILABLE');
@@ -118,7 +118,7 @@ export async function handleAssessment(request: Request, env: AnalyzerEnv, deps:
     async function rows(table: string, query: Record<string, string>): Promise<any[]> {
       const url = new URL('/rest/v1/' + table, resolveSupabaseTarget(env).url);
       for (const [k, v] of Object.entries(query)) url.searchParams.set(k, v);
-      const res = await fetcher(url.toString(), { headers, redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const res = await fetcher(url.toString(), { headers, redirect: 'manual', signal: AbortSignal.timeout(8000) });
       if (!res.ok) throw new AssessmentError(503, 'SOURCE_UNAVAILABLE');
       const body = await res.json();
       if (!Array.isArray(body)) throw new AssessmentError(503, 'SOURCE_UNAVAILABLE');
@@ -159,13 +159,13 @@ export async function handleAssessment(request: Request, env: AnalyzerEnv, deps:
       if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > ASSESSMENT_SOURCE_MAX_CHARS || typeof input.filename !== 'string' || !input.filename.toLowerCase().endsWith('.txt') || input.filename.length > ASSESSMENT_FILENAME_MAX_CHARS) throw new AssessmentError(400, 'INVALID_SOURCE');
       const checksum = await digest(JSON.stringify([input.filename, input.text]));
       const source: AssessmentSource = { id: checksum, document: input.filename, version: checksum, page: 1, text: input.text };
-      const saved = await fetcher(jobObjectUrl(resolveSupabaseTarget(env).url!, sourcePrefix + '/' + checksum, 'write'), { method: 'POST', headers: { ...headers, 'x-upsert': 'false' }, body: JSON.stringify({ uid, matterId, source }), redirect: 'error', signal: AbortSignal.timeout(10000) });
+      const saved = await fetcher(jobObjectUrl(resolveSupabaseTarget(env).url!, sourcePrefix + '/' + checksum, 'write'), { method: 'POST', headers: { ...headers, 'x-upsert': 'false' }, body: JSON.stringify({ uid, matterId, source }), redirect: 'manual', signal: AbortSignal.timeout(10000) });
       if (!saved.ok && saved.status !== 409) throw new AssessmentError(503, 'SOURCE_SAVE_UNAVAILABLE');
       return reply({ saved: true, reused: saved.status === 409 });
     }
     const latestId = 'assessment_' + ownerPrefix + '_' + matterId;
     async function read(id: string): Promise<any | null> {
-      const res = await fetcher(jobObjectUrl(resolveSupabaseTarget(env).url!, id, 'read'), { headers, redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const res = await fetcher(jobObjectUrl(resolveSupabaseTarget(env).url!, id, 'read'), { headers, redirect: 'manual', signal: AbortSignal.timeout(8000) });
       if (res.status === 404) return null;
       if (!res.ok) throw new AssessmentError(503, 'REPORT_STORAGE_UNAVAILABLE');
       const body = await res.json() as any;
@@ -173,7 +173,7 @@ export async function handleAssessment(request: Request, env: AnalyzerEnv, deps:
       return body;
     }
     async function save(id: string, body: unknown) {
-      const res = await fetcher(jobObjectUrl(resolveSupabaseTarget(env).url!, id, 'write'), { method: 'POST', headers: { ...headers, 'x-upsert': 'true' }, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(8000) });
+      const res = await fetcher(jobObjectUrl(resolveSupabaseTarget(env).url!, id, 'write'), { method: 'POST', headers: { ...headers, 'x-upsert': 'true' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(8000) });
       if (!res.ok) throw new AssessmentError(503, 'REPORT_STORAGE_UNAVAILABLE');
     }
     if (request.method === 'GET') {
@@ -181,7 +181,7 @@ export async function handleAssessment(request: Request, env: AnalyzerEnv, deps:
       return reply({ report: latest?.status === 'completed' ? latest.report : null, allowance });
     }
     if (request.method !== 'POST' || !paid) throw new AssessmentError(405, 'METHOD_NOT_ALLOWED');
-    const listed = await fetcher(new URL('/storage/v1/object/list/analysis_jobs', resolveSupabaseTarget(env).url).toString(), { method: 'POST', headers, body: JSON.stringify({ prefix: sourcePrefix, limit: 21, sortBy: { column: 'name', order: 'asc' } }), redirect: 'error', signal: AbortSignal.timeout(8000) });
+    const listed = await fetcher(new URL('/storage/v1/object/list/analysis_jobs', resolveSupabaseTarget(env).url).toString(), { method: 'POST', headers, body: JSON.stringify({ prefix: sourcePrefix, limit: 21, sortBy: { column: 'name', order: 'asc' } }), redirect: 'manual', signal: AbortSignal.timeout(8000) });
     if (!listed.ok) throw new AssessmentError(503, 'SOURCE_UNAVAILABLE');
     const docs = await listed.json() as { name: string }[];
     if (!Array.isArray(docs)) throw new AssessmentError(503, 'SOURCE_UNAVAILABLE');
