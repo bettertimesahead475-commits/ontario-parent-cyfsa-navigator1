@@ -58,4 +58,16 @@ describe("protected route sign-in recovery", () => {
     render(<RequireAuth><div>Analyzer contents</div></RequireAuth>);
     expect(screen.getByText("Analyzer contents")).toBeTruthy();
   });
+
+  it("re-verifies auth on persisted bfcache pageshow so back navigation never exposes a signed-out user's view", () => {
+    auth.currentUser = { uid: "account-a" };
+    render(<RequireAuth><div>Analyzer contents</div></RequireAuth>);
+    expect(screen.getByText("Analyzer contents")).toBeTruthy();
+    auth.currentUser = null;
+    const pageShow = new Event("pageshow") as PageTransitionEvent;
+    Object.defineProperty(pageShow, "persisted", { value: true });
+    act(() => { window.dispatchEvent(pageShow); });
+    expect(screen.queryByText("Analyzer contents")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Sign in to continue" })).toBeTruthy();
+  });
 });

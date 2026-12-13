@@ -45,8 +45,14 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
       }
     );
 
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) setUser(auth.currentUser ?? null);
+    };
+    window.addEventListener("pageshow", onPageShow);
+
     return () => {
       clearTimeout(timer);
+      window.removeEventListener("pageshow", onPageShow);
       unsubscribe();
     };
   }, []);
