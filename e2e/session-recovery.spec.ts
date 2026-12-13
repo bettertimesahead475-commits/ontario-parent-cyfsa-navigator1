@@ -303,3 +303,159 @@ test("completed two-document Final Report reopens after network drop and re-sign
     expect(r.body).not.toContain("March 4");
   }
 });
+
+test("two tabs with a pending analysis: sign-out/account switch blocks delayed completion and lets the original user resume without duplicate charge", async ({ context, page }) => {
+  const backend = new E2EBackend();
+  const reportA = syntheticReport(
+    "synthetic-affidavit.txt",
+    "Delayed Account A completion must never render or persist for Account B.",
+    "The worker stated they attended on March 4, 2026.",
+  );
+  let analyzePosts = 0;
+  let capturedJobId = "";
+  let releaseDelayedPost!: () => void;
+  const delayedPostGate = new Promise<void>(resolve => { releaseDelayedPost = resolve; });
+  let delayedPostArrived!: () => void;
+  const delayedPostSeen = new Promise<void>(resolve => { delayedPostArrived = resolve; });
+  let jobPollCount = 0;
+
+  // Context-level routing covers both Tab 1 and Tab 2 against the same disposable in-memory backend.
+  await context.route("**/api/**", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const auth = req.headers()["authorization"] || "";
+
+    if (url.pathname === "/api/analyze" && req.method() === "POST") {
+      analyzePosts += 1;
+      const body = JSON.parse(req.postData() || "{}") as { analysisId?: string };
+      capturedJobId = body.analysisId || `delayed-job-${analyzePosts}`;
+      delayedPostArrived();
+      await delayedPostGate;
+      return fulfillJson(route, 200, reportA);
+    }
+
+    if (url.pathname.startsWith("/api/analyze/job/") && req.method() === "GET") {
+      jobPollCount += 1;
+      if (auth !== `Bearer e2e:${E2E_UID}`) {
+        return fulfillJson(route, 403, { error: "Forbidden", code: "FORBIDDEN" });
+      }
+      return fulfillJson(route, 200, { status: "completed", jobId: capturedJobId, report: reportA });
+    }
+
+    return dispatchBackend(route, backend);
+  });
+
+  await seedOwner(page);
+  await page.goto("/document-analyzer");
+  const picker = page.locator('input[type="file"][accept*=".txt"]');
+  await expect(picker).toBeAttached({ timeout: 30_000 });
+
+  // Tab 1 starts an analysis whose HTTP completion will arrive late.
+  await picker.setInputFiles(AFFIDAVIT);
+  await delayedPostSeen;
+  expect(analyzePosts).toBe(1);
+
+  // Tab 2 opens in the same browser context, signs out Account A, and switches to Account B.
+  const tab2 = await context.newPage();
+  await tab2.goto("/document-analyzer");
+  await expect(tab2.getByRole("button", { name: "Sign Out" })).toBeVisible({ timeout: 30_000 });
+  await tab2.getByRole("button", { name: "Sign Out" }).click();
+
+  // Tab 1 receives the cross-tab auth change immediately and locks behind the sign-in gate.
+  await expect(page.getByRole("heading", { name: "Sign in to continue" })).toBeVisible({ timeout: 15_000 });
+
+  // Tab 2 signs in as Account B in the same shared browser (Sign Out redirects Tab 2 to /).
+  await switchIdentity(tab2, E2E_OTHER_UID, "other.e2e@example.test", E2E_OTHER_SESSION);
+  await tab2.goto("/document-analyzer");
+  await tab2.getByRole("button", { name: "Sign in with Google" }).click();
+  await expect(tab2.locator('input[type="file"][accept*=".txt"]')).toBeAttached({ timeout: 30_000 });
+
+  // Tab 1 remounts for Account B cleanly before Account A's delayed completion arrives.
+  await expect(picker).toBeAttached({ timeout: 15_000 });
+
+  // Release Account A's delayed HTTP 200 completion while Account B is active in both tabs.
+  releaseDelayedPost();
+  await page.waitForTimeout(400);
+
+  // Account B must never see Account A's delayed report in UI or scoped localStorage.
+  await expect(page.getByText("Delayed Account A completion must never render")).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 3, name: "synthetic-affidavit.txt" })).toHaveCount(0);
+  const storageCheck = await page.evaluate(([uidA, uidB, jobId]) => ({
+    ownerJobPointer: localStorage.getItem(`OPA_ACTIVE_ANALYZER_JOB_ID_${uidA}`),
+    otherQuick: localStorage.getItem(`OPA_QUICK_REVIEW_SNAPSHOTS_${uidB}`) || "",
+    otherProgress: localStorage.getItem(`OPA_DOC_ANALYZER_PROGRESS_${uidB}`) || "",
+    expectedJobId: jobId,
+  }), [E2E_UID, E2E_OTHER_UID, capturedJobId]);
+  expect(storageCheck.ownerJobPointer).toBe(capturedJobId);
+  expect(storageCheck.otherQuick).not.toContain("Delayed Account A completion");
+  expect(storageCheck.otherProgress).not.toContain("synthetic-affidavit.txt");
+  await tab2.close();
+
+  // Original user (Account A) signs back in and resumes via GET /api/analyze/job/:jobId without duplicate POST/charge.
+  await switchIdentity(page, E2E_UID, "e2e@example.test", E2E_SESSION);
+  await page.reload();
+  await expect(page.getByText("Delayed Account A completion must never render").first()).toBeVisible({ timeout: 30_000 });
+  expect(analyzePosts).toBe(1);
+  expect(jobPollCount).toBeGreaterThanOrEqual(1);
+});
+
+test("back/forward navigation after sign-out and account switch never reveals a cached report, and desktop/mobile navigation keep working", async ({ page }) => {
+  const backend = new E2EBackend();
+  const cachedMarker = "Account A private cached report marker";
+  await page.route("**/api/**", async route => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === "/api/analyze" && req.method() === "POST") {
+      return fulfillJson(route, 200, syntheticReport(
+        "synthetic-affidavit.txt",
+        cachedMarker,
+        "The worker stated they attended on March 4, 2026.",
+      ));
+    }
+    return dispatchBackend(route, backend);
+  });
+
+  await seedOwner(page);
+  await page.goto("/document-analyzer");
+  const picker = page.locator('input[type="file"][accept*=".txt"]');
+  await expect(picker).toBeAttached({ timeout: 30_000 });
+  await picker.setInputFiles(AFFIDAVIT);
+  await expect(page.getByText(cachedMarker).first()).toBeVisible({ timeout: 30_000 });
+
+  // Sign out directly from /document-analyzer (redirects to /), then press Browser Back to the cached report route.
+  const desktopNav = page.getByRole("navigation", { name: "Main navigation" });
+  await page.getByRole("button", { name: "Sign Out" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/document-analyzer$/);
+  await expect(page.getByRole("heading", { name: "Sign in to continue" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText(cachedMarker)).toHaveCount(0);
+
+  // Switch to Account B, sign in, navigate forward/back: Account A's cached report must never reappear.
+  await switchIdentity(page, E2E_OTHER_UID, "other.e2e@example.test", E2E_OTHER_SESSION);
+  await page.getByRole("button", { name: "Sign in with Google" }).click();
+  await expect(picker).toBeAttached({ timeout: 30_000 });
+  await expect(page.getByText(cachedMarker)).toHaveCount(0);
+
+  await page.goForward();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/document-analyzer$/);
+  await expect(page.getByText(cachedMarker)).toHaveCount(0);
+
+  // Desktop navigation still opens and navigates cleanly after account switch.
+  await desktopNav.getByRole("button", { name: "My Case" }).click();
+  const binderLink = desktopNav.locator('a[href="/case-workspace"]').first();
+  await expect(binderLink).toBeVisible();
+  await binderLink.click();
+  await expect(page).toHaveURL(/\/case-workspace$/);
+
+  // Mobile navigation still opens and navigates cleanly after account switch.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Open navigation menu" }).click();
+  const mobileNav = page.locator("#mobile-nav-panel");
+  await expect(mobileNav).toBeVisible();
+  await mobileNav.getByRole("link", { name: "Start Here" }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(mobileNav).toBeHidden();
+});

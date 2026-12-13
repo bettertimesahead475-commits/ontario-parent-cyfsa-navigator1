@@ -527,6 +527,8 @@ export default function DocumentAnalyzerTab() {
   useEffect(() => {
     if (!activeJobId) return;
     let cancelled = false;
+    const pollOwner = currentQueueOwner();
+    const isSamePollOwner = () => !cancelled && currentQueueOwner() === pollOwner;
     let releaseRecovery!: () => void;
     const gate = new Promise<void>(resolve => { releaseRecovery = resolve; });
     recoveryAnalysisGate.current = gate;
@@ -545,9 +547,9 @@ export default function DocumentAnalyzerTab() {
     setSingleAnalysisError("");
     setAnalyzerState("ANALYZING");
     setStreamingProgress({ stage: "reviewing_evidence", percent: 0, message: "Reconnecting to your analysis on the server..." });
-    pollAnalysisJob(activeJobId, { isCancelled: () => cancelled, onProgress: applyJobProgress, fetcher: apiFetch })
+    pollAnalysisJob(activeJobId, { isCancelled: () => !isSamePollOwner(), onProgress: applyJobProgress, fetcher: apiFetch })
       .then(async outcome => {
-        if (cancelled) return;
+        if (!isSamePollOwner()) return;
         // A recovered report belongs to its saved request, not whichever file is selected or still processing.
         const owner = currentQueueOwner();
         const target = owner ? readAnalysisRecoveryTarget(owner, activeJobId) : null;
@@ -586,10 +588,10 @@ export default function DocumentAnalyzerTab() {
               : f
           ));
         }
-        if (!cancelled) clearActiveJob();
+        if (isSamePollOwner()) clearActiveJob();
       })
       .catch((err: any) => {
-        if (cancelled || err?.code === "CANCELLED") return;
+        if (!isSamePollOwner() || err?.code === "CANCELLED") return;
         setAnalyzerState("ERROR");
         setSingleAnalysisErrorCode(err?.code || null);
         const errMsg = err?.message || "We couldn't check on your analysis. Your document is safe.";
@@ -2197,7 +2199,9 @@ export default function DocumentAnalyzerTab() {
 
   // Re-run single analysis on demand
   const triggerSingleAnalysis = async (file: OrganizedFile, workspaceTarget = captureAnalysisWorkspaceTarget(), isCurrent = () => true) => {
-    if (!isCurrent() || analysisInFlightRef.current || recoveryAnalysisGate.current) return; // never two analyses at once
+    const startingOwner = workspaceTarget?.owner ?? currentQueueOwner();
+    const isStillSameSession = () => isCurrent() && currentQueueOwner() === startingOwner;
+    if (!isStillSameSession() || analysisInFlightRef.current || recoveryAnalysisGate.current) return; // never two analyses at once
     analysisInFlightRef.current = true;
     let releaseForeground!: () => void;
     const gate = new Promise<void>(resolve => { releaseForeground = resolve; });
@@ -2276,7 +2280,7 @@ export default function DocumentAnalyzerTab() {
       // connection follows the job record; it never re-sends a new analysis.
       const followServerJob = () => {
         setStreamingProgress(prev => ({ ...prev, message: "Reconnecting to your analysis on the server..." }));
-        return recoverAnalysisReport(analysisId, { isCancelled: () => stopWaitingRef.current || !isCurrent(), onProgress: applyJobProgress });
+        return recoverAnalysisReport(analysisId, { isCancelled: () => stopWaitingRef.current || !isStillSameSession(), onProgress: applyJobProgress });
       };
 
       let report: any = null;
@@ -2309,7 +2313,7 @@ export default function DocumentAnalyzerTab() {
                 setIsProcessingStalled(false);
                 setStreamingProgress(prev => ({ ...prev, stage, percent: Math.max(prev.percent, percent), message }));
               },
-            }, { isCancelled: () => stopWaitingRef.current || !isCurrent() });
+            }, { isCancelled: () => stopWaitingRef.current || !isStillSameSession() });
           }
           const isStream = (response.headers.get("content-type") || "").includes("text/event-stream");
           // A JSON reply is a saved report (200) or an error (thrown by safeReadJson with its code and retryable flag).
@@ -2344,13 +2348,13 @@ export default function DocumentAnalyzerTab() {
           });
         },
         recover: followServerJob,
-        isCancelled: () => stopWaitingRef.current || !isCurrent(),
+        isCancelled: () => stopWaitingRef.current || !isStillSameSession(),
         onWait: (wait) => {
           setStreamingProgress(prev => ({ ...prev, message: `${wait.reason} Trying again in ${Math.round(wait.waitMs / 1000)} seconds.` }));
         },
       });
 
-      if (!isCurrent()) return;
+      if (!isStillSameSession()) return;
       if (!report.complianceMatrix) {
         try {
           report.complianceMatrix = buildComplianceMatrixFromReport(
@@ -2415,13 +2419,13 @@ export default function DocumentAnalyzerTab() {
       autoUploadToTemplates(report, file.name, file.id);
       // Commit to the browser before discarding the job pointer so a reload can recover the same report.
       await saveCompletedToWorkspace(workspaceTarget, workspaceMode, report, payload.textContent || "", file, localDocumentId);
-      if (!isCurrent()) return;
+      if (!isStillSameSession()) return;
       if (workspaceTarget) forgetAnalysisRecoveryTarget(workspaceTarget.owner, analysisId);
       forgetAnalysisJobId(undefined, workspaceTarget?.owner ?? currentQueueOwner(), analysisId);
       setActiveJobId(null);
 
     } catch (err: any) {
-      if (!isCurrent()) return;
+      if (!isStillSameSession()) return;
       if (err?.code === "CANCELLED") {
         // The parent chose to stop waiting. The job id stays saved so a reload can still recover it.
         return;

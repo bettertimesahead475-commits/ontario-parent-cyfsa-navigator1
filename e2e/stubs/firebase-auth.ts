@@ -74,3 +74,14 @@ export async function signOut() {
   auth.currentUser = null;
   notify();
 }
+
+// Mirror Firebase Auth's cross-tab session broadcast when another tab signs out or switches accounts.
+if (typeof window !== "undefined") {
+  window.addEventListener("storage", event => {
+    if (event.key !== SIGNED_OUT_KEY && event.key !== IDENTITY_KEY && event.key !== null) return;
+    const next = initialUser();
+    if (auth.currentUser?.uid === next?.uid && auth.currentUser?.email === next?.email) return;
+    auth.currentUser = next;
+    notify();
+  });
+}
