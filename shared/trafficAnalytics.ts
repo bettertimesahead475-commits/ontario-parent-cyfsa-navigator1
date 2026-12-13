@@ -24,6 +24,14 @@ export const TRAFFIC_WINDOW_DAYS = 30;
 export const TRAFFIC_RETENTION_DAYS = 35;
 export const TRAFFIC_MAX_BYTES = 768;
 export const TRAFFIC_CONSENT_EVENT = 'cyfsa-traffic-choice';
+// Non-CORS POSTs with no-referrer get Origin: null in browsers. Keep the
+// genuine Origin for the server's strict same-origin check without sending a
+// Referer, and never follow redirects (especially on the verification route).
+export const TRAFFIC_REQUEST_POLICY = {
+  mode: 'cors',
+  referrerPolicy: 'no-referrer',
+  redirect: 'error',
+} as const;
 export const TRAFFIC_HOST = 'cyfsanavigator.com';
 export const TRAFFIC_QA_HOST = 'cyfsa-navigator-staging.pages.dev';
 export const isTrafficLiveHost = (h: string) => h === TRAFFIC_HOST || h === 'www.' + TRAFFIC_HOST;

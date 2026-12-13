@@ -1,6 +1,6 @@
 import { isInternalAnalyticsExcluded } from './analytics';
 import {
-  TRAFFIC_CONSENT_EVENT, isTrafficLiveHost, isTrafficQaPreview, TRAFFIC_QA_HOST, TRAFFIC_MAX_ACTIVE_MS, TRAFFIC_PROOF, trafficAttribution, trafficPage,
+  TRAFFIC_CONSENT_EVENT, isTrafficLiveHost, isTrafficQaPreview, TRAFFIC_QA_HOST, TRAFFIC_MAX_ACTIVE_MS, TRAFFIC_PROOF, TRAFFIC_REQUEST_POLICY, trafficAttribution, trafficPage,
   type TrafficAttribution, type TrafficSample,
 } from '../../shared/trafficAnalytics';
 
@@ -90,10 +90,10 @@ export function observePublicTraffic(path: string, accountToken?: () => Promise<
     const payload: TrafficSample = { visit: v.id, view, page, source: v.source, campaign: v.campaign,
       activeMs, engaged, automated: navigator.webdriver === true, internal: isInternalAnalyticsExcluded(), ...(proof ? { verification: proof } : {}) };
     touchTab(v);
-    // fetch permits referrerPolicy=no-referrer: even same-site page queries never reach this intake.
+    // Share the browser Origin (hostname only), never the referring path or query.
     void fetch('/api/traffic-event', {
-      method: 'POST', mode: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
-      keepalive: true, credentials: 'same-origin', referrerPolicy: 'no-referrer', cache: 'no-store',
+      ...TRAFFIC_REQUEST_POLICY, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+      keepalive: true, credentials: 'same-origin', cache: 'no-store',
     }).then(r => { if (!r.ok && r.status !== 400 && r.status !== 403) pendingRetry = true; }).catch(() => { pendingRetry = true; });
   };
   const checkAccount = async () => {
@@ -106,7 +106,7 @@ export function observePublicTraffic(path: string, accountToken?: () => Promise<
       const token = await accountToken();
       if (!token || stopped || trafficChoice() !== 'yes' || tab?.id !== v.id) return;
       const r = await fetch('/api/traffic-verify', {
-        method: 'POST', mode: 'same-origin', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store',
+        ...TRAFFIC_REQUEST_POLICY, method: 'POST', credentials: 'omit', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
         body: JSON.stringify({ visit: v.id }),
       });
