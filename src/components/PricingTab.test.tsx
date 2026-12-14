@@ -140,11 +140,11 @@ describe('PricingTab Branding & Payment Instructions', () => {
     expect(screen.queryByText(/Create Payment Instructions/i)).toBeNull();
   });
 
-  it('describes the automatic payment check and activation under Your orders, with no emailed-code promise', () => {
+  it('describes the payment check and activation under Your orders, with no emailed-code promise', () => {
     render(<PricingTab currentTier="Basic" onChangeTier={vi.fn()} />);
 
     // The payment-check Worker approves the order and the customer activates it in their account; no code is emailed.
-    expect(screen.getAllByText(/Your transfer is checked automatically/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/We match your transfer to your order/i).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/under Your orders/i).length).toBeGreaterThan(0);
     expect(screen.queryByText(/access code is delivered directly to your email/i)).toBeNull();
     expect(screen.queryByText(/Enter the code here to activate/i)).toBeNull();

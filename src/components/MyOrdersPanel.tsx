@@ -57,7 +57,7 @@ export default function MyOrdersPanel({ signedIn, onActivated, onRenewalDue }: {
     onRenewalDue?.([]);
   }, [signedIn, load, onRenewalDue]);
 
-  // Payments are checked automatically, so while an order waits for its e-Transfer the list refreshes itself once a
+  // Payments can be approved automatically (or by hand), so while an order waits for its e-Transfer the list refreshes itself once a
   // minute (only while the tab is visible) and "Activate now" appears without a manual refresh.
   const waiting = signedIn && (orders ?? []).some((o) => o.state === "awaiting_verification");
   useEffect(() => {

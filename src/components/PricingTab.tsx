@@ -41,11 +41,10 @@ interface PricingTabProps {
   firebaseSignedIn?: boolean;
 }
 
-// The payment-check Worker (workers/payment-check-cron, AUTO_APPROVE_ENABLED) reads the Interac Autodeposit email, checks
-// it, and approves the order; the customer then activates it under Your orders. A transfer that fails any check goes to
-// the owner. Keep this text in step with that Worker: if automatic approval is switched off, change it back.
+// True whether the payment-check Worker approves the order (AUTO_APPROVE_ENABLED) or the owner does by hand, so it promises
+// no speed. Once automatic approval has run live, this can say "usually within minutes".
 const PAYMENT_CHECK_PROMISE =
-  "Your transfer is checked automatically, usually within minutes of it arriving. Once it is matched, we email you and your order shows \u201cActivate now\u201d under Your orders. If anything doesn't match, we check it by hand and email you.";
+  "We match your transfer to your order and email you once it is confirmed. Your order then shows \u201cActivate now\u201d under Your orders.";
 
 const FALLBACK_TIER_PRICES: Record<string, number> = {
   Basic: 19.99,
