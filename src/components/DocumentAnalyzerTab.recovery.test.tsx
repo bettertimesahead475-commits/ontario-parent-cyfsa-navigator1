@@ -121,6 +121,23 @@ it("files a resumed report only against its matching analyzed document and start
 });
 
 describe("saved analysis after a sign-in problem", () => {
+  it("only offers sign-in when the selected document's saved job requires it", async () => {
+    localStorage.setItem("OPA_DOC_ANALYZER_PROGRESS", JSON.stringify({
+      selectedFileId: "selected-file",
+      organizedFiles: [{
+        id: "selected-file", analysisId: JOB, name: "synthetic.txt", content: "Synthetic document.",
+        mimeType: "text/plain", category: "Court Filings", uploadedAt: "Today", analysisStatus: "analyzing",
+      }],
+    }));
+    await renderWithSavedJob(async () => {
+      throw new ApiResponseError("Please sign in again to see this analysis.", 401, "SIGN_IN_REQUIRED", false);
+    });
+    expect(await screen.findByRole("heading", { name: "synthetic.txt" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Sign in to continue" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Retry Analysis" })).toBeNull();
+    expect(analyzeCalls()).toHaveLength(0);
+  });
+
   it("shows sign-in, keeps the saved job, and never offers a new Retry or starts another analysis", async () => {
     await renderWithSavedJob(async () => {
       throw new ApiResponseError("Please sign in again to see this analysis.", 401, "SIGN_IN_REQUIRED", false);

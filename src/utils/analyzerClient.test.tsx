@@ -62,6 +62,20 @@ describe("queued analyzer responses", () => {
     await expect(readAnalysisResponse(response(200, '{"documentTitle":"Legacy"}'))).resolves.toEqual({ documentTitle: "Legacy" });
   });
 
+  it("passes unknown queued progress through without inventing a percentage", async () => {
+    const jobId = "job_12345678";
+    const onStage = vi.fn();
+    const fetcher = vi.fn()
+      .mockResolvedValueOnce(response(200, JSON.stringify({ jobId, status: "queued" })))
+      .mockResolvedValueOnce(response(200, JSON.stringify({ jobId, status: "queued", percent: 20 })))
+      .mockResolvedValueOnce(response(200, JSON.stringify({ jobId, status: "completed", report: {} })));
+    await readAnalysisResponse(response(202, JSON.stringify({ jobId })), { onStage }, { fetcher, intervalMs: 0 });
+    expect(onStage.mock.calls).toEqual([
+      ["queued", undefined, "Analysis is running."],
+      ["queued", 20, "Analysis is running."],
+    ]);
+  });
+
   it("keeps the existing SSE completion shape unchanged", async () => {
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
