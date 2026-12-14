@@ -16,12 +16,37 @@ const INTERAC_SIGNING_DOMAINS = ["payments.interac.ca", "interac.ca"];
 const GOOGLE_AUTHSERV_ID = "mx.google.com";
 
 export const REFERENCE_IN_MEMO = /\bPS-[A-Z0-9]{4,12}\b/g;
-const AUTODEPOSIT = /\b(?:automatically\s+deposited|deposited\s+automatically|fonds\s+(?:ont\s+été\s+)?déposés\s+automatiquement)\b/i;
+// Text is whitespace-normalised (single spaces) before these run, so none needs a repeated whitespace class.
+const AUTODEPOSIT = /\b(?:automatically deposited|deposited automatically|fonds (?:ont été )?déposés automatiquement)\b/i;
 // "sent you $19.99 (CAD)", "Amount: $19.99", "Amount $19.99 CAD". Thousands separators are allowed.
 const AMOUNT_PHRASES = [
-  /\bsent\s+you\s+\$\s?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?)/gi,
-  /\bamount\s*:?\s*\$\s?([0-9]{1,3}(?:,[0-9]{3})*(?:\.[0-9]{2})?)/gi,
+  /\bsent you \$ ?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/gi,
+  /\bamount:? \$ ?(\d{1,3}(?:,\d{3})*(?:\.\d{2})?)/gi,
 ];
+
+/** Collapses every run of whitespace to one space, in one linear pass (no regular expression). */
+export function squashSpaces(text: string): string {
+  let out = "";
+  let pendingSpace = false;
+  for (const ch of text) {
+    if (ch === " " || ch === "\t" || ch === "\u00a0" || ch === "\f" || ch === "\v") { pendingSpace = out.length > 0; continue; }
+    if (pendingSpace) { out += " "; pendingSpace = false; }
+    out += ch;
+  }
+  return out;
+}
+
+/** Removes everything between < and > in one linear pass. */
+function stripTags(html: string): string {
+  let out = "";
+  let inTag = false;
+  for (const ch of html) {
+    if (ch === "<") { inTag = true; out += " "; continue; }
+    if (ch === ">" && inTag) { inTag = false; continue; }
+    if (!inTag) out += ch;
+  }
+  return out;
+}
 
 function headerValues(headers: GmailHeader[] | undefined, name: string): string[] {
   const wanted = name.toLowerCase();
@@ -35,8 +60,9 @@ function isInteracDomain(domain: string): boolean {
 
 /** The address inside a From header ("Interac <notify@payments.interac.ca>" or a bare address). */
 export function fromAddress(value: string): string | null {
-  const angle = /<([^<>\s]+@[^<>\s]+)>/.exec(value);
-  const bare = angle ? angle[1] : value.trim();
+  const open = value.lastIndexOf("<");
+  const close = value.lastIndexOf(">");
+  const bare = open >= 0 && close > open ? value.slice(open + 1, close).trim() : value.trim();
   return /^[^\s@<>]+@[^\s@<>]+$/.test(bare) ? bare.toLowerCase() : null;
 }
 
@@ -73,15 +99,14 @@ export function htmlToText(html: string): string {
     .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<\/(p|div|tr|td|th|li|h[1-6]|table)>/gi, "\n")
-    .replace(/<[^>]*>/g, " ")
+    .split("\n").map(stripTags).join("\n")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
     .replace(/&gt;/gi, ">")
     .replace(/&quot;/gi, '"')
     .replace(/&#39;|&apos;/gi, "'")
-    .replace(/&#36;/g, "$")
-    .replace(/[ \t]+/g, " ");
+    .replace(/&#36;/g, "$");
 }
 
 /** The plain-text body when there is one, otherwise the HTML body as text. */
@@ -104,14 +129,15 @@ export type DepositCheck =
 
 /** Finds the payer's message, the order reference in it, the deposited amount and the Autodeposit wording. */
 export function readInteracDeposit(text: string): DepositCheck {
-  const lines = text.split(/\r?\n/).map((l) => l.trim());
+  const lines = text.split("\n").map((l) => squashSpaces(l.replace("\r", "")).trim());
   const memoIndexes: number[] = [];
   let memo = "";
   for (let i = 0; i < lines.length; i++) {
-    const m = /^(?:message|memo)\s*:\s*(.*)$/i.exec(lines[i]);
-    if (!m) continue;
+    const label = /^(?:message|memo) ?:/i.exec(lines[i]);
+    if (!label) continue;
+    const value = lines[i].slice(label[0].length).trim();
     memoIndexes.push(i);
-    if (m[1]) memo = m[1];
+    if (value) memo = value;
     else {
       // Label and value in separate table cells: the value is the next non-empty line.
       let j = i + 1;

@@ -60,6 +60,11 @@ Then the customer gets the payment-received and receipt emails and activates the
 in an email can be used by someone else. The owner gets an alert for every automatic approval and for every email that
 failed a check (with the reason), exactly as before.
 
+Mail for `chris@cyfsanavigator.com` is received by ImprovMX (the domain's MX records point to mx1/mx2.improvmx.com) and
+forwarded to another mailbox. The Gmail grants must belong to the Gmail account ImprovMX forwards to. Forwarding breaks
+SPF, so the check relies on Interac's DKIM signature surviving the forward; confirm on one real notification that Gmail's
+top `Authentication-Results` header shows `dkim=pass` for interac.ca and `dmarc=pass` before setting `AUTO_APPROVE_ENABLED`.
+
 Before switching it on: Autodeposit must be registered at the bank for the address customers pay (`PAYMENT_EMAIL`), and
 the Gmail account the Worker reads must be the one that receives those Interac emails. The parser has been tested against
 the Interac wording known when it was written; check the first real automatic approval (or failed check) in the alert.
