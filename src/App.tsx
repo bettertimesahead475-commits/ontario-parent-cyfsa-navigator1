@@ -47,6 +47,10 @@ const CaseActionWorkspace = lazy(() => import("./components/CaseActionWorkspace"
 const RequireAuth = lazy(() => import("./components/RequireAuth"));
 const LegalChatPanel = lazy(() => import("./components/LegalChatPanel"));
 const MigrationNotice = lazy(() => import("./components/MigrationNotice"));
+const StartLandingPage = lazy(() => import("./components/StartLandingPage"));
+
+/** Ad landing pages: no navigation rail, export desk or floating widgets, so the one next step stands out. */
+const FOCUSED_LANDING_PATHS = ["/start"];
 import { onAuthStateChanged, User as FirebaseUser } from "firebase/auth";
 import { setQueueOwnerProvider } from "./utils/caseWorkspace/durableQueue";
 import { auth, signOutOfAccount } from "./utils/firebase";
@@ -428,7 +432,7 @@ export default function App() {
       </Suspense>
 
       {/* Main Secondary Sub-header: Navigation Rail (Desktop) */}
-      <nav ref={desktopNavRef} aria-label="Main navigation" className="bg-white border-b border-slate-200/80 no-print py-1.5 hidden md:block" id="desktop-routing-rail">
+      {!FOCUSED_LANDING_PATHS.includes(location) && <nav ref={desktopNavRef} aria-label="Main navigation" className="bg-white border-b border-slate-200/80 no-print py-1.5 hidden md:block" id="desktop-routing-rail">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex gap-2 flex-wrap py-1">
             {navGroups.map(group => {
@@ -452,7 +456,7 @@ export default function App() {
             })}
           </div>
         </div>
-      </nav>
+      </nav>}
 
       {/* Primary Main Content Area container */}
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4 md:pt-6 pb-32 md:pb-6" id="main-frame-area">
@@ -461,6 +465,7 @@ export default function App() {
           <Switch>
           <Route path="/cloudflare-auth-diagnostic"><CloudflareAuthDiagnostic /></Route>
           <Route path="/"><ParentJourney page="home" /></Route>
+          <Route path="/start"><StartLandingPage /></Route>
           <Route path="/rights"><ParentJourney page="rights" /></Route>
           <Route path="/cas-powers-rights"><CASRightsLimitsTab /></Route>
           <Route path="/cyfsa-procedure"><ParentJourney page="procedure" /></Route>
@@ -618,7 +623,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 space-y-4">
           
           {/* Real-time PDF / Printexport contextual launcher block */}
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-5 bg-slate-50 border border-slate-200 rounded-2xl" id="footer-print-actions">
+          {!FOCUSED_LANDING_PATHS.includes(location) && <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 p-5 bg-slate-50 border border-slate-200 rounded-2xl" id="footer-print-actions">
             <div>
               <h2 className="font-display font-bold text-slate-900 text-sm flex items-center gap-2">
                 <Printer className="w-4 h-4 text-brand-600 shrink-0" />
@@ -717,7 +722,7 @@ export default function App() {
                 </button>
               )}
             </div>
-          </div>
+          </div>}
 
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between text-xs text-slate-500 gap-4 pt-4 border-t border-slate-100 pb-2">
             <div className="space-y-1">
@@ -736,7 +741,7 @@ export default function App() {
         </div>
       </footer>
 
-      {nonCriticalWidgetsReady && (
+      {nonCriticalWidgetsReady && !FOCUSED_LANDING_PATHS.includes(location) && (
         <Suspense fallback={null}>
           <StatutoryBookmarkSidebar />
           <FloatingTTS />
@@ -748,7 +753,7 @@ export default function App() {
       )}
       
       {/* Symmetrical Floating Glossary Access (Bottom Left) */}
-      <button
+      {!FOCUSED_LANDING_PATHS.includes(location) && <button
         onClick={() => setTerminologyOpen(true)}
         title="Open CYFSA Legal Terminology Glossary"
         aria-label="Open CYFSA Legal Terminology Glossary"
@@ -756,7 +761,7 @@ export default function App() {
         id="legal-terminology-floating-btn"
       >
         <BookOpen className="w-5 h-5 group-hover:scale-110 transition-transform" />
-      </button>
+      </button>}
 
       {terminologyOpen && (
         <Suspense fallback={null}>
