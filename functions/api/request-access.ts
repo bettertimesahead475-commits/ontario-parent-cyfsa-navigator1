@@ -52,7 +52,7 @@ function formatAmount(amount: number): string {
 }
 
 export function getInstructions(referenceNumber: string, amount: number, paymentEmail: string): string {
-  return `Send an Interac e-transfer for $${formatAmount(amount)} CAD to ${paymentEmail}. Put "${referenceNumber}" in the message/memo field so your payment can be matched. Once it's confirmed, you'll receive an access code.`;
+  return `Send an Interac e-transfer for $${formatAmount(amount)} CAD to ${paymentEmail}. Put only "${referenceNumber}" in the message/memo field so your payment can be matched automatically. Once it arrives, we email you and your order shows "Activate now" under Your orders.`;
 }
 
 interface Env extends TransactionalEmailEnv {

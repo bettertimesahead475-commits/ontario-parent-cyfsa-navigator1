@@ -17,9 +17,13 @@ Set with `npx wrangler secret put <NAME> --config wrangler.payment-check-cron.js
 | `SUPABASE_URL` | Project URL of the environment this Worker serves | PostgREST calls |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role key for the same project | PostgREST calls |
 
-Optional plain variables: `PAYMENT_EMAIL` (default `chris@cyfsanavigator.com`) and `ADMIN_ALERT_EMAIL` (alert recipient, defaults to `PAYMENT_EMAIL`).
+Optional plain variables: `PAYMENT_EMAIL` (default `chris@cyfsanavigator.com`), `ADMIN_ALERT_EMAIL` (alert recipient, defaults to `PAYMENT_EMAIL`),
+`AUTO_APPROVE_ENABLED` (`"true"` turns on automatic approval, anything else keeps alert-only) and
+`TRANSACTIONAL_EMAIL_ALLOWLIST` (optional, limits customer emails to listed addresses for a first live test).
 
-**Database target:** confirm `SUPABASE_URL` against the deployed binding before setting it. Do not infer it from a project name. Migrations stay on hold until this is verified.
+**Database target:** `SUPABASE_URL` must be the project the live site uses. As of 2026-12-06 that is `nxfhvebzzobegubefcda`
+(see `functions/api/_supabase-target.ts`). Its two Worker tables do not exist yet: apply
+`supabase/migrations_pending_approval/create_payment_check_tables.sql` first (owner approval needed).
 
 ## Google OAuth configuration (owner, once; free)
 
@@ -34,10 +38,36 @@ Optional plain variables: `PAYMENT_EMAIL` (default `chris@cyfsanavigator.com`) a
 
 Never paste tokens or secrets into logs, source, issues or PR text. The Worker logs only error codes and counts.
 
+## Automatic approval (`AUTO_APPROVE_ENABLED=true`)
+
+The Worker approves an order by itself only when every check passes (`interac-verify.ts`, `auto-approve.ts`):
+
+1. **Real Interac email.** From address on `payments.interac.ca`, and the newest `Authentication-Results` header (added by
+   Google on arrival, so a sender cannot forge it) shows DKIM pass for an Interac domain and DMARC pass for
+   `payments.interac.ca`.
+2. **Money actually deposited.** The email says the funds were automatically deposited (Autodeposit). A transfer waiting
+   to be accepted can still be cancelled by the sender, so it never approves anything.
+3. **One reference, one amount.** Exactly one `PS-…` reference in the payer's message. The deposit wording and an amount
+   must appear above the payer's message, and every amount outside it must agree, so memo text cannot fake either.
+4. **Matching order.** One pending order with that reference (a shared reference is refused), a package that can be
+   activated, a customer email, an amount from the price up to $1 over, an email received after the order was placed,
+   and no refund on record (unreadable refund history refuses).
+5. **Once only.** Compare-and-set from `pending` to `approved`; each Gmail message is processed once. If the audit record
+   cannot be written the approval is undone.
+
+Then the customer gets the payment-received and receipt emails and activates the order from their own signed-in account
+("Activate now" under Your orders, `/api/claim-purchase`). No access code is created or emailed by the Worker, so nothing
+in an email can be used by someone else. The owner gets an alert for every automatic approval and for every email that
+failed a check (with the reason), exactly as before.
+
+Before switching it on: Autodeposit must be registered at the bank for the address customers pay (`PAYMENT_EMAIL`), and
+the Gmail account the Worker reads must be the one that receives those Interac emails. The parser has been tested against
+the Interac wording known when it was written; check the first real automatic approval (or failed check) in the alert.
+
 ## Behaviour
 
 - Duplicate protection: `gmail_processed_messages` by message id, `stale_payment_alerts` by reference number. Both checks **fail closed**: if they cannot be read, no alert is sent for that item.
-- A payment match only alerts the owner. Access is granted solely by the owner's admin-secret approval route.
+- With automatic approval off, a payment match only alerts the owner, who approves it in the admin console.
 - Known residual risk: if an alert is sent but recording it fails, the next run alerts again. A unique constraint on `gmail_processed_messages.message_id` prevents this.
 
 ## Tests

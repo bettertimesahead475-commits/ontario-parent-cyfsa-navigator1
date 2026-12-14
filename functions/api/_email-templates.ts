@@ -53,7 +53,7 @@ export function renderTransactionalEmail(kind: TransactionalKind, data: Template
         `Reference: ${ref}`,
         '',
         `Put "${ref}" in the e-Transfer message so your payment can be matched.`,
-        'An administrator confirms every payment by hand after the funds arrive. You will get another email when it is confirmed.',
+        'Your payment is checked automatically, usually within minutes of it arriving. You will get another email when it is confirmed.',
       ];
       break;
     case 'payment_confirmation':

@@ -41,10 +41,11 @@ interface PricingTabProps {
   firebaseSignedIn?: boolean;
 }
 
-// Every transfer is matched to its payment reference and approved by a person before a code is issued; nothing
-// issues codes automatically. Keep this promise in step with how quickly the owner actually checks.
-const CODE_DELIVERY_PROMISE =
-  "We match your transfer to your payment reference by hand and email your access code, usually within a few hours between 9 a.m. and 9 p.m. Eastern.";
+// The payment-check Worker (workers/payment-check-cron, AUTO_APPROVE_ENABLED) reads the Interac Autodeposit email, checks
+// it, and approves the order; the customer then activates it under Your orders. A transfer that fails any check goes to
+// the owner. Keep this text in step with that Worker: if automatic approval is switched off, change it back.
+const PAYMENT_CHECK_PROMISE =
+  "Your transfer is checked automatically, usually within minutes of it arriving. Once it is matched, we email you and your order shows \u201cActivate now\u201d under Your orders. If anything doesn't match, we check it by hand and email you.";
 
 const FALLBACK_TIER_PRICES: Record<string, number> = {
   Basic: 19.99,
@@ -1187,7 +1188,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
               Ontario Legal Compliance &amp; Data Privacy
             </h4>
             <p className="text-gray-500 text-xs mt-1 leading-relaxed">
-              No card numbers or banking passwords are ever collected. Payment is completed securely via standard Interac e-Transfer. {CODE_DELIVERY_PROMISE} Bank settlement clears per standard Interac banking rules.
+              No card numbers or banking passwords are ever collected. Payment is completed securely via standard Interac e-Transfer. {PAYMENT_CHECK_PROMISE} Bank settlement clears per standard Interac banking rules.
             </p>
           </div>
         </div>
@@ -1351,10 +1352,10 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                 <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 text-[11px] text-blue-900 leading-relaxed">
                   <p className="font-semibold mb-1 flex items-center gap-1">
                     <Info className="w-3.5 h-3.5 text-blue-700" />
-                    <span>How you get your access code</span>
+                    <span>How your plan is activated</span>
                   </p>
                   <p className="text-blue-800 text-[10.5px]">
-                    You can close this page and come back later. {CODE_DELIVERY_PROMISE} Enter the code here to activate your plan. (Bank settlement occurs per standard Interac timelines.)
+                    You can close this page and come back later. {PAYMENT_CHECK_PROMISE} Sign in with the same Google account to activate it. (Bank settlement occurs per standard Interac timelines.)
                   </p>
                 </div>
 

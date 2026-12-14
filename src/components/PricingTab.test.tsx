@@ -136,13 +136,14 @@ describe('PricingTab Branding & Payment Instructions', () => {
     expect(screen.queryByText(/Create Payment Instructions/i)).toBeNull();
   });
 
-  it('describes the hand-checked code delivery honestly, with no automated-listener claim', () => {
+  it('describes the automatic payment check and activation under Your orders, with no emailed-code promise', () => {
     render(<PricingTab currentTier="Basic" onChangeTier={vi.fn()} />);
 
-    // Codes are only ever issued by an administrator's approval, so the page must not promise automation.
-    expect(screen.getAllByText(/match your transfer to your payment reference by hand/i).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/automated payment listener/i)).toBeNull();
-    expect(screen.queryByText(/Our automated system monitors/i)).toBeNull();
+    // The payment-check Worker approves the order and the customer activates it in their account; no code is emailed.
+    expect(screen.getAllByText(/Your transfer is checked automatically/i).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/under Your orders/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/access code is delivered directly to your email/i)).toBeNull();
+    expect(screen.queryByText(/Enter the code here to activate/i)).toBeNull();
   });
 
   describe('e-Transfer destination comes from the server (env.PAYMENT_EMAIL via request-access payTo)', () => {
