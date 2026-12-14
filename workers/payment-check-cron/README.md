@@ -64,7 +64,12 @@ failed a check (with the reason), exactly as before.
 `functions/api/_payment-email.ts`), and Autodeposit is registered for that address. The Worker's read grant
 (`GMAIL_REFRESH_TOKEN`) must be signed in as that same Gmail account, so Interac's emails arrive directly with no
 forwarding. (`chris@cyfsanavigator.com` is forwarded by ImprovMX, which can break the sender checks, so it is not used for
-payments.) Alerts still go to `chris@cyfsanavigator.com`. Check one real notification in the alert before setting
+payments.) Alerts still go to `chris@cyfsanavigator.com`.
+
+Autodeposit is also registered for `chris@cyfsanavigator.com` and `donations.ontarioparentassist@gmail.com`, but the site
+never shows those for payments. The Worker only approves Interac emails that land in the inbox it reads. An e-Transfer
+sent to either other address is approved by hand in the admin console, unless its notification reaches this same inbox,
+and a forwarded notification may fail the sender check and fall back to a manual alert anyway. Check one real notification in the alert before setting
 `AUTO_APPROVE_ENABLED`.
 
 Before switching it on: Autodeposit must be registered at the bank for the address customers pay (the site's `PAYMENT_EMAIL`), and
