@@ -115,7 +115,7 @@ describe('memory', () => {
     const [a] = await seed(s, 'a', null, { content: 'note one' });
     await seed(s, 'b', null, { content: 'other' });
     expect(await s.list('a', null)).toHaveLength(1);
-    expect(await s.remove('b', a.id)).toBe(false);
+    expect(await s.remove('b', a.id)).toBe(0);
     expect(await s.removeAll('a', null)).toBe(1);
     expect(await s.list('b', null)).toHaveLength(1);
   });

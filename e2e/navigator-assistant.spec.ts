@@ -111,7 +111,7 @@ test("Navigator reads the Analyzer's case and saved reports, remembers correctio
         chatBodies.push(req.postDataJSON());
         res = await chatRoute({ request, env, deps: { fetcher, authenticate, build } } as never);
       } else if (path === "/api/v2/navigator-history") res = await historyRoute({ request, env, deps: { authenticate, rest } } as never);
-      else if (path === "/api/v2/navigator-memory") res = await memoryRoute({ request, env, deps: { authenticate, store: memory } } as never);
+      else if (path === "/api/v2/navigator-memory") res = await memoryRoute({ request, env, deps: { authenticate, store: memory, rest } } as never);
       else res = await backend.dispatch(request);
       await route.fulfill({ status: res.status, headers: Object.fromEntries(res.headers), body: Buffer.from(await res.arrayBuffer()) });
     });

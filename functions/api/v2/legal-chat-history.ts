@@ -7,7 +7,7 @@
  *   GET    /api/v2/legal-chat-history                 list sessions (newest first)
  *   GET    /api/v2/legal-chat-history?session=<id>    one session with its messages
  *   PATCH  /api/v2/legal-chat-history                 body {session_id, title}
- *   DELETE /api/v2/legal-chat-history?session=<id>    delete a session and its messages
+ *   DELETE /api/v2/legal-chat-history?session=<id>    delete a session, its messages and Navigator memory taken from it
  */
 import { verifyFirebaseRequest } from '../_auth-check';
 import { createRest, type CaseEnv } from '../_parent-cases';
@@ -16,10 +16,12 @@ import {
   deleteSession, getSessionWithMessages, listSessions, renameSession,
 } from '../../../shared/legal-intelligence/chat-history';
 import type { RestCall } from '../../../shared/legal-intelligence/supabase-chat-adapters';
+import { purgeSessionMemory } from '../../../shared/navigator-ai/supabase-adapters';
 
 interface Env extends CaseEnv {
   LEGAL_CHAT_ENABLED?: string;
   LEGAL_CHAT_STORE_CONFIRMED?: string;
+  NAVIGATOR_MEMORY_STORE_CONFIRMED?: string;
 }
 
 export interface HistoryDeps {
@@ -66,6 +68,8 @@ export async function handleChatHistory(request: Request, env: Env, deps: Histor
 
     if (request.method === 'DELETE') {
       if (!sessionParam) return json({ error: 'INVALID_REQUEST', message: 'session is required.' }, 400);
+      // The tables are shared with the Navigator assistant: memory taken from this conversation goes with it.
+      if (env.NAVIGATOR_MEMORY_STORE_CONFIRMED === 'true') await purgeSessionMemory(rest, identity.uid, sessionParam);
       const removed = await deleteSession(rest, identity.uid, sessionParam);
       return removed ? json({ deleted: true }) : json({ error: 'NOT_FOUND' }, 404);
     }

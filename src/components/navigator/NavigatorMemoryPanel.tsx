@@ -74,12 +74,16 @@ export default function NavigatorMemoryPanel({ caseId, refreshKey, onClose }: { 
   };
   const remove = async (id: string) => {
     const res = await apiFetch(`/api/v2/navigator-memory?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    if (res.ok) void load(); else setMessage("That note was not deleted.");
+    if (res.ok) void load(); else setMessage((await res.json().catch(() => null))?.message ?? "That note was not deleted.");
   };
+  const scope = caseId ? "for this case" : "in your general notes";
   const removeAll = async () => {
-    if (!window.confirm("Forget everything the assistant remembers for this case?")) return;
+    if (!window.confirm(`Forget everything the assistant remembers ${scope}, including earlier versions and your quoted words?`)) return;
     const res = await apiFetch(`/api/v2/navigator-memory?all=true${caseQuery ? `&${caseQuery}` : ""}`, { method: "DELETE" });
-    if (res.ok) void load(); else setMessage("The notes were not deleted.");
+    const body = await res.json().catch(() => null);
+    if (!res.ok) { setMessage(body?.message ?? "The notes were not deleted."); return; }
+    await load();
+    setMessage(body?.deleted ? "Everything was forgotten." : "Nothing was saved, so there was nothing to forget.");
   };
 
   return <aside aria-label="What the assistant remembers" className="rounded-xl border border-slate-200 bg-white p-3 text-sm shadow-sm">
@@ -124,6 +128,7 @@ export default function NavigatorMemoryPanel({ caseId, refreshKey, onClose }: { 
           </li>;
         })}
       </ul>}
-    {active.length > 0 && <button type="button" onClick={removeAll} className="mt-3 text-xs text-red-700 underline">Forget everything for this case</button>}
+    {/* Always offered once loaded: earlier versions and quotes can remain when no note is active, or when loading failed. */}
+    {items !== null && <button type="button" onClick={removeAll} className="mt-3 text-xs text-red-700 underline">Forget everything {scope}</button>}
   </aside>;
 }

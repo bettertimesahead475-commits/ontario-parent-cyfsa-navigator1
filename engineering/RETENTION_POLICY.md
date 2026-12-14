@@ -42,3 +42,26 @@ later proceeding. A fixed period set without owner review could remove evidence 
 3. Add the warning and export steps, with tests.
 4. Deploy a scheduled Worker that calls `runRetentionSweep(env, { ..., enforce: true })`, after the owner
    authorizes deployment and the service secret is set.
+
+## Navigator assistant memory (feature-flagged, default OFF)
+Navigator memory (`navigator_memory`) holds notes taken from what the parent told the assistant, the parent's quoted
+words (`source_quote`), and every earlier version of a corrected note. It follows the same rule as case documents:
+**no fixed or automatic retention period.** Nothing is removed on a timer; nothing is kept after the parent deletes it.
+
+What is deleted, and when (all versions and quotes, scoped to the verified Firebase uid, which is text, never a UUID):
+
+| Trigger | What is removed | Where |
+|---|---|---|
+| Parent deletes one note | The note and its whole correction chain | `navigator_memory_forget_chain` (contract: `engineering/contracts/navigator-memory-sql.md`) |
+| Parent chooses "Forget everything" | Every version in that case (or in general notes), active or not; offered even when no note is active | `DELETE /api/v2/navigator-memory?all=true` |
+| Parent deletes a conversation | Every version taken from that conversation, before the conversation itself; no earlier version is restored | `purgeSessionMemory`, called by `navigator-history` and `legal-chat-history` |
+| Case deletion | Every version for that owner and case | `purgeCaseMemory` (no case-deletion route exists yet; any future one must call it) |
+| Account deletion (handled manually by email today) | Every version for that owner | `purgeAccountMemory` (the manual deletion procedure must run it or the equivalent `delete ... where user_id = <uid>`) |
+
+Invited reviewers never read, change or delete the owner's memory: the memory routes need case ownership for reads and
+edits, and deletions only ever remove the caller's own rows.
+
+Integration dependencies (Migration Engineer, SQL not in this change): `navigator_memory_forget_chain`, the ownership
+checks inside `navigator_memory_apply`, and `on delete cascade` for `source_session_id` / `source_message_id`, so a
+conversation removed by any other path cannot leave quotes behind. Until they are applied, keep
+`NAVIGATOR_MEMORY_STORE_CONFIRMED` off; single-note deletion answers 503 without the function.
