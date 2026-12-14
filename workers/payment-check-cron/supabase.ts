@@ -1,6 +1,6 @@
 // PostgREST client for the payments tables, using the service-role key as a Worker secret.
 // Reads throw on failure (fail closed). Inserts do not throw, matching the Supabase JS calls in gmailAgent.ts.
-import type { PaymentDbPort, StalePaymentRow } from "./types";
+import type { AutoApprovePort, PaymentDbPort, PendingPaymentRow, StalePaymentRow } from "./types";
 
 export interface SupabaseCredentials {
   url: string;
@@ -66,6 +66,49 @@ export function createSupabasePaymentDb(creds: SupabaseCredentials, fetchFn: typ
     },
     insertStaleAlert(referenceNumber) {
       return insert("stale_payment_alerts", { reference_number: referenceNumber });
+    },
+  };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Filter that addresses exactly this payment row: its primary key when present, else its reference. */
+function rowFilter(row: PendingPaymentRow): string {
+  return row.id && UUID.test(row.id) ? `id=eq.${row.id}` : `reference_number=eq.${encodeURIComponent(String(row.reference_number))}`;
+}
+
+/** The payments-table half of automatic approval. Every call throws on an HTTP failure (fail closed). */
+export function createSupabaseApprovalDb(
+  creds: SupabaseCredentials,
+  fetchFn: typeof fetch = fetch,
+): Pick<AutoApprovePort, "paymentsByReference" | "approvePending" | "revertApproval"> {
+  const base = `${stripTrailingSlashes(creds.url)}/rest/v1`;
+  const headers = { apikey: creds.serviceRoleKey, Authorization: `Bearer ${creds.serviceRoleKey}` };
+  const patch = async (filter: string, body: Record<string, unknown>): Promise<unknown[]> => {
+    const res = await fetchFn(`${base}/payments?${filter}`, {
+      method: "PATCH",
+      headers: { ...headers, "Content-Type": "application/json", Prefer: "return=representation" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) throw new Error(`update payments failed (HTTP ${res.status})`);
+    return (await res.json()) as unknown[];
+  };
+  return {
+    async paymentsByReference(reference) {
+      const res = await fetchFn(
+        `${base}/payments?select=id,reference_number,amount,plan,status,notes,submitted_at&reference_number=eq.${encodeURIComponent(reference)}&limit=2`,
+        { headers },
+      );
+      if (!res.ok) throw new Error(`read payments failed (HTTP ${res.status})`);
+      return (await res.json()) as PendingPaymentRow[];
+    },
+    async approvePending(row, approvedAtIso) {
+      // Compare-and-set: only a row that is still pending moves, so two runs (or the owner) cannot both approve it.
+      const moved = await patch(`${rowFilter(row)}&status=eq.pending`, { status: "approved", approved_at: approvedAtIso });
+      return moved.length === 1;
+    },
+    async revertApproval(row) {
+      await patch(`${rowFilter(row)}&status=eq.approved`, { status: "pending", approved_at: null });
     },
   };
 }

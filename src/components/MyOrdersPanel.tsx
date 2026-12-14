@@ -19,9 +19,11 @@ const STATE_LABEL: Record<OrderState, string> = {
 // Plans whose new code extends the active entitlement; other plans start a new pack.
 const EXTENDS_ON_RENEWAL = new Set(["Pro", "Community5", "Community10", "Community25"]);
 
+export const ORDER_REFRESH_MS = 60_000;
+
 const formatCad = (n: number) => n.toLocaleString("en-CA", { style: "currency", currency: "CAD" });
 
-/** The signed-in customer's own e-Transfer orders, their status, and one-click activation once an administrator has verified the funds. */
+/** The signed-in customer's own e-Transfer orders, their status, and one-click activation once the funds are verified (automatically or by the owner). */
 export default function MyOrdersPanel({ signedIn, onActivated, onRenewalDue }: { signedIn: boolean; onActivated: (tier: AccessTier) => void; onRenewalDue?: (tiers: string[]) => void }) {
   const [orders, setOrders] = useState<Order[] | null>(null);
   const [entitlements, setEntitlements] = useState<Entitlement[]>([]);
@@ -54,6 +56,17 @@ export default function MyOrdersPanel({ signedIn, onActivated, onRenewalDue }: {
     setOrders(null); setEntitlements([]); setMessage(""); setError("");
     onRenewalDue?.([]);
   }, [signedIn, load, onRenewalDue]);
+
+  // Payments can be approved automatically (or by hand), so while an order waits for its e-Transfer the list refreshes itself once a
+  // minute (only while the tab is visible) and "Activate now" appears without a manual refresh.
+  const waiting = signedIn && (orders ?? []).some((o) => o.state === "awaiting_verification");
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load();
+    }, ORDER_REFRESH_MS);
+    return () => window.clearInterval(timer);
+  }, [waiting, load]);
 
   const activate = async (referenceNumber: string) => {
     setBusyRef(referenceNumber);
