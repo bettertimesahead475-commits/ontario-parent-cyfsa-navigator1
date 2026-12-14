@@ -55,6 +55,13 @@ const adminReport = () => trafficAdminGet({ request: request('/api/admin/traffic
 describe('Optional public engagement', () => {
   it('normalizes only public routes, registered labels and known referral domains', () => {
     expect(trafficPage('/learn/a-public-slug')).toBe('/learn');
+    expect(trafficPage('/start')).toBe('/start');
+    expect(trafficPage('/start/')).toBe('/start');
+    expect(trafficPage('/start/case-specific-segment')).toBeUndefined();
+    for (const tag of ['Ontario_Parent_30d', 'ontario-parent-30d']) {
+      expect(trafficAttribution('?utm_source=fb&utm_campaign=' + tag, '', 'cyfsanavigator.com'))
+        .toEqual({ source: 'facebook', campaign: 'ontario_parent_30d' });
+    }
     for (const route of ['/legal-chat', '/case-workspace/child', '/document-analyzer', '/family-court?name=child', '/signup']) {
       expect(trafficPage(route)).toBeUndefined();
     }
