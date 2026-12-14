@@ -16,7 +16,8 @@ import { randomUUID } from "node:crypto";
 import {
   handleGetCaseAssessment, handleRequestCaseAssessment, type AssessmentEnv, type CaseAssessmentDeps,
 } from "../functions/api/_case-assessment";
-import { handleAnalysisSync, handleListItems, handleSetParentNote } from "../functions/api/_case-items";
+import { handleAnalysisSync, handleCreateAssistantItem, handleListItems, handleSetParentNote } from "../functions/api/_case-items";
+import { handleCaseAssistant } from "../functions/api/_case-assistant";
 import {
   handleDeleteDocument, handleDocumentFile, handleListDocuments, handleUploadDocument,
 } from "../functions/api/_case-documents";
@@ -51,6 +52,22 @@ function goodAssessment(prompt: string): string {
     verified_facts: [{ text: "The affidavit says no warrant was produced.", basis: "verified", sources: [id], quote: "No warrant was produced" }],
     outstanding_requirements: [{ text: "Produce the signed warrant and the date it was served on the Respondent", basis: "analysis", sources: [id] }],
   });
+}
+
+/**
+ * The Case Assistant's scripted model: it cites the source that holds the warrant passage and proposes one lawyer
+ * question quoting it, as a correct model would. The server still checks the citation and the quotation.
+ */
+function scriptedAssistantReply(prompt: string): string {
+  const blocks = prompt.split(/\n(?=\[S\d+\] )/);
+  const hit = blocks.find((b) => /no warrant was produced/i.test(b));
+  const id = /^\[(S\d+)\]/.exec(hit?.trim() ?? "")?.[1];
+  if (!id) return "Your documents here don't show that.";
+  const quote = /no warrant was produced to the respondent\./i.exec(hit ?? "")?.[0] ?? "";
+  return `Your affidavit says no warrant was produced [${id}]. That is what the worker wrote; it is not a finding by a court.\n\n` +
+    "```workspace-suggestions\n" +
+    JSON.stringify([{ kind: "QUESTION_FOR_LAWYER", title: "Ask about the removal without a warrant", details: "The affidavit says no warrant was produced. Ask your lawyer what that means for your case.", sourceIds: [id], quote, date: "" }]) +
+    "\n```";
 }
 
 export type ModelMode = "good" | "invalid" | "down";
@@ -105,6 +122,8 @@ export class E2EBackend {
   paidUids = new Set<string>([E2E_UID]);
   modelMode: ModelMode = "good";
   modelCalls = 0;
+  assistantCalls = 0;
+  lastAssistantPrompt = "";
   analyzeCalls = 0;
   /** Forensic Deep Scan requests served (the Basic Review path counts in analyzeCalls). */
   deepCalls = 0;
@@ -134,6 +153,8 @@ export class E2EBackend {
     this.paidUids = new Set([E2E_UID]);
     this.modelMode = "good";
     this.modelCalls = 0;
+    this.assistantCalls = 0;
+    this.lastAssistantPrompt = "";
     this.analyzeCalls = 0;
     this.deepCalls = 0;
     this.faults = { sync: 0, analyze: 0 };
@@ -367,8 +388,20 @@ export class E2EBackend {
         return this.guardSync(() => handleAnalysisSync(request, ENV, matterId, deps));
       }
       if (rest === "/items" && request.method === "GET") return handleListItems(request, ENV, matterId, deps);
+      if (rest === "/items" && request.method === "POST") return handleCreateAssistantItem(request, ENV, matterId, { ...deps, reader: deps.store });
       const item = /^\/items\/([^/]+)$/.exec(rest);
       if (item && request.method === "PATCH") return handleSetParentNote(request, ENV, matterId, decodeURIComponent(item[1]), deps);
+    }
+
+    if (p === "/api/case-assistant" && request.method === "POST") {
+      return handleCaseAssistant(request, ENV as any, {
+        ...deps,
+        generate: async (params: any) => {
+          this.assistantCalls++;
+          this.lastAssistantPrompt = String(params?.messages?.[0]?.content?.[0]?.text ?? "");
+          return { text: scriptedAssistantReply(this.lastAssistantPrompt), model: "e2e-scripted", durationMs: 1 };
+        },
+      });
     }
 
     if (p === "/api/analyze" && request.method === "POST") {

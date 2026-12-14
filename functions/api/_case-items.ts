@@ -16,9 +16,14 @@ import { CaseError, createRest, resolveActiveAccount, run, type CaseEnv, type Re
 import {
   contentHashOf,
   identityFingerprint,
+  stableHash,
   type WorkspaceItem,
   type WorkspaceItemKind,
 } from '../../src/utils/caseWorkspace/analysisToWorkspace';
+import { ASSISTANT_ANALYSIS_ID, isAssistantSaveKind } from '../../shared/caseAssistant';
+import { containsQuoteOnWordBoundaries } from '../../shared/quoteVerification';
+import { verifyFirebaseRequest } from './_auth-check';
+import { rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse, type RateLimitRule } from './_rate-limit';
 
 type Deps = Parameters<typeof run>[2];
 
@@ -260,12 +265,132 @@ export function handleSetParentNote(request: Request, env: CaseEnv, matterId: st
   return withBody(request, env, deps, (rest, uid, email, body) => setParentNote(rest, uid, email, matterId, itemId, body));
 }
 
-async function withBody(request: Request, env: CaseEnv, deps: Deps, action: (rest: Rest, uid: string, email: string | null, body: Record<string, any>) => Promise<unknown>) {
+async function withBody(request: Request, env: CaseEnv, deps: Deps, action: (rest: Rest, uid: string, email: string | null, body: Record<string, any>) => Promise<unknown>, status = 200) {
   let body: unknown;
   try {
     body = await request.json();
   } catch {
     return Response.json({ code: 'INVALID_REQUEST', error: 'A JSON request body is required.' }, { status: 400, headers: { 'Cache-Control': 'no-store' } });
   }
-  return run(request, env, deps, (rest, uid, email) => action(rest, uid, email, bodyObject(body)), 200);
+  return run(request, env, deps, (rest, uid, email) => action(rest, uid, email, bodyObject(body)), status);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Entries the parent saves from the Case Assistant
+
+/** Saves per account per minute. Each save is a small database write, never a model call. */
+export const ASSISTANT_SAVE_RATE_LIMIT: RateLimitRule = { limit: 30, windowMs: 60_000 };
+const DOC_KEY = /^doc-[0-9a-f]{8}$/;
+const NOT_CHECKED_NOTE = 'Passage the assistant pointed to (not yet checked word for word against a stored copy of the document)';
+
+/** Reads stored document text by its server-built storage path. */
+export interface TextReader { get(key: string): Promise<Response | null> }
+
+/**
+ * True when the quotation is in the case's own copy of the document, or inside a quotation the analysis already
+ * verified for that document. The browser's word is never enough to mark a passage as verbatim.
+ */
+async function quoteIsInCase(rest: Rest, reader: TextReader | null, accountId: string, matterId: string, documentKey: string, quote: string): Promise<boolean> {
+  const verified = await rest('GET',
+    `navigator_case_items?select=quote&matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(documentKey)}&verification=eq.VERBATIM_IN_DOCUMENT&limit=1000`);
+  if (Array.isArray(verified) && verified.some((r: any) => typeof r.quote === 'string' && containsQuoteOnWordBoundaries(r.quote, quote))) return true;
+  if (!reader) return false;
+  // Records saved before point_key existed are matched by the key of their extracted text.
+  const docs = await rest('GET',
+    `navigator_case_documents?select=text_storage_path,point_key&matter_id=eq.${matterId}&account_id=eq.${accountId}&deleted_at=is.null&order=created_at.desc&limit=50`);
+  if (!Array.isArray(docs)) return false;
+  const candidates = docs.filter((d: any) => d?.text_storage_path && (d.point_key === documentKey || !d.point_key)).slice(0, 12);
+  for (const d of candidates) {
+    try {
+      const res = await reader.get(String(d.text_storage_path));
+      if (!res) continue;
+      const body = await res.text();
+      if (d.point_key !== documentKey && `doc-${stableHash(body.trim())}` !== documentKey) continue;
+      if (containsQuoteOnWordBoundaries(body, quote)) return true;
+    } catch {
+      // An unreadable copy counts as unchecked, never as verified.
+    }
+  }
+  return false;
+}
+
+/**
+ * One entry the parent chose to keep from the assistant. Stored as an ANALYZER_ASSERTION unless the quotation is
+ * found in the case's own copy of the document. Saving the same entry twice returns the first one.
+ */
+export async function createAssistantItem(rest: Rest, reader: TextReader | null, uid: string, email: string | null, matterId: string, body: Record<string, any>) {
+  if (!isAssistantSaveKind(body.kind)) throw invalid('This kind of entry cannot be saved from the assistant.');
+  const title = boundedText(body.title, 300, true) as string;
+  let description = boundedText(body.details, 3000, true) as string;
+  const rawQuote = boundedText(body.quote, 600, false);
+  const date = boundedText(body.date, 100, false);
+  const page = boundedInt(body.page, 1);
+  const documentKey = typeof body.documentKey === 'string' && DOC_KEY.test(body.documentKey) ? body.documentKey : null;
+  const sourceName = boundedText(body.documentName, 255, false);
+
+  const account = await resolveActiveAccount(rest, uid, email);
+  await requireOwnedMatter(rest, account.id, matterId);
+
+  let quote: string | null = null;
+  if (rawQuote && documentKey && await quoteIsInCase(rest, reader, account.id, matterId, documentKey, rawQuote)) quote = rawQuote;
+  if (rawQuote && !quote) description = `${description}\n\n${NOT_CHECKED_NOTE}: "${rawQuote}"`;
+  if (sourceName) description = `${description}\n\nSource: ${sourceName}${page ? `, page ${page}` : ''}.`;
+  description = description.slice(0, 4000);
+
+  const base = {
+    kind: body.kind as WorkspaceItemKind,
+    title,
+    description,
+    quote,
+    verification: (quote ? 'VERBATIM_IN_DOCUMENT' : 'ANALYZER_ASSERTION') as WorkspaceItem['verification'],
+    date,
+    location: { page, paragraph: null, startOffset: null, endOffset: null },
+    legalReference: null,
+    suggestedAction: null,
+    analyzerSeverity: null,
+    // The column allows only basic or deep. Assistant entries are told apart by analysis_id.
+    analysisMode: 'basic' as const,
+    analysisId: ASSISTANT_ANALYSIS_ID,
+    documentId: documentKey ?? ASSISTANT_ANALYSIS_ID,
+  };
+  const item = { ...base, fingerprint: identityFingerprint(base), contentHash: contentHashOf(base) };
+
+  let recordId: string | null = null;
+  if (documentKey) {
+    const rows = await rest('GET', `navigator_case_documents?select=id&matter_id=eq.${matterId}&account_id=eq.${account.id}&point_key=eq.${encodeURIComponent(documentKey)}&deleted_at=is.null&order=created_at.asc&limit=1`);
+    if (Array.isArray(rows) && rows[0]?.id) recordId = rows[0].id;
+  }
+  const inserted = await rest('POST', 'navigator_case_items?on_conflict=matter_id,fingerprint,content_hash&select=*',
+    [toRow(item as ReturnType<typeof validateItem>, matterId, account.id, null, recordId)], 'resolution=ignore-duplicates,return=representation');
+  if (Array.isArray(inserted) && inserted[0]?.id) return { item: mapItemRow(inserted[0]), duplicate: false };
+  const existing = await rest('GET',
+    `navigator_case_items?select=*&matter_id=eq.${matterId}&account_id=eq.${account.id}&fingerprint=eq.${item.fingerprint}&content_hash=eq.${item.contentHash}&limit=1`);
+  if (Array.isArray(existing) && existing[0]?.id) return { item: mapItemRow(existing[0]), duplicate: true };
+  throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+}
+
+export async function handleCreateAssistantItem(
+  request: Request,
+  env: CaseEnv,
+  matterId: string,
+  deps: Deps & { reader?: TextReader | null; now?: () => number } = {},
+): Promise<Response> {
+  const authenticate = deps.authenticate || verifyFirebaseRequest;
+  const identity = await authenticate(request, env);
+  if (identity.status === 'verified') {
+    const retry = rateLimitRetryAfter('assistantSave', rateLimitSubject(request, identity.uid), ASSISTANT_SAVE_RATE_LIMIT, deps.now ? deps.now() : Date.now());
+    if (retry) return rateLimitedResponse(retry);
+  }
+  let reader = deps.reader;
+  if (reader === undefined) {
+    try {
+      const { supabaseObjectStore } = await import('./_case-documents');
+      reader = supabaseObjectStore(env, deps.fetcher || fetch);
+    } catch {
+      reader = null;
+    }
+  }
+  // The identity is already known; reuse it so the token is checked once.
+  const once: Deps = { ...deps, authenticate: (async () => identity) as unknown as typeof verifyFirebaseRequest };
+  return withBody(request, env, once, (rest, uid, email, body) => createAssistantItem(rest, reader ?? null, uid, email, matterId, body), 201);
 }
