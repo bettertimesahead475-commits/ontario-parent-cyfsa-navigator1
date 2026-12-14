@@ -15,6 +15,7 @@ export type AnalyzerErrorCode =
   | "ANALYSIS_PERSISTENCE_FAILED"
   | "ANALYSIS_BUDGET_EXHAUSTED"
   | "ANALYSIS_LEASE_LOST"
+  | "JOB_LEASE_LOST"
   | "INTERNAL_ANALYSIS_ERROR";
 
 export class AnalyzerError extends Error {

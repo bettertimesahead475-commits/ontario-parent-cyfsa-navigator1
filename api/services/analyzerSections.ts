@@ -58,6 +58,7 @@ export type GenerateFn = (
     max_tokens?: number;
     timeoutMs?: number;
     retries?: number;
+    signal?: AbortSignal;
     requestId?: string;
     stage?: string;
     mode?: "fast" | "full";
