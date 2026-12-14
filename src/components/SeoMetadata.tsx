@@ -56,6 +56,7 @@ export const NOINDEX_ROUTE_META = parseRouteTable(`
 /voice-assistant :: Voice Assistant | CYFSA Navigator :: Read-aloud summaries and voice dictation.
 /lawyers/ :: Lawyer Profile | CYFSA Navigator :: Lawyer directory profile.
 /cloudflare-auth-diagnostic :: Diagnostic | CYFSA Navigator :: Sign-in diagnostic.
+/start :: Understand Your CAS Documents | CYFSA Navigator :: Upload one Ontario CAS document and read it in plain language. Your first review is free. Educational information, not legal advice.
 `);
 
 export type ResolvedMeta = PageMeta & { canonicalUrl: string; index: boolean };

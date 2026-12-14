@@ -48,6 +48,7 @@ export const ANALYTICS_PATHS = [
   '/privacy',
   '/rights',
   '/signup',
+  '/start',
   '/templates',
   '/upgrade',
   '/voice-assistant',
@@ -127,7 +128,16 @@ export function isSafeLabel(value: unknown): value is string {
   return !(looksLikeEmail(value) || looksLikePhone(value) || looksLikeUrl(value));
 }
 
-/** Reads only the allowlisted UTM keys from a query string. Invalid values are dropped, not coerced. */
+/**
+ * Ad platforms and people often write campaign tags with underscores ("Ontario_Parent_30d"). Lowercase the value and
+ * turn underscores into hyphens so the tag is kept as "ontario-parent-30d" instead of being dropped. Spaces and
+ * other characters are deliberately NOT folded: a value with spaces is free text and stays rejected by isSafeLabel.
+ */
+export function normalizeCampaignValue(raw: string): string {
+  return raw.trim().toLowerCase().replace(/_+/g, '-');
+}
+
+/** Reads only the allowlisted UTM keys from a query string. Values are normalized, then dropped if still invalid. */
 export function parseAttribution(search: string | null | undefined): Attribution | undefined {
   if (!search) return undefined;
   let params: URLSearchParams;
@@ -140,7 +150,7 @@ export function parseAttribution(search: string | null | undefined): Attribution
   for (const key of ATTRIBUTION_KEYS) {
     const raw = params.get(key);
     if (raw === null) continue;
-    const value = raw.trim().toLowerCase();
+    const value = normalizeCampaignValue(raw);
     if (isSafeLabel(value)) out[key] = value;
   }
   return Object.keys(out).length > 0 ? out : undefined;

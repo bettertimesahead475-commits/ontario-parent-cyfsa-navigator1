@@ -1,7 +1,7 @@
 // Engagement analytics use fixed categories and short-lived, random tab/view identifiers.
 // This schema is separate from campaign events, payment records, and case telemetry.
 export const PUBLIC_TRAFFIC_PAGES = [
-  '/', '/rights', '/cas-powers-rights', '/cyfsa-procedure', '/five-day-rule',
+  '/', '/start', '/rights', '/cas-powers-rights', '/cyfsa-procedure', '/five-day-rule',
   '/45-day-roadmap', '/cyfsa-guide', '/charter-rights', '/investigation',
   '/defense-strategies', '/pricing', '/family-court', '/child-development',
   '/learn', '/analysis-example', '/lawyers', '/privacy', '/data-deletion',
@@ -55,7 +55,9 @@ export function trafficPage(path: string): TrafficPage | undefined {
 export type TrafficAttribution = { source: TrafficSource; campaign: TrafficCampaign };
 export function trafficAttribution(search: string, referrer: string, ownHost: string): TrafficAttribution {
   const q = new URLSearchParams(search);
-  const campaign = q.get('utm_campaign')?.trim().toLowerCase();
+  const campaignParam = q.get('utm_campaign')?.trim().toLowerCase();
+  // Keep the established database label. Only alias the known campaign, not arbitrary ad inputs.
+  const campaign = campaignParam === 'ontario-parent-30d' ? 'ontario_parent_30d' : campaignParam;
   const aliases: Record<string, TrafficSource> = { fb: 'facebook', ig: 'instagram', yt: 'youtube', 'business-card': 'qr' };
   const tag = q.get('utm_source')?.trim().toLowerCase();
   const tagged = !tag ? undefined : dimension(TRAFFIC_SOURCES, tag) ? tag : Object.hasOwn(aliases, tag) ? aliases[tag] : undefined;

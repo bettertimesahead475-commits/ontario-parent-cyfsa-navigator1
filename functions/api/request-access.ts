@@ -4,6 +4,7 @@
  * POST /api/request-access
  * Creates an e-transfer payment request and human-typeable reference code.
  */
+import { resolvePaymentEmail } from './_payment-email';
 import { verifyFirebaseRequest } from './_auth-check';
 import { normalizeApiKey } from './_supabase-key';
 import { RATE_LIMITS, rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse } from './_rate-limit';
@@ -52,7 +53,7 @@ function formatAmount(amount: number): string {
 }
 
 export function getInstructions(referenceNumber: string, amount: number, paymentEmail: string): string {
-  return `Send an Interac e-transfer for $${formatAmount(amount)} CAD to ${paymentEmail}. Put "${referenceNumber}" in the message/memo field so your payment can be matched. Once it's confirmed, you'll receive an access code.`;
+  return `Send an Interac e-transfer for $${formatAmount(amount)} CAD to ${paymentEmail}. Put only "${referenceNumber}" in the message/memo field so your payment can be matched to your order. Once it is confirmed, we email you and your order shows "Activate now" under Your orders.`;
 }
 
 interface Env extends TransactionalEmailEnv {
@@ -121,7 +122,7 @@ export const onRequestPost = async ({
     );
   }
 
-  const paymentEmail = (env.PAYMENT_EMAIL || 'chris@cyfsanavigator.com').trim().toLowerCase();
+  const paymentEmail = resolvePaymentEmail(env.PAYMENT_EMAIL);
   const amount = TIER_PRICES[tier];
   const normalizedEmail = identity.email.trim().toLowerCase();
 

@@ -1,6 +1,8 @@
-// Port of api/services/gmailAgent.ts scanForPayments(). Detection and alerting logic is kept as in the
-// original: a match only ever produces an admin alert. Access is never granted by this worker.
+// Port of api/services/gmailAgent.ts scanForPayments(). Without AUTO_APPROVE_ENABLED a match only produces an owner alert,
+// as in the original. With it, a notification that passes every check in interac-verify.ts / auto-approve.ts approves the
+// order automatically (the customer then activates it from their own account); anything else still goes to the owner.
 
+import { tryAutoApprove } from "./auto-approve";
 import type { AlertPort, GmailMessage, GmailPart, PaymentDbPort, ScanPorts, ScanResult } from "./types";
 
 export const SENDER_QUERY = "from:(interac.ca OR payments.interac.ca) newer_than:7d";
@@ -81,7 +83,8 @@ async function checkStalePendingPayments(
 /** One scan run: scans recent Interac emails, detects matches, and alerts for manual approval. */
 export async function scanForPayments(ports: ScanPorts, decodeBase64Url: (data: string) => string): Promise<ScanResult> {
   const { gmail, db, alerts } = ports;
-  const result: ScanResult = { scanned: 0, alreadyProcessed: 0, matchedPendingApproval: [], noMatch: [], errors: [], stalePending: [] };
+  const result: ScanResult = { scanned: 0, alreadyProcessed: 0, matchedPendingApproval: [], autoApproved: [], noMatch: [], errors: [], stalePending: [] };
+  const now = ports.now ?? (() => new Date());
 
   const messages = await gmail.listMessages(SENDER_QUERY, 50);
   result.scanned = messages.length;
@@ -112,6 +115,41 @@ export async function scanForPayments(ports: ScanPorts, decodeBase64Url: (data: 
       const full: GmailMessage = await gmail.getMessage(messageId);
       const bodyText = decodeBody(full.payload, decodeBase64Url);
 
+      // Why this message was not approved automatically, for the owner alert. Null when automatic approval is off.
+      let autoReason: string | null = null;
+      if (ports.autoApprove) {
+        let outcome: Awaited<ReturnType<typeof tryAutoApprove>>;
+        try {
+          outcome = await tryAutoApprove(ports.autoApprove, full, messageId, decodeBase64Url, now());
+        } catch (e) {
+          outcome = { approved: false, reason: `automatic check failed (${(e as { message?: string } | null)?.message || String(e)})` };
+        }
+        if (outcome.approved === true) {
+          result.autoApproved.push({ referenceNumber: outcome.reference, amount: outcome.amount, messageId, customerNotified: outcome.customerNotified });
+          const alertSent = await alerts.send(
+            `[CYFSA Navigator] Payment approved automatically - ${outcome.reference}`,
+            `An Interac e-Transfer was verified and the order was approved automatically. The customer activates it from their account.\n\n` +
+              `Reference number: ${outcome.reference}\n` +
+              `Package: ${outcome.plan}\n` +
+              `Amount deposited: $${outcome.amount.toFixed(2)}\n` +
+              `Customer told by email: ${outcome.customerNotified ? "yes" : "NO - the email failed; they can still activate under Your orders"}\n` +
+              `Gmail message: ${gmailMessageLink(messageId)}\n\n` +
+              `Checks passed: Interac sender with DKIM and DMARC pass, Autodeposit wording, one reference, amount matches, order pending and not refunded.\n` +
+              `If anything looks wrong, refund the order in the admin console; that also blocks activation.`,
+          );
+          await db.insertProcessedMessage({
+            message_id: messageId,
+            matched_reference: outcome.reference,
+            outcome: "auto_approved",
+            alerted_at: alertSent ? new Date().toISOString() : null,
+          });
+          if (labelId) await gmail.addLabel(messageId, labelId);
+          continue;
+        }
+        if (outcome.approved === false) autoReason = outcome.reason;
+      }
+      const notAutoLine = autoReason ? `Not approved automatically: ${autoReason}.\n` : "";
+
       const refMatch = bodyText.match(REFERENCE_PATTERN);
       const amountMatch = bodyText.match(AMOUNT_PATTERN);
       partialReference = refMatch?.[0] || null;
@@ -122,7 +160,7 @@ export async function scanForPayments(ports: ScanPorts, decodeBase64Url: (data: 
         result.noMatch.push({ messageId, reason });
         const alertSent = await alerts.send(
           `[CYFSA Navigator] Unmatched payment email - no reference number`,
-          `An Interac notification email couldn't be matched to a payment request.\n\nReason: ${reason}\nGmail message: ${gmailMessageLink(messageId)}\nMatched fragments: none\n\nA parent may have sent real money with nothing to link it to their account - check the inbox manually.`,
+          `An Interac notification email couldn't be matched to a payment request.\n\n${notAutoLine}Reason: ${reason}\nGmail message: ${gmailMessageLink(messageId)}\nMatched fragments: none\n\nA parent may have sent real money with nothing to link it to their account - check the inbox manually.`,
         );
         await db.insertProcessedMessage({
           message_id: messageId,
@@ -136,7 +174,7 @@ export async function scanForPayments(ports: ScanPorts, decodeBase64Url: (data: 
         result.noMatch.push({ messageId, reason });
         const alertSent = await alerts.send(
           `[CYFSA Navigator] Unmatched payment email - no amount - ${refMatch[0]}`,
-          `An Interac notification email couldn't be matched to a payment request.\n\nReason: ${reason}\nGmail message: ${gmailMessageLink(messageId)}\nMatched fragments: reference ${refMatch[0]}, no amount\n\nA parent may have sent real money with nothing to link it to their account - check the inbox manually.`,
+          `An Interac notification email couldn't be matched to a payment request.\n\n${notAutoLine}Reason: ${reason}\nGmail message: ${gmailMessageLink(messageId)}\nMatched fragments: reference ${refMatch[0]}, no amount\n\nA parent may have sent real money with nothing to link it to their account - check the inbox manually.`,
         );
         await db.insertProcessedMessage({
           message_id: messageId,
@@ -156,6 +194,7 @@ export async function scanForPayments(ports: ScanPorts, decodeBase64Url: (data: 
       const alertSent = await alerts.send(
         `[CYFSA Navigator] Payment match found - confirm to approve - ${referenceNumber}`,
         `A possible e-transfer match was found. NO access was granted. Verify the deposit in your bank account before approving.\n\n` +
+          notAutoLine +
           `Reference number: ${referenceNumber}\n` +
           `Amount detected: $${amount}\n` +
           `Gmail message: ${gmailMessageLink(messageId)}\n\n` +

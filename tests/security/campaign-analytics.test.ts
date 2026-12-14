@@ -99,6 +99,15 @@ describe('campaign analytics privacy guard', () => {
     expect(parseAttribution('?name=Jane')).toBeUndefined();
   });
 
+  it('keeps underscore campaign tags as hyphen slugs, but still drops free text', () => {
+    expect(parseAttribution('?utm_source=Facebook&utm_campaign=Ontario_Parent_30d&utm_content=v1_affidavit')).toEqual({
+      utm_source: 'facebook', utm_campaign: 'ontario-parent-30d', utm_content: 'v1-affidavit',
+    });
+    expect(parseAttribution('?utm_campaign=my child was removed')).toBeUndefined();
+    expect(parseAttribution('?utm_campaign=my_child_was_removed_by_cas_on_tuesday_morning')).toBeUndefined();
+    expect(parseAttribution('?utm_campaign=parent_name@example.com')).toBeUndefined();
+  });
+
   it('keeps first-touch attribution once it is set', () => {
     const first = { utm_source: 'facebook' };
     expect(mergeFirstTouch(first, { utm_source: 'instagram' })).toEqual(first);
