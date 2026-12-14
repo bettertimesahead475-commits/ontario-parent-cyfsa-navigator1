@@ -165,7 +165,8 @@ describe('durable analyzer queue consumer', () => {
       if (!consumed) consumed = true;
       return { status: 'consumed' };
     });
-    mocks.update.mockReset().mockResolvedValueOnce(false).mockResolvedValue(true);
+    let completionWrites = 0;
+    mocks.update.mockReset().mockImplementation(async (_env, input) => input.status !== 'completed' || ++completionWrites > 1);
     mocks.loadReport.mockReset().mockResolvedValueOnce(null).mockResolvedValue({ fileSummary: 'Persisted before finalization' });
     const first = message(undefined, 1);
     await processJob(first, {} as any);
