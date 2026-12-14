@@ -136,12 +136,13 @@ describe('PricingTab Branding & Payment Instructions', () => {
     expect(screen.queryByText(/Create Payment Instructions/i)).toBeNull();
   });
 
-  it('accurately describes automated payment notification and activation process without obsolete manual approval claims', () => {
+  it('describes the hand-checked code delivery honestly, with no automated-listener claim', () => {
     render(<PricingTab currentTier="Basic" onChangeTier={vi.fn()} />);
 
-    // Trust badge description
-    expect(screen.getAllByText(/Our automated system monitors incoming transfer notifications for your unique payment reference/i).length).toBeGreaterThan(0);
-    expect(screen.queryByText(/matched manually against your reference number before any access code is issued/i)).toBeNull();
+    // Codes are only ever issued by an administrator's approval, so the page must not promise automation.
+    expect(screen.getAllByText(/match your transfer to your payment reference by hand/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/automated payment listener/i)).toBeNull();
+    expect(screen.queryByText(/Our automated system monitors/i)).toBeNull();
   });
 
   describe('e-Transfer destination comes from the server (env.PAYMENT_EMAIL via request-access payTo)', () => {

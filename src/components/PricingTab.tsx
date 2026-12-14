@@ -41,6 +41,11 @@ interface PricingTabProps {
   firebaseSignedIn?: boolean;
 }
 
+// Every transfer is matched to its payment reference and approved by a person before a code is issued; nothing
+// issues codes automatically. Keep this promise in step with how quickly the owner actually checks.
+const CODE_DELIVERY_PROMISE =
+  "We match your transfer to your payment reference by hand and email your access code, usually within a few hours between 9 a.m. and 9 p.m. Eastern.";
+
 const FALLBACK_TIER_PRICES: Record<string, number> = {
   Basic: 19.99,
   AnalyzerBasic: 19.99,
@@ -1182,7 +1187,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
               Ontario Legal Compliance &amp; Data Privacy
             </h4>
             <p className="text-gray-500 text-xs mt-1 leading-relaxed">
-              No card numbers or banking passwords are ever collected. Payment is completed securely via standard Interac e-Transfer. Our automated system monitors incoming transfer notifications for your unique payment reference and issues your access code once verified. Bank settlement clears per standard Interac banking rules.
+              No card numbers or banking passwords are ever collected. Payment is completed securely via standard Interac e-Transfer. {CODE_DELIVERY_PROMISE} Bank settlement clears per standard Interac banking rules.
             </p>
           </div>
         </div>
@@ -1346,10 +1351,10 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                 <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 text-[11px] text-blue-900 leading-relaxed">
                   <p className="font-semibold mb-1 flex items-center gap-1">
                     <Info className="w-3.5 h-3.5 text-blue-700" />
-                    <span>Automated Notification &amp; Activation Process</span>
+                    <span>How you get your access code</span>
                   </p>
                   <p className="text-blue-800 text-[10.5px]">
-                    Keep this page open or return later. Our automated payment listener continuously checks incoming Interac e-Transfer notifications for your unique payment reference. Once your transfer notification is received and verified, your access code is delivered directly to your email and can be activated here. (Bank settlement occurs per standard Interac timelines.)
+                    You can close this page and come back later. {CODE_DELIVERY_PROMISE} Enter the code here to activate your plan. (Bank settlement occurs per standard Interac timelines.)
                   </p>
                 </div>
 
