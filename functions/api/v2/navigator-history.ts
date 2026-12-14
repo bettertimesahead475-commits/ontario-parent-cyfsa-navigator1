@@ -5,7 +5,7 @@
  *   GET    /api/v2/navigator-history?q=<text>        conversations whose title or messages contain the text
  *   GET    /api/v2/navigator-history?session=<id>    one conversation with its visible messages
  *   PATCH  /api/v2/navigator-history                 body {session_id, title}: rename
- *   DELETE /api/v2/navigator-history?session=<id>    delete a conversation and its messages
+ *   DELETE /api/v2/navigator-history?session=<id>    delete a conversation, its messages and the memory taken from it
  *
  * 404 unless NAVIGATOR_CHAT_ENABLED is "true"; 503 until LEGAL_CHAT_STORE_CONFIRMED is "true". Shares the chatbot
  * tables with the earlier legal chat, so conversations saved there are listed and can be continued here.
@@ -15,6 +15,7 @@ import { verifyFirebaseRequest } from '../_auth-check';
 import { deleteSession, listSessions, renameSession } from '../../../shared/legal-intelligence/chat-history';
 import type { RestCall } from '../../../shared/legal-intelligence/supabase-chat-adapters';
 import { getConversation, searchSessions, searchTerm } from '../../../shared/navigator-ai/history';
+import { purgeSessionMemory } from '../../../shared/navigator-ai/supabase-adapters';
 import { isNavigatorEnabled, json, notFound, tryRest, verifiedUid, type NavigatorEnv } from './_navigator-env';
 
 const MAX_BODY_BYTES = 2048;
@@ -49,6 +50,8 @@ export const onRequest = async ({ request, env, deps = {} }: Ctx): Promise<Respo
     }
     if (request.method === 'DELETE') {
       if (!sessionParam) return json({ error: 'INVALID_REQUEST', message: 'session is required.' }, 400);
+      // Memory taken from this conversation, with the parent's quoted words, goes first, so a failure leaves nothing orphaned.
+      if (env.NAVIGATOR_MEMORY_STORE_CONFIRMED === 'true') await purgeSessionMemory(rest, uid, sessionParam);
       return (await deleteSession(rest, uid, sessionParam)) ? json({ deleted: true }) : json({ error: 'NOT_FOUND', message: 'That conversation was not found.' }, 404);
     }
     const text = await request.text();

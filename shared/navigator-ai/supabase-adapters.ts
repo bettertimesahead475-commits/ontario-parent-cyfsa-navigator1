@@ -5,7 +5,8 @@
  */
 import { createSupabaseChatbotStore, type RestCall } from '../legal-intelligence/supabase-chat-adapters';
 import {
-  correctionChain, isMemoryAssertion, isMemoryCategory, isMemoryVerification, MAX_MEMORY_ITEMS, MemoryConflictError, withLiveConflicts,
+  isMemoryAssertion, isMemoryCategory, isMemoryVerification, MAX_MEMORY_ITEMS, MemoryConflictError, MemoryFullError, MemoryInvalidError,
+  MemoryOwnershipError, MemoryUnavailableError, withLiveConflicts,
   type MemoryItem, type MemoryOp, type MemoryStore,
 } from './memory';
 import { SUPERSEDED_MODE, type NavigatorStore, type StoredTurn } from './orchestrator';
@@ -110,6 +111,74 @@ export function opsForDatabase(ops: readonly MemoryOp[]): unknown[] {
 
 const caseFilter = (caseId: string | null) => (caseId ? `case_id=eq.${enc(caseId)}` : 'case_id=is.null');
 const SELECT = 'select=*';
+const MEMORY_ERRORS = new Set([MemoryConflictError, MemoryFullError, MemoryInvalidError, MemoryOwnershipError, MemoryUnavailableError]);
+
+/**
+ * Maps a failed store call to the memory error it reports. The REST client attaches {code, message} from PostgREST:
+ * the SQLSTATE and, for tokens the SQL functions raise, the token itself. Anything unrecognised (network, timeout,
+ * a missing function such as PGRST202 before a migration is applied) is MemoryUnavailableError, never a conflict.
+ */
+export function memoryErrorFrom(e: unknown): Error {
+  if (e instanceof Error && MEMORY_ERRORS.has(e.constructor as never)) return e;
+  const detail = e && typeof e === 'object' ? (e as { detail?: { code?: unknown; message?: unknown } }).detail : undefined;
+  const code = typeof detail?.code === 'string' ? detail.code : null;
+  const token = typeof detail?.message === 'string' ? detail.message : null;
+  if (token === 'MEMORY_CONFLICT' || code === '40001' || code === '40P01') return new MemoryConflictError();
+  if (token === 'MEMORY_FULL' || code === '54000') return new MemoryFullError();
+  if (token === 'MEMORY_NOT_OWNED' || code === '42501' || code === '23503') return new MemoryOwnershipError();
+  if (token === 'MEMORY_INVALID' || code === '22023' || code === '22P02' || code === '23514') return new MemoryInvalidError();
+  return new MemoryUnavailableError();
+}
+
+async function guarded<T>(work: () => Promise<T>): Promise<T> {
+  try { return await work(); } catch (e) { throw memoryErrorFrom(e); }
+}
+
+const idList = (ids: Iterable<string>) => [...new Set(ids)].map(enc).join(',');
+
+/**
+ * Before a batch is written: every source conversation and message it cites must be the caller's (and the message must
+ * belong to that conversation), and every version it supersedes or is superseded by must be the caller's, in this case.
+ * The database function enforces the same (see engineering/contracts/navigator-memory-sql.md); this check fails early
+ * and keeps the error distinct.
+ */
+async function verifyReferences(rest: RestCall, userId: string, caseId: string | null, ops: readonly MemoryOp[]): Promise<void> {
+  const inserted = new Set<string>();
+  const linked = new Set<string>();
+  const sessions = new Set<string>();
+  const messages = new Map<string, string | null>();
+  for (const op of ops) {
+    if (op.op === 'insert') {
+      const r = op.record;
+      inserted.add(r.id);
+      if (r.supersedes && UUID.test(r.supersedes)) linked.add(r.supersedes);
+      const session = uuidOrNull(r.sourceSessionId);
+      if (session) sessions.add(session);
+      const message = uuidOrNull(r.sourceMessageId);
+      if (message) messages.set(message, session);
+    } else if (op.op === 'supersede') {
+      if (!UUID.test(op.by)) throw new MemoryInvalidError('INVALID_MEMORY_ID');
+      linked.add(op.by);
+    }
+  }
+  for (const id of inserted) linked.delete(id);
+  const owner = `user_id=eq.${enc(userId)}`;
+  const [foundSessions, foundMessages, foundLinked] = await Promise.all([
+    sessions.size ? rest('GET', `chatbot_sessions?select=id&${owner}&id=in.(${idList(sessions)})&limit=${sessions.size}`) : [],
+    messages.size ? rest('GET', `chatbot_messages?select=id,session_id&${owner}&id=in.(${idList(messages.keys())})&limit=${messages.size}`) : [],
+    linked.size ? rest('GET', `navigator_memory?select=id&${owner}&${caseFilter(caseId)}&id=in.(${idList(linked)})&limit=${linked.size}`) : [],
+  ]);
+  const ids = (v: unknown) => new Set(rows(v).map((r) => String(r.id)));
+  const okSessions = ids(foundSessions);
+  const okLinked = ids(foundLinked);
+  const messageSession = new Map(rows(foundMessages).map((r) => [String(r.id), String(r.session_id)]));
+  if ([...sessions].some((id) => !okSessions.has(id))) throw new MemoryOwnershipError();
+  if ([...linked].some((id) => !okLinked.has(id))) throw new MemoryOwnershipError();
+  for (const [message, session] of messages) {
+    const actual = messageSession.get(message);
+    if (!actual || (session !== null && actual !== session)) throw new MemoryOwnershipError();
+  }
+}
 
 export function createSupabaseMemoryStore(rest: RestCall): MemoryStore {
   const listAll = async (userId: string, caseId: string | null, history: boolean) =>
@@ -117,33 +186,72 @@ export function createSupabaseMemoryStore(rest: RestCall): MemoryStore {
   return {
     async list(userId, caseId, options) {
       if (caseId && !UUID.test(caseId)) return [];
-      return withLiveConflicts(await listAll(userId, caseId, options?.includeHistory === true));
+      return guarded(async () => withLiveConflicts(await listAll(userId, caseId, options?.includeHistory === true)));
     },
     async apply(userId, caseId, ops) {
-      if (caseId && !UUID.test(caseId)) throw new Error('INVALID_CASE');
+      if (caseId && !UUID.test(caseId)) throw new MemoryInvalidError('INVALID_CASE');
       if (!ops.length) return [];
-      let out: unknown;
-      try {
-        out = await rest('POST', 'rpc/navigator_memory_apply', { p_user_id: userId, p_case_id: caseId, p_ops: opsForDatabase(ops) });
-      } catch (e) {
-        // PostgREST answers 4xx for MEMORY_CONFLICT; the caller re-reads and retries once, so any write failure maps here.
-        if (e instanceof Error && e.message === 'INVALID_MEMORY_ID') throw e;
-        throw new MemoryConflictError();
-      }
-      return rows(out).map(memoryFrom);
+      let payload: unknown[];
+      try { payload = opsForDatabase(ops); } catch { throw new MemoryInvalidError('INVALID_MEMORY_ID'); }
+      return guarded(async () => {
+        await verifyReferences(rest, userId, caseId, ops);
+        return rows(await rest('POST', 'rpc/navigator_memory_apply', { p_user_id: userId, p_case_id: caseId, p_ops: payload })).map(memoryFrom);
+      });
     },
     async remove(userId, id) {
-      if (!UUID.test(id)) return false;
-      const found = rows(await rest('GET', `navigator_memory?select=id,case_id&id=eq.${enc(id)}&user_id=eq.${enc(userId)}&limit=1`));
-      if (found.length !== 1) return false;
-      const chain = correctionChain(await listAll(userId, found[0].case_id ? String(found[0].case_id) : null, true), id).filter((x) => UUID.test(x));
-      const out = rows(await rest('DELETE', `navigator_memory?id=in.(${chain.map(enc).join(',')})&user_id=eq.${enc(userId)}&select=id`, undefined, 'return=representation'));
-      return out.length >= 1;
+      if (!UUID.test(id)) return 0;
+      return guarded(() => forgetChain(rest, userId, id));
     },
     async removeAll(userId, caseId) {
       if (caseId && !UUID.test(caseId)) return 0;
-      const out = rows(await rest('DELETE', `navigator_memory?user_id=eq.${enc(userId)}&${caseFilter(caseId)}&select=id`, undefined, 'return=representation'));
-      return out.length;
+      return guarded(async () => rows(await rest('DELETE', `navigator_memory?user_id=eq.${enc(userId)}&${caseFilter(caseId)}&select=id`, undefined, 'return=representation')).length);
     },
   };
+}
+
+/**
+ * navigator_memory_forget_chain(p_user_id text, p_note_id uuid) returns integer: deletes the note and every version in
+ * its correction chain for that owner, quotes included, and returns how many rows it deleted (0: no such note for that
+ * owner). Service role only. Owner ids are Firebase uids (text), never cast to uuid.
+ */
+async function forgetChain(rest: RestCall, userId: string, noteId: string): Promise<number> {
+  const out = await rest('POST', 'rpc/navigator_memory_forget_chain', { p_user_id: userId, p_note_id: noteId });
+  const n = typeof out === 'string' && /^\d+$/.test(out) ? Number(out) : out;
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) throw new MemoryUnavailableError();
+  return n;
+}
+
+const deletedCount = async (rest: RestCall, filter: string) =>
+  rows(await rest('DELETE', `navigator_memory?${filter}&select=id`, undefined, 'return=representation')).length;
+
+/**
+ * Source deletion: every version that came from this conversation, with its quoted words, is deleted before the
+ * conversation is. Versions from other conversations in the same chain stay; no earlier version is restored.
+ */
+export function purgeSessionMemory(rest: RestCall, userId: string, sessionId: string): Promise<number> {
+  if (!UUID.test(sessionId) || !userId) return Promise.resolve(0);
+  return guarded(() => deletedCount(rest, `user_id=eq.${enc(userId)}&source_session_id=eq.${enc(sessionId)}`));
+}
+
+/** Case deletion: every note for this owner and case, all versions and quotes. */
+export function purgeCaseMemory(rest: RestCall, userId: string, caseId: string): Promise<number> {
+  if (!UUID.test(caseId) || !userId) return Promise.resolve(0);
+  return guarded(() => deletedCount(rest, `user_id=eq.${enc(userId)}&case_id=eq.${enc(caseId)}`));
+}
+
+/** Account deletion: every note this owner has, in every case and in general notes. */
+export function purgeAccountMemory(rest: RestCall, userId: string): Promise<number> {
+  if (!userId) return Promise.resolve(0);
+  return guarded(() => deletedCount(rest, `user_id=eq.${enc(userId)}`));
+}
+
+/**
+ * Whether the verified uid owns this case (Case Workspace matter). An invited reviewer is not the owner, so the parent
+ * memory routes never open a reviewed case's notes. A failed lookup throws: callers fail closed.
+ */
+export async function isCaseOwner(rest: RestCall, uid: string, caseId: string): Promise<boolean> {
+  if (!uid || !UUID.test(caseId)) return false;
+  const found = rows(await rest('GET',
+    `navigator_matters?select=id,accounts!inner(firebase_uid)&id=eq.${enc(caseId)}&accounts.firebase_uid=eq.${enc(uid)}&accounts.status=eq.active&limit=2`));
+  return found.length === 1;
 }

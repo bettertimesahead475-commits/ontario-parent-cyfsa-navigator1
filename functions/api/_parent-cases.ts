@@ -30,10 +30,27 @@ interface Deps {
 export const PARENT_CASE_CLIENT_NAME = 'My cases';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** What a failed database call reported: the HTTP status, the SQLSTATE/PostgREST code and a raised application token. */
+export interface DatabaseErrorDetail {
+  readonly status: number;
+  readonly code: string | null;
+  readonly message: string | null;
+}
+
 export class CaseError extends Error {
-  constructor(readonly status: number, readonly code: string, message?: string) {
+  constructor(readonly status: number, readonly code: string, message?: string, readonly detail?: DatabaseErrorDetail) {
     super(message ?? code);
   }
+}
+
+async function databaseErrorDetail(res: Response): Promise<DatabaseErrorDetail> {
+  let body: unknown = null;
+  try { body = JSON.parse(await res.text()); } catch { /* not JSON */ }
+  const b = body && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  const code = typeof b.code === 'string' && /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(b.code) ? b.code : null;
+  // Only a raised token such as MEMORY_CONFLICT is kept: free-text database messages can quote row data.
+  const message = typeof b.message === 'string' && /^[A-Z][A-Z_]{2,39}$/.test(b.message) ? b.message : null;
+  return { status: res.status, code, message };
 }
 
 const NO_STORE = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -90,7 +107,7 @@ export function createRest(env: CaseEnv, fetcher: typeof fetch) {
       redirect: 'manual',
       signal: AbortSignal.timeout(8000),
     });
-    if (!res.ok) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+    if (!res.ok) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE', undefined, await databaseErrorDetail(res));
     if (res.status === 204) return null;
     const text = await res.text();
     return text ? JSON.parse(text) : null;

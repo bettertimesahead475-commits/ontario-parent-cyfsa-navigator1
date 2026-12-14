@@ -75,8 +75,25 @@ export type MemoryOp =
   | { op: 'restore'; id: string; version: number }
   | { op: 'patch'; id: string; version: number; set: MemoryPatch };
 
+/** A record changed since it was read (stale version, or a concurrent writer won). Re-read and retry. */
 export class MemoryConflictError extends Error {
   constructor() { super('MEMORY_CONFLICT'); }
+}
+/** The batch would leave more than MAX_MEMORY_ITEMS active notes in this scope. Retrying does not help. */
+export class MemoryFullError extends Error {
+  constructor() { super('MEMORY_FULL'); }
+}
+/** The batch or id is malformed (bad UUID, invalid field). */
+export class MemoryInvalidError extends Error {
+  constructor(reason = 'MEMORY_INVALID') { super(reason); }
+}
+/** A source conversation, source message or linked version is not the caller's, or not in this case. */
+export class MemoryOwnershipError extends Error {
+  constructor() { super('MEMORY_NOT_OWNED'); }
+}
+/** The store could not be reached, or is missing a required function. */
+export class MemoryUnavailableError extends Error {
+  constructor() { super('MEMORY_UNAVAILABLE'); }
 }
 
 export interface MemoryStore {
@@ -84,8 +101,9 @@ export interface MemoryStore {
   list(userId: string, caseId: string | null, options?: { includeHistory?: boolean }): Promise<MemoryItem[]>;
   /** Applies every op or none. Throws MemoryConflictError when a record changed since it was read. */
   apply(userId: string, caseId: string | null, ops: readonly MemoryOp[]): Promise<MemoryItem[]>;
-  /** Deletes a record and every version in its correction chain. */
-  remove(userId: string, id: string): Promise<boolean>;
+  /** Deletes a record and every version in its correction chain, quotes included. Returns how many versions were deleted (0: not the caller's). */
+  remove(userId: string, id: string): Promise<number>;
+  /** Deletes every version of every note in this scope, whether active or not. Returns how many were deleted. */
   removeAll(userId: string, caseId: string | null): Promise<number>;
 }
 
@@ -225,22 +243,33 @@ export function createInMemoryMemoryStore(now: () => string = () => new Date().t
           draft[idx] = { ...next, version: cur.version + 1, updatedAt: t };
           touched.push(op.id);
         }
-        if (draft.filter((i) => i.userId === userId && i.caseId === caseId && i.status === 'active').length > MAX_MEMORY_ITEMS) throw new Error('MEMORY_FULL');
+        // A version may only supersede, or be superseded by, a version of the same owner and case.
+        const inScope = (id: string) => draft.some((i) => i.id === id && i.userId === userId && i.caseId === caseId);
+        for (const op of ops) {
+          if (op.op === 'insert' && op.record.supersedes && !inScope(op.record.supersedes)) throw new MemoryOwnershipError();
+          if (op.op === 'supersede' && !inScope(op.by)) throw new MemoryOwnershipError();
+        }
+        if (draft.filter((i) => i.userId === userId && i.caseId === caseId && i.status === 'active').length > MAX_MEMORY_ITEMS) throw new MemoryFullError();
         items = draft;
         return touched.map((id) => items.find((i) => i.id === id)!).filter(Boolean);
       });
     },
-    async remove(userId, id) {
-      const mine = items.filter((i) => i.userId === userId);
-      if (!mine.some((i) => i.id === id)) return false;
-      const chain = new Set(correctionChain(mine, id));
-      items = items.filter((i) => !(i.userId === userId && chain.has(i.id)));
-      return true;
+    remove(userId, id) {
+      return serialize(() => {
+        const note = items.find((i) => i.id === id && i.userId === userId);
+        if (!note) return 0;
+        const chain = new Set(correctionChain(items.filter(owned(userId, note.caseId)), id));
+        const before = items.length;
+        items = items.filter((i) => !(i.userId === userId && chain.has(i.id)));
+        return before - items.length;
+      });
     },
-    async removeAll(userId, caseId) {
-      const before = items.length;
-      items = items.filter((i) => !owned(userId, caseId)(i));
-      return before - items.length;
+    removeAll(userId, caseId) {
+      return serialize(() => {
+        const before = items.length;
+        items = items.filter((i) => !owned(userId, caseId)(i));
+        return before - items.length;
+      });
     },
   };
 }

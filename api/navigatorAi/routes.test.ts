@@ -163,7 +163,7 @@ describe('supabase adapters', () => {
   it('scopes every conversation and memory query to the user', async () => {
     const calls: Array<[string, string, unknown]> = [];
     const row = { id: MID, user_id: UID, case_id: null, category: 'fact', content: 'note', assertion: 'stated', confidence: 0.9, verification: 'user_reported', status: 'active', source: 'user_stated', version: 1, created_at: 't', updated_at: 't' };
-    const rest = vi.fn(async (method: string, path: string, body?: unknown) => { calls.push([method, path, body]); return method === 'POST' || path.includes('id=eq.') ? [row] : []; });
+    const rest = vi.fn(async (method: string, path: string, body?: unknown) => { calls.push([method, path, body]); if (path === 'rpc/navigator_memory_forget_chain') return 1; return method === 'POST' || path.includes('id=eq.') ? [row] : []; });
     const store = createNavigatorStore(rest as never);
     await store.listTurns(SID, UID);
     await store.markSuperseded(SID, UID, [MID, 'not-a-uuid']);
@@ -174,6 +174,7 @@ describe('supabase adapters', () => {
     await memory.remove(UID, MID);
     await memory.removeAll(UID, null);
     for (const [method, path] of calls) if (method !== 'POST') expect(path).toMatch(/user_id=eq\.user-a/);
+    expect(calls.find(([, path]) => path === 'rpc/navigator_memory_forget_chain')?.[2]).toEqual({ p_user_id: UID, p_note_id: MID });
     expect(calls.find(([m]) => m === 'PATCH' && String(calls[1][1]).includes('chatbot_messages'))?.[1]).toContain(`id=in.(${MID})`);
     const rpc = calls.find(([, path]) => path === 'rpc/navigator_memory_apply')![2] as { p_user_id: string; p_ops: Array<{ record?: Record<string, unknown> }> };
     expect(rpc.p_user_id).toBe(UID);
@@ -181,7 +182,7 @@ describe('supabase adapters', () => {
     expect(rpc.p_ops[0].record).not.toHaveProperty('user_id');
     await expect(memory.apply(UID, null, [{ op: 'retract', id: 'not-a-uuid', version: 1 }])).rejects.toThrow('INVALID_MEMORY_ID');
     expect(await store.listTurns('bad', UID)).toEqual([]);
-    expect(await memory.remove(UID, 'bad')).toBe(false);
+    expect(await memory.remove(UID, 'bad')).toBe(0);
   });
 });
 

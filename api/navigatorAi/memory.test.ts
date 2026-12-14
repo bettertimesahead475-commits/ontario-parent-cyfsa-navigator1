@@ -361,7 +361,7 @@ describe('isolation, atomicity and concurrency', () => {
     expect((await s.list(UID, null))).toEqual([]);
     await expect(s.apply('user-b', CASE_ID, [{ op: 'retract', id: mine.id, version: 1 }])).rejects.toBeInstanceOf(MemoryConflictError);
     await expect(s.apply(UID, OTHER_CASE, [{ op: 'retract', id: mine.id, version: 1 }])).rejects.toBeInstanceOf(MemoryConflictError);
-    expect(await s.remove('user-b', mine.id)).toBe(false);
+    expect(await s.remove('user-b', mine.id)).toBe(0);
     expect((await s.list(UID, CASE_ID))[0].status).toBe('active');
   });
 
