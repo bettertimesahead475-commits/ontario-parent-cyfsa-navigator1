@@ -100,6 +100,25 @@ describe('stage checkpoints without the usage ledger (ANALYZER_JOB_CHECKPOINTS=o
     await processJob(message() as any, {} as any);
     expect(H.handlerCalls[0].trustedJob.checkpoints).toBeUndefined();
   });
+
+  it.each([['full', 3], ['fast', 1]] as const)('bounds checkpoint reads in %s mode to %i in flight', async (mode, expectedPeak) => {
+    H.job = { ...H.job, mode };
+    let inFlight = 0;
+    let peak = 0;
+    const load = vi.fn(async () => {
+      peak = Math.max(peak, ++inFlight);
+      await Promise.resolve();
+      inFlight--;
+      return null;
+    });
+    H.impl = async (_req, _env, deps) => {
+      await deps.trustedJob.checkpoints.load(['thresholds', 'chronology', 'overview', 'guidance'], 'v1');
+      return failWith(422, 'X', false)();
+    };
+    await processJob(message() as any, { ANALYZER_JOB_CHECKPOINTS: 'on', checkpointStore: { load, save: vi.fn() } });
+    expect(load).toHaveBeenCalledTimes(4);
+    expect(peak).toBe(expectedPeak);
+  });
 });
 
 describe('hard cap on runs per job', () => {

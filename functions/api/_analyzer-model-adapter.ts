@@ -90,6 +90,7 @@ export function createCloudflareGenerateFn(
     const overallBudget = options.timeoutMs > 0 ? options.timeoutMs : 60_000;
 
     while (attempt <= maxRetries) {
+      options.signal?.throwIfAborted();
       attempt++;
       const timeSpent = Date.now() - overallStart;
       const remainingTime = overallBudget - timeSpent;
@@ -102,13 +103,10 @@ export function createCloudflareGenerateFn(
       let activeTimer: ReturnType<typeof setTimeout> | undefined;
       try {
         const controller = new AbortController();
-        activeTimer = setTimeout(() => controller.abort(), timeoutMs);
+        activeTimer = setTimeout(() => controller.abort(new Error(`provider deadline of ${timeoutMs} ms exceeded`)), timeoutMs);
+        const signal = options.signal ? AbortSignal.any([options.signal, controller.signal]) : controller.signal;
         const deadline = new Promise<never>((_, reject) => {
-          controller.signal.addEventListener(
-            'abort',
-            () => reject(new Error(`provider deadline of ${timeoutMs} ms exceeded`)),
-            { once: true }
-          );
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         });
         deadline.catch(() => undefined);
         const bounded = <T>(p: Promise<T>): Promise<T> => Promise.race([p, deadline]);
@@ -140,7 +138,7 @@ export function createCloudflareGenerateFn(
               accept: 'application/json, text/event-stream',
             },
             body: JSON.stringify(requestBody),
-            signal: controller.signal,
+            signal,
           }));
 
           const contentType = response.headers.get('content-type') || '';
@@ -351,6 +349,7 @@ export function createCloudflareGenerateFn(
           stopReason,
         };
       } catch (err: any) {
+        options.signal?.throwIfAborted();
         lastError = err;
         if (err instanceof AnalyzerError && !err.retryable) {
           throw err;

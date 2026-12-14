@@ -144,36 +144,34 @@ const notCompleted = (r: Awaited<ReturnType<typeof lifecycle>>) => {
 };
 
 describe('Forensic full-lifecycle replay (queue Worker -> handler -> sections -> verification -> persistence)', () => {
-  it('production timings: completes, verified, in ~134 s; startup and awaited writes move overview to 95.4 s with an 81.4 s timeout', async () => {
+  it('production timings: completes, verified, in ~134 s with ownership renewed before saving and settling', async () => {
     const r = await lifecycle(PRODUCTION_MS, TYPICAL);
     completesVerified(r);
-    expect(r.aiStart).toBe(2_600); // startup 1 s, claim, persisted-report check, input load, job-state write, first progress write
-    expect(r.first('overview').start).toBe(95_350);
-    expect(r.first('overview').timeoutMs).toBe(81_400);
-    // 134,150 ms, not 133,900: the lease check before the report save is one extra ledger read (TYPICAL rpcMs 250),
-    // the cost of refusing a save by a Worker that lost its lease (queue-lease-safety, analyzer persist guard).
-    expect(r.endedAt).toBe(134_150);
+    expect(r.aiStart).toBe(2_000); // startup plus four ledger calls; queue progress no longer needs a Storage write
+    expect(r.first('overview').start).toBe(94_750);
+    expect(r.first('overview').timeoutMs).toBe(82_000);
+    expect(r.endedAt).toBe(134_050);
     const slow = await lifecycle(PRODUCTION_MS, SLOW);
     completesVerified(slow);
-    expect(slow.first('overview').timeoutMs).toBe(74_500);
+    expect(slow.first('overview').timeoutMs).toBe(78_500);
   });
 
   // Corrected figures. The section-only replay (forensic-budget-overview-last.test.ts) gave redFlags 1.55x,
   // uniform 1.35x and overview 2.25x; the full lifecycle gives the values below.
   it.each([
     ['typical I/O', TYPICAL, 'section:redFlags', 1.55, 1.6],
-    ['typical I/O', TYPICAL, undefined, 1.3, 1.35],
+    ['typical I/O', TYPICAL, undefined, 1.35, 1.4],
     ['typical I/O', TYPICAL, 'section:overview', 2.2, 2.25],
     ['typical I/O', TYPICAL, 'section:chronology', 1.35, 1.4],
     ['slow I/O', SLOW, 'section:redFlags', 1.5, 1.55],
-    ['slow I/O', SLOW, undefined, 1.25, 1.3],
-    ['slow I/O', SLOW, 'section:overview', 2.0, 2.05],
+    ['slow I/O', SLOW, undefined, 1.3, 1.35],
+    ['slow I/O', SLOW, 'section:overview', 2.1, 2.15],
   ] as const)('%s: %s completes verified at %sx and not at %sx', async (_l, lat, only, okAt, failAt) => {
     completesVerified(await lifecycle(scaled(okAt, only), lat));
     notCompleted(await lifecycle(scaled(failAt, only), lat));
   });
 
-  it('variable latency (+/-15% on every call, 20 seeds): all complete verified to 1.15x; at 1.2x one seed loses chronology', async () => {
+  it('variable latency (+/-15% on every call, 20 seeds): all complete verified to 1.15x; at 1.2x two seeds lose chronology', async () => {
     for (const f of [1.0, 1.1, 1.15]) for (let seed = 1; seed <= 20; seed++) completesVerified(await lifecycle(scaled(f), { ...TYPICAL, jitter: 0.15, seed }));
     const lost: number[] = [];
     for (let seed = 1; seed <= 20; seed++) {
@@ -184,7 +182,7 @@ describe('Forensic full-lifecycle replay (queue Worker -> handler -> sections ->
       expect(r.calls.filter((c) => !c.ok).map((c) => c.stage)).toEqual(['section:chronology', 'section:chronology']);
       expect(r.verification).toBeNull();
     }
-    expect(lost).toEqual([4]);
+    expect(lost).toEqual([2, 19]);
   });
 
   it('a fast provider failure on the first redFlags and first verification attempt is retried and still completes verified', async () => {
