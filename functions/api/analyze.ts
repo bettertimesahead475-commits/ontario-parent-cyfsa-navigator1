@@ -162,6 +162,7 @@ export interface AnalyzeDependencies {
   /** Set only by the private queue consumer after loading the job from the server-side job ledger. */
   trustedJob?: Pick<DurableJobRecord, 'owner_uid' | 'session_id' | 'reservation_id' | 'owner_bypass'> & {
     workerToken: string;
+    cancellation?: AbortController;
     /** Per-job usage ledger: every provider call is reserved and settled through it. Absent when the ledger is off. */
     ledger?: JobBudgetContext;
     /** Stage checkpoints of completed sections, keyed by section, reused only under the same version. */
@@ -655,9 +656,19 @@ export async function handleAnalyzeRequest(
     ...(env.ANALYZER_FORENSIC_CHRONOLOGY_PARTS === '2' ? { chronologyParts: 2 } : {}),
     ...(Object.keys(sectionModels).length ? { sectionModels } : {}),
   };
-  const generate = deps.generate || createCloudflareGenerateFn(env, authFetcher);
+  const cancellation = deps.trustedJob?.cancellation;
+  const signal = cancellation?.signal;
+  const provider = deps.generate || createCloudflareGenerateFn(env, authFetcher);
+  const generate: GenerateFn = signal ? (params, model) => {
+    signal.throwIfAborted();
+    return provider({ ...params, signal }, model);
+  } : provider;
   // Queued jobs: every provider call is reserved against the job's cumulative usage ledger before it is sent.
-  const budgetedGenerate = deps.trustedJob?.ledger ? withJobBudget(generate, deps.trustedJob.ledger) : generate;
+  const meteredGenerate = deps.trustedJob?.ledger ? withJobBudget(generate, deps.trustedJob.ledger) : generate;
+  const budgetedGenerate: GenerateFn = signal ? (params, model) => {
+    signal.throwIfAborted();
+    return meteredGenerate(params, model);
+  } : meteredGenerate;
   // Stage checkpoints (queued jobs only). Versions bind a checkpoint to the analyzer, prompt, models and legal reference.
   const sectionVersion = (m: 'fast' | 'full', pipeline: 'sectioned' | 'consolidated'): string =>
     JSON.stringify({ ...analysisVersionsFor(m, pipeline, { primaryModel, verificationModel }), ...(m === 'full' && Object.keys(forensicConfig).length ? { forensicConfig } : {}) });
@@ -667,6 +678,7 @@ export async function handleAnalyzeRequest(
   const mergeCheckpointValues = (done: Record<string, Record<string, any>>): Record<string, any> =>
     Object.assign({}, ...Object.values(done));
   const saveSection = async (key: SectionKey, value: Record<string, any>, version: string): Promise<void> => {
+    signal?.throwIfAborted();
     if (!checkpoints) return;
     try {
       await checkpoints.save(key, value, version);
@@ -687,7 +699,7 @@ export async function handleAnalyzeRequest(
   const aiDeadlineAt = Date.now() + analysisBudgetMs - 2_000;
 
   // The job exists from this point on, so a refreshed or reconnected browser sees it as running (not missing).
-  await saveJobState(env, { jobId: requestId, uid, status: 'running', percent: 35, message: 'Analysis started.' }, deps.fetcher || fetch);
+  if (!deps.trustedJob) await saveJobState(env, { jobId: requestId, uid, status: 'running', percent: 35, message: 'Analysis started.' }, deps.fetcher || fetch);
 
   // Execute Analysis Pipeline
   const executeAnalysis = async (
@@ -832,6 +844,7 @@ export async function handleAnalyzeRequest(
     };
 
     // Verified facts are stored for later runs of the same document. Non-fatal: the completed report is unaffected.
+    signal?.throwIfAborted();
     try {
       await persistFoundation({
         env,
@@ -933,6 +946,7 @@ export async function handleAnalyzeRequest(
     // A Worker whose lease was taken over must not replace the report the new owner saves (the job record is
     // written with upsert). The check fails closed: a lost or unreadable lease saves nothing.
     if (deps.trustedJob?.assertLeaseHeld) await deps.trustedJob.assertLeaseHeld();
+    signal?.throwIfAborted();
     const saved = await saveCompletedJob(env, { jobId: requestId, uid, report }, deps.fetcher || fetch);
     if (!saved) {
       throw new AnalyzerError(
@@ -1042,7 +1056,11 @@ export async function handleAnalyzeRequest(
     const report = await withHardDeadline(
       executeAnalysis(deps.trustedJob?.onProgress),
       analysisBudgetMs + HARD_DEADLINE_GRACE_MS,
-      () => new AnalyzerError('ANALYSIS_TIMED_OUT', 504, 'The analysis did not finish in time. Your document is safe. Please retry.', true)
+      () => {
+        const error = new AnalyzerError('ANALYSIS_TIMED_OUT', 504, 'The analysis did not finish in time. Your document is safe. Please retry.', true);
+        cancellation?.abort(error);
+        return error;
+      }
     );
     await persistBeforeFinalization(report);
     // The report is saved: deliver it even if the charge could not be confirmed (see finalize()).
@@ -1054,7 +1072,7 @@ export async function handleAnalyzeRequest(
     const code = err instanceof AnalyzerError ? err.code : 'ANALYSIS_FAILED';
     const message = err instanceof AnalyzerError ? err.userMessage : 'The analysis could not be completed. Nothing was charged. Please try again.';
     const retryable = err instanceof AnalyzerError ? err.retryable : true;
-    await saveJobState(env, { jobId: requestId, uid, status: 'failed', error: { code, message, retryable } }, deps.fetcher || fetch);
+    if (!deps.trustedJob) await saveJobState(env, { jobId: requestId, uid, status: 'failed', error: { code, message, retryable } }, deps.fetcher || fetch);
     return Response.json(
       { error: message, code, retryable },
       { status, headers: DEFAULT_HEADERS }

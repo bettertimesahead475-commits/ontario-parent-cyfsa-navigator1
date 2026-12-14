@@ -87,7 +87,7 @@ describe('queue Worker lease heartbeat', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it('a heartbeat that reports the lease is lost stops renewing and does not fail the run by itself', async () => {
+  it('a heartbeat that reports the lease is lost stops renewing and retries without finalizing', async () => {
     mocks.loadReport.mockResolvedValueOnce(null);
     mocks.update.mockImplementation(async (_env: unknown, input: any) => (input.status === 'running' ? false : true));
     const release = slowAnalyzer();
@@ -98,8 +98,9 @@ describe('queue Worker lease heartbeat', () => {
     expect(console.warn).toHaveBeenCalledWith('[ANALYZER_LEASE_LOST]', expect.stringContaining('"stage":"reviewing_evidence"'));
     release();
     await done;
-    expect(mocks.finalizeFree).toHaveBeenCalledOnce();
-    expect(msg.ack).toHaveBeenCalledOnce();
+    expect(mocks.finalizeFree).not.toHaveBeenCalled();
+    expect(msg.ack).not.toHaveBeenCalled();
+    expect(msg.retry).toHaveBeenCalledOnce();
   });
 
   it('a transient heartbeat failure is logged and the next tick renews again', async () => {

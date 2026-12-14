@@ -1,4 +1,5 @@
 import { handleAnalyzeRequest, type AnalyzeDependencies, type AnalyzerEnv } from '../functions/api/analyze';
+import { AnalyzerError } from '../api/services/analyzerErrors';
 import {
   claimDurableJob,
   completeRecoveredJob,
@@ -196,9 +197,21 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
   // Metadata only (no job ID, uid or text): with the outcome lines below, a claim with no outcome identifies a Worker that was stopped.
   console.info('[ANALYZER_JOB_CLAIMED]', JSON.stringify({ mode: job.mode, jobAttempt: job.attempt_count ?? null, deliveryAttempt: message.attempts, paid: Boolean(job.session_id) }));
 
+  const cancellation = new AbortController();
+  const loseLease = (): AnalyzerError => {
+    const error = new AnalyzerError('JOB_LEASE_LOST', 503, 'The analyzer job lease is no longer held by this Worker.', true);
+    cancellation.abort(error);
+    return error;
+  };
+  const renewOwnedLease = async (): Promise<void> => {
+    cancellation.signal.throwIfAborted();
+    if (!await updateDurableJob(env, { jobId: job.job_id, workerToken: token, status: 'running' })) throw loseLease();
+    cancellation.signal.throwIfAborted();
+  };
   try {
     const recoveredReport = await loadPersistedReport(env, job.job_id, fetch, job.owner_uid);
     if (recoveredReport) {
+      await renewOwnedLease();
       if (!await finalizeReservation(env, job)) throw Object.assign(new Error('Credit finalization is not yet confirmed.'), { retryable: true, code: 'CREDIT_FINALIZATION_UNAVAILABLE' });
       await persistJobUpdate(env, { jobId: job.job_id, workerToken: token, status: 'completed', progress: 100, stage: 'complete' });
       message.ack();
@@ -277,8 +290,6 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
       if (heartbeat !== null) clearInterval(heartbeat);
       heartbeat = null;
     };
-    // Renews the lease with the last reported stage and progress. A write that matches no row means another Worker
-    // holds the job now: stop renewing; the next progress write then fails with JOB_LEASE_LOST and stops this run.
     const renewLease = async (): Promise<void> => {
       if (renewing || heartbeat === null) return;
       renewing = true;
@@ -286,6 +297,7 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
         const owned = await updateDurableJob(env, { jobId, workerToken: token, status: 'running', stage: lastStage, progress: lastProgress });
         if (!owned) {
           stopHeartbeat();
+          loseLease();
           console.warn('[ANALYZER_LEASE_LOST]', JSON.stringify({ stage: lastStage, deliveryAttempt: message.attempts }));
         }
       } catch (error) {
@@ -304,11 +316,13 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
         trustedJob: {
           ...job,
           workerToken: token,
+          cancellation,
           ...(jobBudget ? { ledger: jobBudget } : {}),
           ...(checkpointBundle ? { checkpoints: checkpointBundle as never } : {}),
           // A progress write is a heartbeat. A transient ledger failure must not abandon a healthy run (the
           // completed write still requires this token); a write that matched no row means the lease is lost.
           onProgress: async (stage, progress) => {
+            cancellation.signal.throwIfAborted();
             lastStage = stage;
             lastProgress = progress;
             let owned: boolean;
@@ -318,22 +332,26 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
               console.warn('[ANALYZER_PROGRESS_WRITE_FAILED]', JSON.stringify({ stage, errorClass: error instanceof Error ? error.name : 'unknown', deliveryAttempt: message.attempts }));
               return;
             }
-            if (!owned) throw Object.assign(new Error('The analyzer job lease is no longer held by this Worker.'), { retryable: true, code: 'JOB_LEASE_LOST' });
+            if (!owned) throw loseLease();
+            cancellation.signal.throwIfAborted();
           },
           // Reads the job row and requires this Worker's token and a running state. A read failure is not treated as
           // ownership: it throws, and the analysis is retried rather than saved.
           assertLeaseHeld: async (): Promise<void> => {
+            cancellation.signal.throwIfAborted();
             const current = await readDurableJob(env, jobId);
             if (!current || current.status !== 'running' || current.worker_token !== token) {
               console.warn('[ANALYZER_LEASE_LOST]', JSON.stringify({ stage: 'persist', deliveryAttempt: message.attempts }));
-              throw Object.assign(new Error('The analyzer job lease is no longer held by this Worker.'), { retryable: true, code: 'JOB_LEASE_LOST' });
+              throw loseLease();
             }
+            await renewOwnedLease();
           },
         },
       });
     } finally {
       stopHeartbeat();
     }
+    if (cancellation.signal.reason?.code === 'JOB_LEASE_LOST') throw cancellation.signal.reason;
     if (!response.ok) {
       const failure = await errorResponse(response);
       if (await shouldRedeliver(env, job, failure.code, failure.retryable)) {
@@ -351,6 +369,7 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
     // The shared handler has durably stored the complete report, but deferred credit finalization.
     // Re-delivery after a crash detects that report above and only repeats the idempotent finalizer.
     if (!await loadPersistedReport(env, job.job_id, fetch, job.owner_uid)) throw Object.assign(new Error('Completed report was not persisted.'), { retryable: true, code: 'ANALYSIS_PERSISTENCE_FAILED' });
+    await renewOwnedLease();
     if (!await finalizeReservation(env, job)) throw Object.assign(new Error('Credit finalization is not yet confirmed.'), { retryable: true, code: 'CREDIT_FINALIZATION_UNAVAILABLE' });
     await persistJobUpdate(env, { jobId: job.job_id, workerToken: token, status: 'completed', progress: 100, stage: 'complete' });
     message.ack();
@@ -365,6 +384,10 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
       retryable,
       deliveryAttempt: message.attempts,
     }));
+    if (code === 'JOB_LEASE_LOST') {
+      message.retry({ delaySeconds: retryDelay(message.attempts) });
+      return;
+    }
     const redeliver = retryable && await shouldRedeliver(env, job, code, retryable);
     const safeMessage = redeliver
       ? 'The analysis could not be completed. The worker will retry it when possible.'
