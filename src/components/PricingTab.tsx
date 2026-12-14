@@ -60,7 +60,7 @@ const FALLBACK_TIER_PRICES: Record<string, number> = {
 
 // Fallback only: the e-Transfer address normally comes from /api/request-access (env.PAYMENT_EMAIL on the server).
 // Keep in step with DEFAULT_PAYMENT_EMAIL / CONTACT_EMAIL in functions/api/_payment-email.ts (a test checks this).
-export const PAYMENT_EMAIL = "donations.ontarioparentassist@gmail.com";
+export const PAYMENT_EMAIL = "ontarioparentassist@gmail.com";
 // Business and organisational enquiries.
 export const INTAKE_EMAIL = "chris@cyfsanavigator.com";
 

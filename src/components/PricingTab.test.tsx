@@ -43,7 +43,7 @@ describe('PricingTab Branding & Payment Instructions', () => {
     cleanup();
   });
 
-  it('sends e-Transfers to the donations Gmail inbox and keeps intake on chris@cyfsanavigator.com', () => {
+  it('sends e-Transfers to the Ontario Parent Assist Gmail inbox and keeps intake on chris@cyfsanavigator.com', () => {
     render(<PricingTab currentTier="Basic" onChangeTier={vi.fn()} />);
 
     // Organizational intake stays on the business address
@@ -53,14 +53,14 @@ describe('PricingTab Branding & Payment Instructions', () => {
 
     // Activator card names the e-Transfer inbox, not the business address
     const activator = screen.getByText(/If you already sent an Interac e-Transfer to/i);
-    expect(activator.textContent).toContain('donations.ontarioparentassist@gmail.com');
+    expect(activator.textContent).toContain('ontarioparentassist@gmail.com');
     expect(activator.textContent).not.toContain('chris@cyfsanavigator.com');
   });
 
   it('uses the same addresses as the server', () => {
     expect(PAYMENT_EMAIL).toBe(DEFAULT_PAYMENT_EMAIL);
     expect(INTAKE_EMAIL).toBe(CONTACT_EMAIL);
-    expect(resolvePaymentEmail(undefined)).toBe('donations.ontarioparentassist@gmail.com');
+    expect(resolvePaymentEmail(undefined)).toBe('ontarioparentassist@gmail.com');
     expect(resolvePaymentEmail('  Pay@Example.test ')).toBe('pay@example.test');
   });
 
@@ -172,17 +172,17 @@ describe('PricingTab Branding & Payment Instructions', () => {
     it('shows and copies the payTo returned by the server, not the built-in address', async () => {
       const { dialog, writeText } = await checkout({ referenceNumber: 'PS-TEST-0001', amount: 19.99, payTo: 'payments@example.test' });
       expect(dialog.textContent).toContain('payments@example.test');
-      expect(dialog.textContent).not.toContain('donations.ontarioparentassist@gmail.com');
+      expect(dialog.textContent).not.toContain('ontarioparentassist@gmail.com');
       expect(writeText).toHaveBeenCalledWith('payments@example.test');
     });
 
     it('falls back to the built-in address only when payTo is absent or blank', async () => {
       const { dialog, writeText } = await checkout({ referenceNumber: 'PS-TEST-0002', amount: 19.99 });
-      expect(dialog.textContent).toContain('donations.ontarioparentassist@gmail.com');
-      expect(writeText).toHaveBeenCalledWith('donations.ontarioparentassist@gmail.com');
+      expect(dialog.textContent).toContain('ontarioparentassist@gmail.com');
+      expect(writeText).toHaveBeenCalledWith('ontarioparentassist@gmail.com');
       cleanup();
       const blank = await checkout({ referenceNumber: 'PS-TEST-0003', amount: 19.99, payTo: '  ' });
-      expect(blank.writeText).toHaveBeenCalledWith('donations.ontarioparentassist@gmail.com');
+      expect(blank.writeText).toHaveBeenCalledWith('ontarioparentassist@gmail.com');
     });
   });
 });
