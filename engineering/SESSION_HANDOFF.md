@@ -1,5 +1,14 @@
 # Session Handoff (read first after any restart)
 
+## Current production (2026-12-06, Claude): read `engineering/PRODUCTION_COMPLETION_TRACKER.md`
+
+- Live: Pages `f889b827` / commit `fa8264f` (= `main`, `engineering/integration`, `migration/cloudflare-staging-20261029`);
+  executor version `073474f2`. Rollback IDs, backup location, applied migrations and open items are in the tracker.
+- The live DB is Supabase `nxfhvebzzobegubefcda`. Never set `APP_ENVIRONMENT=production` on Pages or the executor: it
+  switches the DB to the unused `qboidsfpjuxeqtfotryj` project.
+- Git pushes do not build on Pages (queued: idle forever). Deploy with the manual POST described in the tracker.
+- Sections below are historical.
+
 Last updated: 2026-11-26 by Claude (backend); see `engineering/handoffs/claude-2026-11-26.md`.
 
 ## Task register: release completion directive (2026-11-28; Claude Code implements, the browser Claude reviews)
