@@ -96,7 +96,7 @@ for (const mobile of [false, true]) {
       const backend = new E2EBackend();
       const posts: string[] = [];
       const reservations: string[] = [];
-      let phase: "loading" | "expired" | "recovered" | "terminal" = "loading";
+      let phase: "loading-unknown" | "loading-known" | "expired" | "recovered" | "terminal" = "loading-unknown";
       let releaseRetry!: () => void;
       const holdRetry = new Promise<void>(resolve => { releaseRetry = resolve; });
       const summary = "Synthetic report recovered without a second analysis.";
@@ -138,7 +138,10 @@ for (const mobile of [false, true]) {
           expect(jobId).toBe(posts[0]);
           if (phase === "expired") return fulfillJson(route, 401, { code: "SIGN_IN_REQUIRED" });
           if (phase === "recovered") return fulfillJson(route, 200, { jobId, status: "completed", report });
-          return fulfillJson(route, 200, { jobId, status: "queued", percent: 40, message: "Waiting for analyzer worker." });
+          if (phase === "loading-unknown") {
+            return fulfillJson(route, 200, { jobId, status: "queued", message: "Waiting for analyzer worker." });
+          }
+          return fulfillJson(route, 200, { jobId, status: "queued", percent: 20, message: "Analyzer worker has started." });
         }
         return dispatchBackend(route, backend);
       });
@@ -156,11 +159,16 @@ for (const mobile of [false, true]) {
       await (await chooser).setFiles(AFFIDAVIT);
 
       const progress = page.getByRole("progressbar", { name: "Analysis progress" });
+      await expect(page.getByRole("status").filter({ hasText: "Waiting for analyzer worker." })).toBeVisible();
       await expect(progress).toHaveAttribute("aria-valuemin", "0");
       await expect(progress).toHaveAttribute("aria-valuemax", "100");
-      await expect(progress).toHaveAttribute("aria-valuenow", "40");
-      await expect(progress).toHaveAttribute("style", /width:\s*40%/);
-      await expect(page.getByRole("status").filter({ hasText: "Waiting for analyzer worker." })).toBeVisible();
+      await expect(progress).not.toHaveAttribute("aria-valuenow");
+      await expect(progress).not.toHaveAttribute("style", /width:/);
+      await shot(page, "loading-indeterminate", progress);
+      phase = "loading-known";
+      await expect(page.getByRole("status").filter({ hasText: "Analyzer worker has started." })).toBeVisible();
+      await expect(progress).toHaveAttribute("aria-valuenow", "20");
+      await expect(progress).toHaveAttribute("style", /width:\s*20%/);
       await shot(page, "loading", progress);
 
       phase = "expired";

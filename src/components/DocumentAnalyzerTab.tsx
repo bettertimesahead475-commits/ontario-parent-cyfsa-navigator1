@@ -442,11 +442,10 @@ export default function DocumentAnalyzerTab() {
   });
   const [streamingProgress, setStreamingProgress] = useState<{
     stage: string;
-    percent: number;
+    percent?: number;
     message: string;
   }>({
     stage: "",
-    percent: 0,
     message: "",
   });
   const [rateLimitCountdown, setRateLimitCountdown] = useState<number | null>(null);
@@ -492,7 +491,7 @@ export default function DocumentAnalyzerTab() {
     setCompletedSections(Object.keys(job.sections || {}));
     setStreamingProgress(prev => ({
       stage: job.currentStage || prev.stage || "reviewing_evidence",
-      percent: typeof job.percent === "number" ? Math.max(prev.percent, job.percent) : prev.percent,
+      percent: job.percent,
       message: job.message || prev.message || "Analyzing your document...",
     }));
   }, []);
@@ -546,7 +545,7 @@ export default function DocumentAnalyzerTab() {
     setSingleAnalysisErrorCode(null);
     setSingleAnalysisError("");
     setAnalyzerState("ANALYZING");
-    setStreamingProgress({ stage: "reviewing_evidence", percent: 0, message: "Reconnecting to your analysis on the server..." });
+    setStreamingProgress({ stage: "reviewing_evidence", message: "Reconnecting to your analysis on the server..." });
     setOrganizedFiles(prev => prev.map(file =>
       file.analysisId === activeJobId && file.analysisStatus === "failed"
         ? { ...file, analysisStatus: "analyzing", analysisError: undefined }
@@ -732,7 +731,7 @@ export default function DocumentAnalyzerTab() {
       const isCancelled = () => !deepScanMountedRef.current || deepScanJobKey(file.id) !== jobKey;
       let scanId = localStorage.getItem(jobKey);
       let documentTextToScan = file.content;
-      const onStage = (stage: string, percent: number, message: string) => setDeepScanProgress({ stage, percent, message });
+      const onStage = (stage: string, percent: number | undefined, message: string) => setDeepScanProgress({ stage, percent: percent ?? 35, message });
       const preserveQuickReview = () => {
         if (!file.analysisReport || quickReviewSnapshots[file.id]) return;
         const snapshots = { ...quickReviewSnapshots, [file.id]: file.analysisReport };
@@ -770,7 +769,7 @@ export default function DocumentAnalyzerTab() {
           fetcher: apiFetch,
           isCancelled,
           onProgress: job => {
-            if (!isCancelled()) onStage(job.currentStage || job.status, job.percent ?? 35, job.message || "Checking existing Deep Scan...");
+            if (!isCancelled()) onStage(job.currentStage || job.status, job.percent, job.message || "Checking existing Deep Scan...");
           },
         });
         if (isCancelled()) return;
@@ -988,7 +987,7 @@ export default function DocumentAnalyzerTab() {
     setIsSingleAnalyzing(false);
     setIsBulkAnalyzing(false);
     setAnalyzerState("IDLE");
-    setStreamingProgress({ stage: "", percent: 0, message: "" });
+    setStreamingProgress({ stage: "", message: "" });
     setSingleAnalysisError("");
     setSingleAnalysisErrorCode("");
     setSelectedReport(null);
@@ -2284,7 +2283,7 @@ export default function DocumentAnalyzerTab() {
       // this analysisId, so the server returns the saved report or the running job instead of charging twice. A dropped
       // connection follows the job record; it never re-sends a new analysis.
       const followServerJob = () => {
-        setStreamingProgress(prev => ({ ...prev, message: "Reconnecting to your analysis on the server..." }));
+        setStreamingProgress(prev => ({ ...prev, percent: undefined, message: "Reconnecting to your analysis on the server..." }));
         return recoverAnalysisReport(analysisId, { isCancelled: () => stopWaitingRef.current || !isStillSameSession(), onProgress: applyJobProgress });
       };
 
@@ -2312,11 +2311,12 @@ export default function DocumentAnalyzerTab() {
         attempt: async () => {
           const response = await postAnalysis();
           if (response.status === 202) {
+            setStreamingProgress(prev => ({ ...prev, percent: undefined, message: "Checking analysis progress..." }));
             return readAnalysisResponse(response, {
               onStage: (stage, percent, message) => {
                 setLastActivityAt(Date.now());
                 setIsProcessingStalled(false);
-                setStreamingProgress(prev => ({ ...prev, stage, percent: Math.max(prev.percent, percent), message }));
+                setStreamingProgress({ stage, percent, message });
               },
             }, { isCancelled: () => stopWaitingRef.current || !isStillSameSession() });
           }
@@ -2332,7 +2332,7 @@ export default function DocumentAnalyzerTab() {
               else if (stage === "reviewing_evidence" || stage === "identifying_legal_issues" || stage === "building_chronology") setAnalyzerState("ANALYZING");
               else if (stage === "verifying_findings") setAnalyzerState("VALIDATING");
               else if (stage === "preparing_report") setAnalyzerState("SAVING");
-              setStreamingProgress(prev => ({ stage, percent: Math.max(prev.percent, percent), message }));
+              setStreamingProgress({ stage, percent, message });
             },
             onSection: (section, data) => {
               setLastActivityAt(Date.now());
@@ -3381,8 +3381,8 @@ export default function DocumentAnalyzerTab() {
   const canRetryAnalysis = hasTerminalFailure
     && (recoveryState === null || recoveryState === "unavailable")
     && !(rateLimitCountdown !== null && rateLimitCountdown > 0);
-  const progressPercent = Number.isFinite(streamingProgress.percent) && streamingProgress.percent > 0
-    ? Math.min(100, streamingProgress.percent)
+  const progressPercent = typeof streamingProgress.percent === "number" && Number.isFinite(streamingProgress.percent)
+    ? Math.min(100, Math.max(0, streamingProgress.percent))
     : undefined;
   // A completed selected document must not inherit another job’s global loading flags.
   const isActivelyAnalyzing = !hasTerminalFailure && activeSelectedFile?.analysisStatus !== "completed" && Boolean(

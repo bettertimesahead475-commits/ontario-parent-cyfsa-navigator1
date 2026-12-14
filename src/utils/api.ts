@@ -110,7 +110,7 @@ export async function readAnalysisResponse(
     intervalMs: options.intervalMs,
     maxWaitMs: options.maxWaitMs,
     fetcher: options.fetcher,
-    onProgress: (job) => callbacks?.onStage?.(job.currentStage || job.status, job.percent ?? (job.status === 'completed' ? 100 : 35), job.message || (job.status === 'completed' ? 'Report is ready.' : 'Analysis is running.')),
+    onProgress: (job) => callbacks?.onStage?.(job.currentStage || job.status, job.percent, job.message || 'Analysis is running.'),
   });
   if (outcome.status === 'completed') {
     callbacks?.onComplete?.(outcome.report);
@@ -122,7 +122,7 @@ export async function readAnalysisResponse(
 }
 
 export interface AnalysisStreamCallbacks {
-  onStage?: (stage: string, percent: number, message: string) => void;
+  onStage?: (stage: string, percent: number | undefined, message: string) => void;
   onSection?: (section: string, data: any) => void;
   onHeartbeat?: (data: { requestId?: string; elapsedMs?: number }) => void;
   onComplete?: (report: any, credits?: any) => void;
