@@ -17,7 +17,7 @@ Set with `npx wrangler secret put <NAME> --config wrangler.payment-check-cron.js
 | `SUPABASE_URL` | Project URL of the environment this Worker serves | PostgREST calls |
 | `SUPABASE_SERVICE_ROLE_KEY` | Service-role key for the same project | PostgREST calls |
 
-Optional plain variables: `PAYMENT_EMAIL` (default `chris@cyfsanavigator.com`), `ADMIN_ALERT_EMAIL` (alert recipient, defaults to `PAYMENT_EMAIL`),
+Optional plain variables: `ADMIN_ALERT_EMAIL` (alert recipient, default `chris@cyfsanavigator.com`),
 `AUTO_APPROVE_ENABLED` (`"true"` turns on automatic approval, anything else keeps alert-only) and
 `TRANSACTIONAL_EMAIL_ALLOWLIST` (optional, limits customer emails to listed addresses for a first live test).
 
@@ -33,7 +33,7 @@ Optional plain variables: `PAYMENT_EMAIL` (default `chris@cyfsanavigator.com`), 
    - `https://www.googleapis.com/auth/gmail.modify`
    - `https://www.googleapis.com/auth/gmail.send`
 4. Credentials → Create OAuth client ID → **Web application**. Add `https://developers.google.com/oauthplayground` as an authorised redirect URI. The Playground can then mint refresh tokens without a callback route in this app. (The Express callback in `api/services/gmailAgent.ts` exists only on the retired server.) Copy the client id and secret into the secrets above.
-5. Consent: in the Playground ("Use your own OAuth credentials"), sign in as the sending Gmail account and approve both scopes. Copy the refresh token into `GMAIL_REFRESH_TOKEN` and `GMAIL_OAUTH_REFRESH_TOKEN`. Use one combined grant, or two grants on the same client. Do not save the Playground output anywhere else.
+5. Consent: in the Playground ("Use your own OAuth credentials"), sign in as `donations.ontarioparentassist@gmail.com` and approve both scopes. Copy the refresh token into `GMAIL_REFRESH_TOKEN` and `GMAIL_OAUTH_REFRESH_TOKEN`, and set `GMAIL_SENDER_ADDRESS` to that address. Use one combined grant, or two grants on the same client. Do not save the Playground output anywhere else.
 6. Refresh tokens for an External app in Testing expire after 7 days. Publish the consent screen (or move to Internal) before relying on this in production.
 
 Never paste tokens or secrets into logs, source, issues or PR text. The Worker logs only error codes and counts.
@@ -60,12 +60,14 @@ Then the customer gets the payment-received and receipt emails and activates the
 in an email can be used by someone else. The owner gets an alert for every automatic approval and for every email that
 failed a check (with the reason), exactly as before.
 
-Mail for `chris@cyfsanavigator.com` is received by ImprovMX (the domain's MX records point to mx1/mx2.improvmx.com) and
-forwarded to another mailbox. The Gmail grants must belong to the Gmail account ImprovMX forwards to. Forwarding breaks
-SPF, so the check relies on Interac's DKIM signature surviving the forward; confirm on one real notification that Gmail's
-top `Authentication-Results` header shows `dkim=pass` for interac.ca and `dmarc=pass` before setting `AUTO_APPROVE_ENABLED`.
+**Which inbox.** Customers pay `donations.ontarioparentassist@gmail.com` (the site's `PAYMENT_EMAIL`, default in
+`functions/api/_payment-email.ts`), and Autodeposit is registered for that address. The Worker's read grant
+(`GMAIL_REFRESH_TOKEN`) must be signed in as that same Gmail account, so Interac's emails arrive directly with no
+forwarding. (`chris@cyfsanavigator.com` is forwarded by ImprovMX, which can break the sender checks, so it is not used for
+payments.) Alerts still go to `chris@cyfsanavigator.com`. Check one real notification in the alert before setting
+`AUTO_APPROVE_ENABLED`.
 
-Before switching it on: Autodeposit must be registered at the bank for the address customers pay (`PAYMENT_EMAIL`), and
+Before switching it on: Autodeposit must be registered at the bank for the address customers pay (the site's `PAYMENT_EMAIL`), and
 the Gmail account the Worker reads must be the one that receives those Interac emails. The parser has been tested against
 the Interac wording known when it was written; check the first real automatic approval (or failed check) in the alert.
 

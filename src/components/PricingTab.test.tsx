@@ -2,7 +2,8 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import React from 'react';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
-import PricingTab from './PricingTab';
+import PricingTab, { INTAKE_EMAIL, PAYMENT_EMAIL } from './PricingTab';
+import { CONTACT_EMAIL, DEFAULT_PAYMENT_EMAIL, resolvePaymentEmail } from '../../functions/api/_payment-email';
 
 // Mock wouter
 const mockSetLocation = vi.fn();
@@ -42,22 +43,25 @@ describe('PricingTab Branding & Payment Instructions', () => {
     cleanup();
   });
 
-  it('displays chris@cyfsanavigator.com for customer-facing e-Transfer and organizational intake', () => {
+  it('sends e-Transfers to the donations Gmail inbox and keeps intake on chris@cyfsanavigator.com', () => {
     render(<PricingTab currentTier="Basic" onChangeTier={vi.fn()} />);
 
-    // Organizational intake email link
+    // Organizational intake stays on the business address
     const intakeLinks = screen.getAllByRole('link', { name: /chris@cyfsanavigator\.com/i });
     expect(intakeLinks.length).toBeGreaterThan(0);
     expect(intakeLinks[0].getAttribute('href')).toBe('mailto:chris@cyfsanavigator.com');
 
-    // Activator card guidance
-    expect(
-      screen.getByText(/If you already sent an Interac e-Transfer to/i)
-    ).toBeDefined();
+    // Activator card names the e-Transfer inbox, not the business address
+    const activator = screen.getByText(/If you already sent an Interac e-Transfer to/i);
+    expect(activator.textContent).toContain('donations.ontarioparentassist@gmail.com');
+    expect(activator.textContent).not.toContain('chris@cyfsanavigator.com');
+  });
 
-    // Verify all occurrences of the branded payment email
-    const emailElements = screen.getAllByText((content) => content.includes('chris@cyfsanavigator.com'));
-    expect(emailElements.length).toBeGreaterThanOrEqual(2);
+  it('uses the same addresses as the server', () => {
+    expect(PAYMENT_EMAIL).toBe(DEFAULT_PAYMENT_EMAIL);
+    expect(INTAKE_EMAIL).toBe(CONTACT_EMAIL);
+    expect(resolvePaymentEmail(undefined)).toBe('donations.ontarioparentassist@gmail.com');
+    expect(resolvePaymentEmail('  Pay@Example.test ')).toBe('pay@example.test');
   });
 
   it('renders all four primary plans with accurate prices, quotas, and billing types', () => {
@@ -168,17 +172,17 @@ describe('PricingTab Branding & Payment Instructions', () => {
     it('shows and copies the payTo returned by the server, not the built-in address', async () => {
       const { dialog, writeText } = await checkout({ referenceNumber: 'PS-TEST-0001', amount: 19.99, payTo: 'payments@example.test' });
       expect(dialog.textContent).toContain('payments@example.test');
-      expect(dialog.textContent).not.toContain('chris@cyfsanavigator.com');
+      expect(dialog.textContent).not.toContain('donations.ontarioparentassist@gmail.com');
       expect(writeText).toHaveBeenCalledWith('payments@example.test');
     });
 
     it('falls back to the built-in address only when payTo is absent or blank', async () => {
       const { dialog, writeText } = await checkout({ referenceNumber: 'PS-TEST-0002', amount: 19.99 });
-      expect(dialog.textContent).toContain('chris@cyfsanavigator.com');
-      expect(writeText).toHaveBeenCalledWith('chris@cyfsanavigator.com');
+      expect(dialog.textContent).toContain('donations.ontarioparentassist@gmail.com');
+      expect(writeText).toHaveBeenCalledWith('donations.ontarioparentassist@gmail.com');
       cleanup();
       const blank = await checkout({ referenceNumber: 'PS-TEST-0003', amount: 19.99, payTo: '  ' });
-      expect(blank.writeText).toHaveBeenCalledWith('chris@cyfsanavigator.com');
+      expect(blank.writeText).toHaveBeenCalledWith('donations.ontarioparentassist@gmail.com');
     });
   });
 });

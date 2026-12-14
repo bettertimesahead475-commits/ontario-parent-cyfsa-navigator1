@@ -1,5 +1,6 @@
 // Cloudflare Cron Trigger replacing vercel.json's "/api/admin/check-payments" (*/2 * * * *).
 // Cron-only: this Worker has no public HTTP route, so the scan cannot be triggered from the internet.
+import { CONTACT_EMAIL } from "../../functions/api/_payment-email";
 import { decodeBase64UrlToUtf8, fetchAccessToken, createGmailPort } from "./gmail";
 import { createAlertPort } from "./mail";
 import { scanForPayments } from "./payment-scan";
@@ -22,7 +23,6 @@ export interface Env {
   GMAIL_SENDER_ADDRESS: string;
   SUPABASE_URL: string;
   SUPABASE_SERVICE_ROLE_KEY: string;
-  PAYMENT_EMAIL?: string;
   ADMIN_ALERT_EMAIL?: string;
   // "true" turns on automatic approval of verified Interac Autodeposit emails. Anything else keeps alert-only mode.
   AUTO_APPROVE_ENABLED?: string;
@@ -80,7 +80,8 @@ interface ExecutionContextLike {
 }
 
 export async function runPaymentCheck(env: Env, fetchFn: typeof fetch = fetch) {
-  const paymentEmail = env.PAYMENT_EMAIL || "chris@cyfsanavigator.com";
+  // Alerts go to the business inbox; the Gmail account the Worker reads is the e-Transfer inbox (DEFAULT_PAYMENT_EMAIL).
+  const alertEmail = env.ADMIN_ALERT_EMAIL || CONTACT_EMAIL;
   const accessToken = await fetchAccessToken(
     { clientId: env.GMAIL_OAUTH_CLIENT_ID, clientSecret: env.GMAIL_OAUTH_CLIENT_SECRET, refreshToken: env.GMAIL_REFRESH_TOKEN },
     fetchFn,
@@ -95,11 +96,11 @@ export async function runPaymentCheck(env: Env, fetchFn: typeof fetch = fetch) {
           clientId: env.GMAIL_OAUTH_CLIENT_ID,
           clientSecret: env.GMAIL_OAUTH_CLIENT_SECRET,
           refreshToken: env.GMAIL_OAUTH_REFRESH_TOKEN,
-          to: env.ADMIN_ALERT_EMAIL || paymentEmail,
+          to: alertEmail,
         },
         fetchFn,
       ),
-      adminAlertFallbackEmail: paymentEmail,
+      adminAlertFallbackEmail: alertEmail,
       ...(env.AUTO_APPROVE_ENABLED === "true" ? { autoApprove: createAutoApprovePort(env, fetchFn) } : {}),
     },
     decodeBase64UrlToUtf8,

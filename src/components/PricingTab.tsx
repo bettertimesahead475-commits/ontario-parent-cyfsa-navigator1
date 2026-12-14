@@ -58,7 +58,11 @@ const FALLBACK_TIER_PRICES: Record<string, number> = {
   Community25: 7500,
 };
 
-const PAYMENT_EMAIL = "chris@cyfsanavigator.com";
+// Fallback only: the e-Transfer address normally comes from /api/request-access (env.PAYMENT_EMAIL on the server).
+// Keep in step with DEFAULT_PAYMENT_EMAIL / CONTACT_EMAIL in functions/api/_payment-email.ts (a test checks this).
+export const PAYMENT_EMAIL = "donations.ontarioparentassist@gmail.com";
+// Business and organisational enquiries.
+export const INTAKE_EMAIL = "chris@cyfsanavigator.com";
 
 // Same format as the server's e-Transfer instructions (request-access getInstructions): 2,000 and 49.99.
 const formatCad = (amount: number) =>
@@ -1038,7 +1042,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
               </p>
             </div>
             <a
-              href={`mailto:${PAYMENT_EMAIL}?subject=Enterprise%20Community%20Access%20Inquiry`}
+              href={`mailto:${INTAKE_EMAIL}?subject=Enterprise%20Community%20Access%20Inquiry`}
               className="w-full mt-4 py-2.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl transition uppercase tracking-wider text-center block"
             >
               Contact Intake
@@ -1049,8 +1053,8 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
         <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-600">
           <p>
             For organizational onboarding, direct invoicing, or purchase order arrangements, contact our intake desk directly at{" "}
-            <a href={`mailto:${PAYMENT_EMAIL}`} className="text-blue-700 underline font-semibold">
-              {PAYMENT_EMAIL}
+            <a href={`mailto:${INTAKE_EMAIL}`} className="text-blue-700 underline font-semibold">
+              {INTAKE_EMAIL}
             </a>
             .
           </p>
@@ -1133,7 +1137,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
               <span>Activate with your Access Code</span>
             </h3>
             <p className="text-xs text-gray-600 leading-relaxed">
-              If you already sent an Interac e-Transfer to <strong>{PAYMENT_EMAIL}</strong> and received a code, enter the same email and code here to unlock instantly. To start a new payment, select a plan above.
+              If you already sent an Interac e-Transfer to <strong>{payTo}</strong> and received a code, enter the same email and code here to unlock instantly. To start a new payment, select a plan above.
             </p>
           </div>
 
