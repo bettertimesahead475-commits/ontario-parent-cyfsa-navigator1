@@ -547,6 +547,11 @@ export default function DocumentAnalyzerTab() {
     setSingleAnalysisError("");
     setAnalyzerState("ANALYZING");
     setStreamingProgress({ stage: "reviewing_evidence", percent: 0, message: "Reconnecting to your analysis on the server..." });
+    setOrganizedFiles(prev => prev.map(file =>
+      file.analysisId === activeJobId && file.analysisStatus === "failed"
+        ? { ...file, analysisStatus: "analyzing", analysisError: undefined }
+        : file
+    ));
     pollAnalysisJob(activeJobId, { isCancelled: () => !isSamePollOwner(), onProgress: applyJobProgress, fetcher: apiFetch })
       .then(async outcome => {
         if (!isSamePollOwner()) return;
@@ -3373,6 +3378,12 @@ export default function DocumentAnalyzerTab() {
     activeSelectedFile?.analysisStatus === "failed" ||
     analyzerState === "ERROR"
   );
+  const canRetryAnalysis = hasTerminalFailure
+    && (recoveryState === null || recoveryState === "unavailable")
+    && !(rateLimitCountdown !== null && rateLimitCountdown > 0);
+  const progressPercent = Number.isFinite(streamingProgress.percent) && streamingProgress.percent > 0
+    ? Math.min(100, streamingProgress.percent)
+    : undefined;
   // A completed selected document must not inherit another job’s global loading flags.
   const isActivelyAnalyzing = !hasTerminalFailure && activeSelectedFile?.analysisStatus !== "completed" && Boolean(
     activeSelectedFile?.analysisStatus === "analyzing" ||
@@ -3641,26 +3652,29 @@ export default function DocumentAnalyzerTab() {
 
             {/* Custom Multiple File Drag-Drop & Manual Upload Engine */}
             <div className="space-y-1.5">
-              <div
+              <button
+                type="button"
+                aria-labelledby="cabinet-upload-label"
+                aria-describedby="cabinet-upload-formats"
                 onClick={() => fileInputRef.current?.click()}
-                className="border-2 border-dashed border-gray-100 hover:border-brand-500 rounded-xl p-5 text-center cursor-pointer bg-slate-50 hover:bg-white hover:shadow-xs transition-all relative group"
+                className="w-full border-2 border-dashed border-gray-100 hover:border-brand-500 rounded-xl p-5 text-center cursor-pointer bg-slate-50 hover:bg-white hover:shadow-xs transition-all relative group focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-600"
               >
-                <input
-                  type="file"
-                  multiple
-                  ref={fileInputRef}
-                  onChange={handleMultipleFilesUpload}
-                  accept=".txt,.pdf,.docx,.heic,.heif,image/*,audio/*,.mp3,.wav,.m4a,.webm,.ogg"
-                  className="hidden"
-                />
-                <Upload className="w-8 h-8 text-brand-500 mx-auto mb-2 group-hover:scale-110 transition-transform" />
-                <span className="font-display font-semibold text-gray-800 text-xs block">
+                <Upload aria-hidden="true" className="w-8 h-8 text-brand-500 mx-auto mb-2 group-hover:scale-110 transition-transform" />
+                <span id="cabinet-upload-label" className="font-display font-semibold text-gray-800 text-xs block">
                   Click to select multiple casework files or audio logs
                 </span>
-                <span className="text-[10px] text-slate-500 block mt-1">
+                <span id="cabinet-upload-formats" className="text-[10px] text-slate-500 block mt-1">
                   Supports PDF, DOCX, TXT, HEIC/HEIF, Photo, and Audio recordings • Auto-transcribed & Stored in PDF format
                 </span>
-              </div>
+              </button>
+              <input
+                type="file"
+                multiple
+                ref={fileInputRef}
+                onChange={handleMultipleFilesUpload}
+                accept=".txt,.pdf,.docx,.heic,.heif,image/*,audio/*,.mp3,.wav,.m4a,.webm,.ogg"
+                className="hidden"
+              />
               <PaperDocumentScanner onUpload={enqueueCaseFileUpload} disabled={Boolean(bulkProgress) || organizedFiles.filter(file => !file.id.startsWith("preloaded-")).length >= 20} />
             </div>
               
@@ -4041,7 +4055,7 @@ export default function DocumentAnalyzerTab() {
                         </span>
                       )}
 
-                      {hasTerminalFailure && (
+                      {canRetryAnalysis && (
                         <button
                           onClick={() => {
                             setSingleAnalysisError("");
@@ -5595,14 +5609,19 @@ export default function DocumentAnalyzerTab() {
                             <div className="flex justify-between items-center text-xs font-sans font-semibold text-slate-700">
                               <span className="flex items-center gap-1.5">
                                 <span className={`inline-block w-2 h-2 rounded-full ${isProcessingStalled ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500 animate-pulse'}`} />
-                                <span>{isProcessingStalled ? "Processing taking longer than expected. Monitoring server connection..." : (streamingProgress.message || "Auditing document against statutory thresholds...")}</span>
+                                <span role="status">{isProcessingStalled ? "Processing taking longer than expected. Monitoring server connection..." : (streamingProgress.message || "Auditing document against statutory thresholds...")}</span>
                               </span>
                               <span className={isProcessingStalled ? "text-amber-600 font-medium" : "text-brand-600"}>{streamingProgress.stage === "extracting" ? "Reading pages" : "Processing"}</span>
                             </div>
                             <div className="w-full bg-slate-200 rounded-full h-2 overflow-hidden">
                               <div
-                                className="bg-brand-600 h-2 rounded-full transition-all duration-500 ease-out"
-                                role="progressbar" aria-label={streamingProgress.message || "Processing document"}
+                                className={`bg-brand-600 h-2 rounded-full transition-[width] duration-500 ease-out motion-reduce:transition-none ${progressPercent === undefined ? "w-1/3 motion-safe:animate-pulse" : ""}`}
+                                style={progressPercent === undefined ? undefined : { width: `${progressPercent}%` }}
+                                role="progressbar"
+                                aria-label="Analysis progress"
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={progressPercent}
                               />
                             </div>
                           </div>
@@ -5690,7 +5709,7 @@ export default function DocumentAnalyzerTab() {
                             <div className="text-xs text-amber-700 font-sans font-semibold bg-amber-50 p-2 rounded-lg border border-amber-200">
                               ⏳ Rate limit in effect. Retrying in {rateLimitCountdown}s...
                             </div>
-                          ) : (
+                          ) : canRetryAnalysis ? (
                             <button
                               onClick={() => {
                                 setSingleAnalysisError("");
@@ -5706,7 +5725,7 @@ export default function DocumentAnalyzerTab() {
                               <RefreshCw className="w-4 h-4" />
                               <span>Retry Analysis</span>
                             </button>
-                          )}
+                          ) : null}
                         </div>
                       ) : (
                         <>
