@@ -230,6 +230,7 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
       }
     }
 
+    const checkpointReadBatchSize = job.mode === 'full' ? 3 : 1;
     // Usage ledger: this delivery counts against the job's cumulative limits. A refused delivery starts no provider work.
     let jobBudget: JobBudgetContext | undefined;
     let checkpointBundle: { load: (stages: readonly string[], version: string) => Promise<Record<string, Record<string, unknown>>>; save: (stage: string, value: Record<string, unknown>, version: string) => Promise<void> } | undefined;
@@ -247,7 +248,7 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
       jobBudget = { store: ledger, jobId: job.job_id, workerToken: token, limits };
       const checkpointStore = env.checkpointStore ?? createDurableCheckpointStore(env);
       checkpointBundle = {
-        load: async (stages, version) => loadCheckpoints(checkpointStore, job.job_id, stages, version),
+        load: async (stages, version) => loadCheckpoints(checkpointStore, job.job_id, stages, version, checkpointReadBatchSize),
         save: async (stage, value, version) => {
           await checkpointStore.save(job.job_id, stage, { version, value });
           await mutateLedger(ledger, job.job_id, token, (state) => ({ ok: true as const, state: recordCheckpoint(state, stage, checkpointDigest(value)) }));
@@ -256,7 +257,7 @@ async function processJob(message: QueueMessageLike, env: ConsumerEnv): Promise<
     } else if (env.ANALYZER_JOB_CHECKPOINTS === 'on') {
       const checkpointStore = env.checkpointStore ?? createDurableCheckpointStore(env);
       checkpointBundle = {
-        load: async (stages, version) => loadCheckpoints(checkpointStore, job.job_id, stages, version),
+        load: async (stages, version) => loadCheckpoints(checkpointStore, job.job_id, stages, version, checkpointReadBatchSize),
         save: async (stage, value, version) => { await checkpointStore.save(job.job_id, stage, { version, value }); },
       };
     }
