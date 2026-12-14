@@ -3,13 +3,14 @@
 -- confirm, correct and delete. Records are versioned and never overwritten: corrections insert a new row and mark
 -- the old one superseded. All writes go through navigator_memory_apply, which applies a batch in one transaction,
 -- serializes writers per owner and case, and rejects stale versions.
--- Access model matches chatbot_sessions: Firebase authenticates users (auth.uid() is NULL), RLS is on with no
--- anon or authenticated policies, and server-side Pages Functions (service role) filter every query by user_id.
--- Rollback: rollback_navigator_memory.sql
+-- Firebase UIDs are text. Only the trusted Pages service role can read or delete directly (owner-filtered by
+-- the server). The write RPC validates ownership without consulting any reviewer grants.
+-- Preflight: create_navigator_memory.preflight.sql; verify: create_navigator_memory.verify.sql.
+-- Rollback (empty only): rollback_navigator_memory.sql.
 
 begin;
 
-create table if not exists public.navigator_memory (
+create table public.navigator_memory (
   id uuid primary key,
   user_id text not null,
   case_id uuid null,
@@ -36,49 +37,131 @@ create table if not exists public.navigator_memory (
   updated_at timestamptz not null default now()
 );
 
-create index if not exists navigator_memory_owner_case_idx on public.navigator_memory (user_id, case_id, status, created_at);
-create index if not exists navigator_memory_source_message_idx on public.navigator_memory (source_message_id) where source_message_id is not null;
+create index navigator_memory_owner_case_idx on public.navigator_memory (user_id, case_id, status, created_at);
+create index navigator_memory_source_session_idx on public.navigator_memory (source_session_id) where source_session_id is not null;
+create index navigator_memory_source_message_idx on public.navigator_memory (source_message_id) where source_message_id is not null;
+create index navigator_memory_supersedes_idx on public.navigator_memory (supersedes) where supersedes is not null;
+create index navigator_memory_superseded_by_idx on public.navigator_memory (superseded_by) where superseded_by is not null;
 
 alter table public.navigator_memory enable row level security;
-revoke all on public.navigator_memory from public, anon, authenticated;
--- Explicit, so the server role works on a database without default table grants.
-grant select, insert, update, delete on public.navigator_memory to service_role;
+revoke all on public.navigator_memory from public, anon, authenticated, service_role;
+grant select, delete on public.navigator_memory to service_role;
+create policy navigator_memory_service_select on public.navigator_memory for select to service_role using (true);
+create policy navigator_memory_service_delete on public.navigator_memory for delete to service_role using (true);
+
+create function public.navigator_memory_clear_deleted_source()
+returns trigger
+language plpgsql
+set search_path = pg_catalog, pg_temp
+as $$
+begin
+  if (old.source_session_id is not null and new.source_session_id is null)
+     or (old.source_message_id is not null and new.source_message_id is null) then
+    new.source_quote := null;
+    new.version := old.version + 1;
+    new.updated_at := now();
+  end if;
+  return new;
+end;
+$$;
+
+revoke all on function public.navigator_memory_clear_deleted_source() from public, anon, authenticated, service_role;
+create trigger navigator_memory_clear_deleted_source
+before update of source_session_id, source_message_id on public.navigator_memory
+for each row execute function public.navigator_memory_clear_deleted_source();
 
 -- p_ops: [{op:'insert', record:{...}} | {op:'supersede', id, version, by} | {op:'retract'|'restore', id, version}
 --         | {op:'patch', id, version, set:{verification?, confidence?, conflicts_with?, supporting_document_ids?, assertion?}}]
-create or replace function public.navigator_memory_apply(p_user_id text, p_case_id uuid, p_ops jsonb)
+create function public.navigator_memory_apply(p_user_id text, p_case_id uuid, p_ops jsonb)
 returns setof public.navigator_memory
 language plpgsql
-security invoker
-set search_path = public, pg_temp
+security definer
+set search_path = pg_catalog, pg_temp
 as $$
 declare
   op jsonb;
   rec jsonb;
   touched uuid[] := '{}';
   target uuid;
+  replacement uuid;
+  source_session uuid;
+  source_message uuid;
+  previous_note uuid;
   n integer;
 begin
-  if p_user_id is null or length(p_user_id) = 0 or jsonb_typeof(p_ops) <> 'array' or jsonb_array_length(p_ops) > 50 then
+  if p_user_id is null or length(p_user_id) = 0 or jsonb_typeof(p_ops) is distinct from 'array' then
+    raise exception 'MEMORY_INVALID' using errcode = '22023';
+  end if;
+  if jsonb_array_length(p_ops) > 50 then
     raise exception 'MEMORY_INVALID' using errcode = '22023';
   end if;
   perform pg_advisory_xact_lock(hashtextextended(p_user_id || ':' || coalesce(p_case_id::text, 'general'), 0));
 
+  if p_case_id is not null then
+    perform 1
+    from public.navigator_matters m
+    join public.accounts a on a.id = m.account_id
+    where m.id = p_case_id and a.firebase_uid = p_user_id and a.status = 'active'
+    for share of m, a;
+    if not found then
+      raise exception 'MEMORY_CASE_NOT_OWNED' using errcode = '42501';
+    end if;
+  end if;
+
   for op in select * from jsonb_array_elements(p_ops) loop
     if op->>'op' = 'insert' then
       rec := op->'record';
+      source_session := (rec->>'source_session_id')::uuid;
+      source_message := (rec->>'source_message_id')::uuid;
+      previous_note := (rec->>'supersedes')::uuid;
+
+      if source_session is not null then
+        perform 1 from public.chatbot_sessions s
+        where s.id = source_session and s.user_id = p_user_id and s.case_id is not distinct from p_case_id
+        for share of s;
+        if not found then
+          raise exception 'MEMORY_SOURCE_NOT_OWNED' using errcode = '42501';
+        end if;
+      end if;
+      if source_message is not null then
+        perform 1 from public.chatbot_messages msg
+        join public.chatbot_sessions s on s.id = msg.session_id
+        where msg.id = source_message and msg.user_id = p_user_id and msg.role = 'user'
+          and s.user_id = p_user_id and s.case_id is not distinct from p_case_id
+          and (source_session is null or s.id = source_session)
+        for share of s, msg;
+        if not found then
+          raise exception 'MEMORY_SOURCE_NOT_OWNED' using errcode = '42501';
+        end if;
+      end if;
+      if previous_note is not null and not exists (
+        select 1 from public.navigator_memory m where m.id = previous_note
+          and m.user_id = p_user_id and m.case_id is not distinct from p_case_id
+      ) then
+        raise exception 'MEMORY_CONFLICT' using errcode = '40001';
+      end if;
+
       insert into public.navigator_memory (id, user_id, case_id, category, content, slot, value, assertion, attributed_to,
         confidence, verification, status, source, source_quote, source_session_id, source_message_id,
         supporting_document_ids, supersedes, conflicts_with)
       values ((rec->>'id')::uuid, p_user_id, p_case_id, rec->>'category', rec->>'content', rec->>'slot', rec->>'value',
         rec->>'assertion', rec->>'attributed_to', (rec->>'confidence')::numeric, rec->>'verification', 'active', rec->>'source',
-        rec->>'source_quote', (rec->>'source_session_id')::uuid, (rec->>'source_message_id')::uuid,
+        rec->>'source_quote', source_session, source_message,
         coalesce(array(select jsonb_array_elements_text(rec->'supporting_document_ids')), '{}'),
-        (rec->>'supersedes')::uuid,
+        previous_note,
         coalesce(array(select jsonb_array_elements_text(rec->'conflicts_with'))::uuid[], '{}'));
       touched := touched || (rec->>'id')::uuid;
     else
       target := (op->>'id')::uuid;
+      if op->>'op' = 'supersede' then
+        replacement := (op->>'by')::uuid;
+        if replacement = target or not exists (
+          select 1 from public.navigator_memory m where m.id = replacement
+            and m.user_id = p_user_id and m.case_id is not distinct from p_case_id
+        ) then
+          raise exception 'MEMORY_CONFLICT' using errcode = '40001';
+        end if;
+      end if;
       update public.navigator_memory m set
         status = case op->>'op' when 'supersede' then 'superseded' when 'retract' then 'retracted' when 'restore' then 'active' else m.status end,
         superseded_by = case op->>'op' when 'supersede' then (op->>'by')::uuid when 'restore' then null else m.superseded_by end,
@@ -109,7 +192,52 @@ begin
 end;
 $$;
 
-revoke all on function public.navigator_memory_apply(text, uuid, jsonb) from public, anon, authenticated;
+revoke all on function public.navigator_memory_apply(text, uuid, jsonb) from public, anon, authenticated, service_role;
 grant execute on function public.navigator_memory_apply(text, uuid, jsonb) to service_role;
+
+create function public.navigator_memory_forget_chain(p_user_id text, p_note_id uuid)
+returns integer
+language plpgsql
+security definer
+set search_path = pg_catalog, pg_temp
+as $$
+declare
+  note_case_id uuid;
+  deleted_count integer;
+begin
+  select m.case_id into note_case_id from public.navigator_memory m where m.id = p_note_id and m.user_id = p_user_id;
+  if not found then
+    return 0;
+  end if;
+  perform pg_advisory_xact_lock(hashtextextended(p_user_id || ':' || coalesce(note_case_id::text, 'general'), 0));
+
+  with recursive chain(id) as (
+    select m.id from public.navigator_memory m
+    where m.id = p_note_id and m.user_id = p_user_id and m.case_id is not distinct from note_case_id
+    union
+    select neighbor.id
+    from chain c
+    join public.navigator_memory current_note on current_note.id = c.id
+    cross join lateral (
+      select m.id from public.navigator_memory m where m.id in (current_note.supersedes, current_note.superseded_by)
+        and m.user_id = p_user_id and m.case_id is not distinct from note_case_id
+      union all
+      select m.id from public.navigator_memory m where m.supersedes = c.id
+        and m.user_id = p_user_id and m.case_id is not distinct from note_case_id
+      union all
+      select m.id from public.navigator_memory m where m.superseded_by = c.id
+        and m.user_id = p_user_id and m.case_id is not distinct from note_case_id
+    ) neighbor
+  )
+  delete from public.navigator_memory m
+  using chain c
+  where m.id = c.id and m.user_id = p_user_id and m.case_id is not distinct from note_case_id;
+  get diagnostics deleted_count = row_count;
+  return deleted_count;
+end;
+$$;
+
+revoke all on function public.navigator_memory_forget_chain(text, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.navigator_memory_forget_chain(text, uuid) to service_role;
 
 commit;

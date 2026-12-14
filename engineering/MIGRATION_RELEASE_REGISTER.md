@@ -135,6 +135,19 @@ Checked from repository files at `migration/cloudflare-staging-20261029` `641c41
 - **2026-12-06 migrations:** revoke (190300), then the down files in reverse order; not rehearsed here against live data.
 - **Preview isolation:** `wrangler.pages.jsonc` has no `env.preview` block, so previews inherit `ANALYZER_JOBS_QUEUE` → `cyfsa-staging-analyzer-jobs` and the dashboard variables (live Supabase per the 2026-11-27 check). Before any E, H, F or trust window, previews need a non-live Supabase, a separate queue and outbox sending off, or the 3 old previews retired (**PENDING** owner decision; nothing deleted). Automatic previews `none` was last checked 2026-11-27. `.github/workflows/cloudflare-staging-deploy.yml` (manual) targets project `cyfsa-navigator-staging`, whose bindings are not in the repo.
 
+**Navigator memory follow-up (outside the current release; no live verification or apply)**
+
+| Sequence | Pending file (`supabase/migrations_pending_approval/`) | SHA-256 | Status / dependency |
+|---|---|---|---|
+| 1 | `create_legal_chatbot_tables.sql` | `e77624df14aa7ba4d4bd72ed083238ca40f2484754d91ef4f3bbb4ef33f55e5a` | **PENDING** target verification. Identical to `20261206190200` above; do not apply both copies or assume deployed from the repo record. Verify the chatbot tables and the applicable `20261206190300` service-role grants before using storage. |
+| 1 rollback | `create_legal_chatbot_tables_rollback.sql` | `db1c5e119ecb8c3c96ea220bee4d4db1f23cf39f96ddfb10260c6b94e48eed2e` | **PENDING**. Only after memory has been removed and all three chatbot tables are empty. |
+| 2 preflight | `create_navigator_memory.preflight.sql` | `7a96f02514b1a6dd2cfc403cab5d4f338dd2c5be88665bb3bbd9d92debf09230` | **PENDING**. Read-only: all checks must pass. Requires chatbot sessions and messages and the `navigator_matters` → `accounts` ownership foundation. |
+| 2 | `create_navigator_memory.sql` | `ffd7c28f5da6308f867e6f1826d75d0e0e0ec3e0065d9b654f98e23a756f72d5` | **PENDING**. Requires step 1, passing preflight, a verified backup, target verification and written owner authorization. |
+| 2 verify | `create_navigator_memory.verify.sql` | `7945a9089dfc66d3103a5c1bc6c004276b8dda9addc608b39110ed45fce4abf9` | **PENDING**. Read-only: all checks must pass before considering use. |
+| 2 rollback | `rollback_navigator_memory.sql` | `215350136b562710666d336b866f21da7264bb8808bce4a87210dfc4ca4545f3` | **PENDING**. Refuses a nonempty memory table after acquiring an exclusive lock; use forward repair if populated. Never roll back chatbot before memory. |
+
+Keep the memory flags off. The database RPC is `navigator_memory_forget_chain(p_user_id text, p_note_id uuid) returns integer`; Firebase owner IDs remain text, and matter, note, session and message IDs are UUIDs. The Pages single-note delete path still uses its existing bounded read/delete flow; wiring the new RPC into the app is not part of this SQL package.
+
 ## Intended revisions vs #187's register
 
 This register replaces #187's copy; these differences are deliberate, from later evidence:
