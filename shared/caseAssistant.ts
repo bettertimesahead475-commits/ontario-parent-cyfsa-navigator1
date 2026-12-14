@@ -156,6 +156,26 @@ export interface Passage {
 
 const PASSAGE_TARGET = 900;
 
+const SENTENCE_END = new Set(['.', '!', '?']);
+const SENTENCE_CLOSER = new Set(['"', "'", ')', ']']);
+
+/** Cuts text after each run of . ! ? (plus closing quotes or brackets and spaces). Linear time, no regex backtracking. */
+export function splitSentences(text: string): string[] {
+  const out: string[] = [];
+  let start = 0;
+  let i = 0;
+  while (i < text.length) {
+    if (!SENTENCE_END.has(text[i])) { i += 1; continue; }
+    while (i < text.length && SENTENCE_END.has(text[i])) i += 1;
+    while (i < text.length && SENTENCE_CLOSER.has(text[i])) i += 1;
+    while (i < text.length && /\s/.test(text[i])) i += 1;
+    out.push(text.slice(start, i));
+    start = i;
+  }
+  if (start < text.length) out.push(text.slice(start));
+  return out.length > 0 ? out : [text];
+}
+
 /** Splits a document into page-attributed passages of about 900 characters, on paragraph and sentence edges. */
 export function splitIntoPassages(doc: AssistantDocument): Passage[] {
   const pages = splitPageText(doc.text);
@@ -173,7 +193,7 @@ export function splitIntoPassages(doc: AssistantDocument): Passage[] {
       if (para.length > PASSAGE_TARGET * 1.5) {
         flush();
         // Long paragraph: cut at sentence ends, never mid-word.
-        const sentences = para.match(/[^.!?]+[.!?]+["')\]]*\s*|[^.!?]+$/g) || [para];
+        const sentences = splitSentences(para);
         for (const sentence of sentences) {
           if (buffer && buffer.length + sentence.length > PASSAGE_TARGET) flush();
           buffer += sentence.length > PASSAGE_TARGET * 1.5 ? clip(sentence, PASSAGE_TARGET * 1.5) : sentence;
@@ -412,12 +432,63 @@ export interface ParsedAssistantReply {
   removedCitations: number;
 }
 
-const BLOCK_RE = new RegExp('```\\s*' + SUGGESTION_BLOCK_TAG + '\\s*\\n([\\s\\S]*?)```', 'i');
+const FENCE = '```';
+
+/** Finds the first complete ```workspace-suggestions fenced block. Linear scan, no regex backtracking. */
+function findSuggestionBlock(text: string): { index: number; length: number; body: string } | null {
+  const lower = text.toLowerCase();
+  const tag = SUGGESTION_BLOCK_TAG.toLowerCase();
+  let from = 0;
+  while (from < text.length) {
+    const index = text.indexOf(FENCE, from);
+    if (index === -1) return null;
+    let i = index + FENCE.length;
+    while (i < text.length && /\s/.test(text[i])) i += 1;
+    if (lower.startsWith(tag, i)) {
+      i += tag.length;
+      while (i < text.length && (text[i] === ' ' || text[i] === '\t' || text[i] === '\r')) i += 1;
+      if (text[i] === '\n') {
+        const bodyStart = i + 1;
+        const close = text.indexOf(FENCE, bodyStart);
+        if (close === -1) return null;
+        return { index, length: close + FENCE.length - index, body: text.slice(bodyStart, close) };
+      }
+    }
+    from = index + FENCE.length;
+  }
+  return null;
+}
+
+const TIGHT_PUNCTUATION = new Set(['.', ',', ';', ':']);
+
+/** Drops spaces or tabs that sit right before . , ; or : (left behind when a citation is removed). */
+function tightenPunctuation(text: string): string {
+  let out = '';
+  let pending = '';
+  for (const ch of text) {
+    if (ch === ' ' || ch === '\t') { pending += ch; continue; }
+    if (!TIGHT_PUNCTUATION.has(ch)) out += pending;
+    pending = '';
+    out += ch;
+  }
+  return out + pending;
+}
+
+const OPEN_QUOTES = new Set(['"', '\u201C', "'", '\u2018']);
+const CLOSE_QUOTES = new Set(['"', '\u201D', "'", '\u2019']);
+
+function stripWrappingQuotes(text: string): string {
+  let start = 0;
+  let end = text.length;
+  while (start < end && OPEN_QUOTES.has(text[start])) start += 1;
+  while (end > start && CLOSE_QUOTES.has(text[end - 1])) end -= 1;
+  return text.slice(start, end);
+}
 
 export function parseAssistantReply(raw: string, sources: AssistantSource[], documents: AssistantDocument[] = []): ParsedAssistantReply {
   const text = String(raw || '');
-  const block = BLOCK_RE.exec(text);
-  let answer = (block ? text.slice(0, block.index) + text.slice(block.index + block[0].length) : text).trim();
+  const block = findSuggestionBlock(text);
+  let answer = (block ? text.slice(0, block.index) + text.slice(block.index + block.length) : text).trim();
   // An unterminated block at the end is dropped rather than shown as raw JSON.
   const open = answer.indexOf('```' + SUGGESTION_BLOCK_TAG);
   if (open !== -1) answer = answer.slice(0, open).trim();
@@ -429,12 +500,13 @@ export function parseAssistantReply(raw: string, sources: AssistantSource[], doc
     if (!byId.has(id)) { removed += 1; return ''; }
     if (!cited.includes(id)) cited.push(id);
     return match;
-  }).replace(/[ \t]+([.,;:])/g, '$1');
+  });
+  answer = tightenPunctuation(answer);
 
   const suggestions: AssistantSuggestion[] = [];
   if (block) {
     let parsed: unknown;
-    try { parsed = JSON.parse(block[1]); } catch { parsed = null; }
+    try { parsed = JSON.parse(block.body); } catch { parsed = null; }
     if (Array.isArray(parsed)) {
       for (const raw of parsed.slice(0, ASSISTANT_LIMITS.suggestions * 2)) {
         const s = checkSuggestion(raw, byId, documents);
@@ -466,7 +538,7 @@ function checkSuggestion(raw: unknown, byId: Map<string, AssistantSource>, docum
   const first = byId.get(sourceIds[0])!;
   let quote = str(r.quote, 600);
   if (quote) {
-    const unwrapped = quote.replace(/^["“'‘]+|["”'’]+$/g, '').trim();
+    const unwrapped = stripWrappingQuotes(quote).trim();
     const found = sourceIds.some((id) => {
       const s = byId.get(id)!;
       if (containsQuoteOnWordBoundaries(s.text, unwrapped)) return true;
