@@ -22,7 +22,7 @@ function parseRouteTable(table: string): Record<string, PageMeta> {
  * user-count or lawyer-matching claims while the directory is paused).
  */
 export const PUBLIC_ROUTE_META = parseRouteTable(`
-/ :: CYFSA Navigator: Ontario CAS Process Guide for Parents :: Learn about Ontario's CYFSA process, organize case information, and prepare questions and documents for your next steps. An educational tool, not legal advice.
+/ :: CYFSA Navigator | Ontario CAS Document Analyzer for Parents :: Understand CAS documents and your rights as an Ontario parent. See a sample report and prepare questions for your lawyer. Information only, no legal advice.
 /rights :: Parents' Rights in an Ontario CAS Case (CYFSA) :: Plain-language overview of a parent's rights, responsibilities and family impact in an Ontario CAS case under the CYFSA. Legal information, not legal advice.
 /cas-powers-rights :: What a CAS Can and Cannot Do in Ontario :: The legal limits on children's aid society powers under the CYFSA, and the rights parents keep. An issue-spotting guide, not a legal opinion.
 /charter-rights :: Charter Rights in Ontario Child Protection Cases :: How Charter rights relate to CAS interactions and child protection proceedings in Ontario, explained in plain language for parents.
@@ -34,7 +34,7 @@ export const PUBLIC_ROUTE_META = parseRouteTable(`
 /cyfsa-guide :: Complete Guide to Ontario's CYFSA for Parents :: A plain-language guide to the Child, Youth and Family Services Act, 2017, for parents involved with a children's aid society.
 /family-court :: Ontario Child Protection Court: Stages and Hearings :: The stages, hearings and orders in an Ontario child protection court case, explained in plain language for parents.
 /child-development :: Child Development and Ontario Child Protection Cases :: Child development research relevant to Ontario child protection matters, explained for parents documenting their child's needs and routines.
-/analysis-example :: Example Document Analysis Report | CYFSA Navigator :: An example analyzer report on a CAS document, with names and file numbers replaced: evidence strength, hearsay flags and CYFSA thresholds.
+/analysis-example :: Sample CAS Document Analysis Report | CYFSA Navigator :: See how the analyzer flags possible hearsay and examines evidence in an Ontario CAS document. Names and file numbers have been replaced.
 /lawyers :: Legal Help for Ontario CAS Cases | CYFSA Navigator :: Our lawyer directory is paused while listings are verified. For a referral now, contact Legal Aid Ontario at 1-800-668-8258.
 /pricing :: CYFSA Navigator Pricing: Free and Paid Plans :: Free legal information and document review tools; one-time review packs and monthly case access, in CAD.
 /privacy :: Privacy Policy | CYFSA Navigator :: How CYFSA Navigator collects, uses, shares and retains account, case and professional-access information, and how to contact us.
