@@ -70,6 +70,11 @@ export default function LawyerDirectoryTab({ publicVisible = PUBLIC_DIRECTORY_VI
         <div role="status" className="max-w-3xl bg-amber-50 border border-amber-200 text-amber-900 p-5 rounded-xl text-sm leading-relaxed">
           {DIRECTORY_PAUSED_MESSAGE}
         </div>
+        <section className="max-w-3xl space-y-3 text-left text-slate-800">
+          <h3 className="font-display text-xl font-bold">Looking for a child protection lawyer?</h3>
+          <p>Search by location with <a href="https://www.legalaid.on.ca/lawyers/" className="font-semibold text-brand-700 underline">Legal Aid Ontario’s Find a Lawyer tool</a>. When you call, ask whether the lawyer takes CAS cases and is accepting new clients.</p>
+          <p>Before your call, write down your next court date and the questions you have about your paperwork. <Link href="/analysis-example" className="font-semibold text-brand-700 underline">See a sample CAS document report</Link> without uploading anything.</p>
+        </section>
       </div>
     );
   }

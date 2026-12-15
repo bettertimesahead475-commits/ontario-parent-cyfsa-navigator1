@@ -128,6 +128,11 @@ export default function InvestigationTab() {
           })}
         </div>
       </section>
+      <section className="rounded-2xl border border-slate-200 bg-white p-6">
+        <h2 className="font-display text-lg font-bold text-slate-900">Did you receive a letter or report from CAS?</h2>
+        <p className="mt-2 leading-relaxed text-slate-700">Start with who wrote it, what they say happened and which dates they mention. Mark anything you want to clarify at your next meeting.</p>
+        <a href="/analysis-example" className="mt-3 inline-block font-semibold text-brand-700 underline">See how a sample CAS document is analyzed</a>
+      </section>
     </div>
   );
 }
