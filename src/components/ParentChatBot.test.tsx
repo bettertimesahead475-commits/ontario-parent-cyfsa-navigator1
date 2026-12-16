@@ -80,6 +80,33 @@ describe("Case Assistant chat window", () => {
     expect(saved.body).toMatchObject({ kind: "QUESTION_FOR_LAWYER", title: "Ask about the removal without a warrant", page: 3, documentKey: "doc-0000abcd" });
   });
 
+  it("reports a save against the case it went to, even after switching cases", async () => {
+    const OTHER = "22222222-2222-4222-8222-222222222222";
+    const base = (api.apiFetch as any).getMockImplementation();
+    (api.apiFetch as any).mockImplementation(async (url: string, init?: RequestInit) =>
+      url === "/api/review-matters"
+        ? respond({ items: [{ id: CASE_ID, title: "My CAS case" }, { id: OTHER, title: "Second case" }], next: null })
+        : base(url, init));
+    render(<ParentChatBot />);
+    fireEvent.click(screen.getByLabelText("Open the Case Assistant"));
+    await screen.findByRole("option", { name: "Second case" });
+    fireEvent.change(screen.getByLabelText("Case"), { target: { value: CASE_ID } });
+    fireEvent.change(screen.getByLabelText("Your question"), { target: { value: "Was there a warrant?" } });
+    fireEvent.click(screen.getByLabelText("Send"));
+    await screen.findByText("Ask about the removal without a warrant");
+    fireEvent.click(screen.getByText("Save to case"));
+    fireEvent.click(screen.getByText("Yes, save"));
+    await screen.findByText("Saved to My CAS case.");
+
+    fireEvent.change(screen.getByLabelText("Case"), { target: { value: OTHER } });
+    await waitFor(() => expect(screen.queryByText("Saved to My CAS case.")).toBeNull());
+    expect(screen.queryByText("Saved to Second case.")).toBeNull();
+    expect(screen.getByText("Save to case")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Case"), { target: { value: CASE_ID } });
+    expect(await screen.findByText("Saved to My CAS case.")).toBeTruthy();
+  });
+
   it("clearing the chat clears only the conversation", async () => {
     render(<ParentChatBot />);
     fireEvent.click(screen.getByLabelText("Open the Case Assistant"));

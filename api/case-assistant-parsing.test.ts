@@ -72,3 +72,16 @@ describe('law library in the assistant context', () => {
     expect(sys).toMatch(/identifies a child/);
   });
 });
+
+describe('long text with no sentence ends', () => {
+  it('keeps the end of a long table-like block as its own passages instead of cutting it off', async () => {
+    const { splitIntoPassages, chunkAtSpaces } = await import('../shared/caseAssistant');
+    const row = (i: number) => `row ${i} visit notes unchanged`;
+    const block = Array.from({ length: 120 }, (_, i) => row(i)).join(' ') + ' final row court date March 3 2027';
+    const passages = splitIntoPassages({ key: 'doc-1', name: 'Table (synthetic).pdf', text: block } as any);
+    expect(passages.length).toBeGreaterThan(1);
+    expect(passages.some((p) => p.text.includes('court date March 3 2027'))).toBe(true);
+    expect(passages.every((p) => p.text.length <= 900)).toBe(true);
+    expect(chunkAtSpaces(block, 900).join(' ')).toBe(block);
+  });
+});

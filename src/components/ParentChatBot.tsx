@@ -42,7 +42,7 @@ interface CaseOption { id: string; title: string }
 type SaveState =
   | { status: "confirm" }
   | { status: "saving" }
-  | { status: "saved"; duplicate: boolean }
+  | { status: "saved"; duplicate: boolean; caseTitle: string }
   | { status: "error"; message: string };
 
 const MESSAGES_KEY = "OPA_CASE_ASSISTANT_MESSAGES";
@@ -191,12 +191,15 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
     }
   };
 
+  // The key includes the case, so a save always reports against the case it was written to, even if the
+  // parent switches cases while it is in flight or afterwards.
   const handleSave = async (key: string, suggestion: AssistantSuggestion) => {
-    if (!activeCase) return;
+    const target = activeCase;
+    if (!target) return;
     setSaveStates((s) => ({ ...s, [key]: { status: "saving" } }));
     try {
-      const { duplicate } = await saveSuggestionToCase(apiFetch, activeCase.id, suggestion);
-      setSaveStates((s) => ({ ...s, [key]: { status: "saved", duplicate } }));
+      const { duplicate } = await saveSuggestionToCase(apiFetch, target.id, suggestion);
+      setSaveStates((s) => ({ ...s, [key]: { status: "saved", duplicate, caseTitle: target.title } }));
     } catch (err: any) {
       setSaveStates((s) => ({ ...s, [key]: { status: "error", message: err?.message || "This could not be saved just now." } }));
     }
@@ -263,7 +266,7 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   });
 
   const renderSuggestion = (msg: ChatMessage, s: AssistantSuggestion, idx: number) => {
-    const key = `${msg.id}:${idx}`;
+    const key = `${activeCase?.id ?? "no-case"}:${msg.id}:${idx}`;
     const state = saveStates[key];
     const where = [s.documentName, s.page ? `page ${s.page}` : null].filter(Boolean).join(", ");
     return (
@@ -281,7 +284,7 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
           ) : state?.status === "saved" ? (
             <p className="text-[10.5px] font-semibold text-emerald-700 flex items-center gap-1 flex-wrap">
               <Check className="w-3 h-3" />
-              {state.duplicate ? "Already in your case." : `Saved to ${activeCase.title}.`}
+              {state.duplicate ? `Already in ${state.caseTitle}.` : `Saved to ${state.caseTitle}.`}
               <Link href="/case-workspace" className="underline ml-1 inline-flex items-center gap-0.5">Open case <ExternalLink className="w-2.5 h-2.5" /></Link>
             </p>
           ) : state?.status === "confirm" || state?.status === "saving" ? (
