@@ -18,7 +18,7 @@ function rows(value: unknown): Array<Record<string, any>> {
 
 const enc = encodeURIComponent;
 
-function historyContent(role: string, value: unknown): string {
+export function historyContent(role: string, value: unknown): string {
   const content = String(value);
   if (role !== 'assistant') return content;
   try {

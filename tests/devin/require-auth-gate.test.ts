@@ -82,16 +82,16 @@ describe('RequireAuth account gate', () => {
   });
 
   it.each([
-    ['auth/popup-closed-by-user', 'The Google window closed before sign-in finished. Try again and leave the window open until it returns you here.'],
-    ['auth/popup-blocked', 'Your browser blocked the Google window. Allow pop-ups for this site, then try again.'],
-    ['auth/unauthorized-domain', "Google sign-in isn't available on this address (auth/unauthorized-domain)."],
-    ['auth/network-request-failed', "Google sign-in couldn't connect. Check your connection and try again."],
+    ['auth/popup-closed-by-user', /Google window closed before sign-in finished/i],
+    ['auth/popup-blocked', /browser blocked the Google window/i],
+    ['auth/unauthorized-domain', /Google sign-in isn.t available on this address/i],
+    ['auth/network-request-failed', /Google sign-in couldn.t connect/i],
   ])('explains %s and lets the user retry', async (code, message) => {
     failSignIn(code);
     renderGate();
     emit(null);
     await act(async () => { fireEvent.click(googleButton()); });
-    expect(screen.getByText(message)).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toMatch(message);
     expect((googleButton() as HTMLButtonElement).disabled).toBe(false);
     expect(mocks.signInMinimal).toHaveBeenCalledTimes(1);
   });
@@ -102,8 +102,9 @@ describe('RequireAuth account gate', () => {
     renderGate();
     emit(null);
     await act(async () => { fireEvent.click(googleButton()); });
+    expect(screen.getByRole('alert').textContent).toMatch(/Google window closed before sign-in finished/i);
     await act(async () => { fireEvent.click(googleButton()); });
-    expect(screen.queryByText('The Google window closed before sign-in finished. Try again and leave the window open until it returns you here.')).toBeNull();
+    expect(screen.queryByText(/Google window closed before sign-in finished/i)).toBeNull();
     expect(mocks.signInMinimal).toHaveBeenCalledTimes(2);
   });
 

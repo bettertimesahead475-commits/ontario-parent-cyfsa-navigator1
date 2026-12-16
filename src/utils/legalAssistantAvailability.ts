@@ -16,6 +16,11 @@ export function isLegalAssistantEnabled(flag: unknown = import.meta.env.VITE_LEG
   return flag === "true";
 }
 
+/** The conversational Navigator assistant replaces the Legal Assistant page at the same path when this flag is "true". */
+export function isNavigatorAssistantEnabled(flag: unknown = import.meta.env.VITE_NAVIGATOR_CHAT_ENABLED): boolean {
+  return flag === "true";
+}
+
 /** A top-level navigation group, shown only when the assistant is enabled. Empty otherwise, so nothing is hidden behind a dead link. */
 export function legalAssistantNavGroup(enabled: boolean): Array<{ name: string; path: string; children: Array<{ name: string; path: string }> }> {
   return enabled

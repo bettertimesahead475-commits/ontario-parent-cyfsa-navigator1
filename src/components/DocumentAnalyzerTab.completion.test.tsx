@@ -344,6 +344,33 @@ afterEach(() => {
 });
 
 describe("Document Analyzer completion", () => {
+
+  it("does not show a processing spinner on a completed document while a saved job is recovering", async () => {
+    localStorage.setItem("OPA_DOC_ANALYZER_PROGRESS", JSON.stringify({
+      organizedFiles: [{
+        id: "completed-file", name: "completed.txt", uploadedAt: "Today", mimeType: "text/plain",
+        category: "Court Filings", content: "Synthetic evidence", analysisStatus: "completed", analysisReport: REPORT,
+      }],
+      selectedFileId: "completed-file", selectedReport: REPORT,
+    }));
+    localStorage.setItem("OPA_ACTIVE_ANALYZER_JOB_ID", "req_1791000000000_abcdef");
+    let finish!: (value: ReturnType<typeof jsonResponse>) => void;
+    const pending = new Promise<ReturnType<typeof jsonResponse>>(resolve => { finish = resolve; });
+    mockApiFetch.mockImplementation(async (url: string) =>
+      url.startsWith("/api/analyze/job/") ? pending : jsonResponse(200, {})
+    );
+    const view = render(<DocumentAnalyzerTab />);
+    try {
+      await waitFor(() => expect(mockApiFetch.mock.calls.some(([url]) => String(url).startsWith("/api/analyze/job/"))).toBe(true));
+      expect(screen.getAllByText("Fast Analysis Complete").length).toBeGreaterThan(0);
+      expect(screen.queryByText(/Reconnecting to your analysis on the server|Analyzing key issues/)).toBeNull();
+      expect(analyzeCalls()).toHaveLength(0);
+    } finally {
+      view.unmount();
+      finish(jsonResponse(200, { status: "completed", report: REPORT }));
+    }
+  });
+
   it("renders the analysis result after upload without a refresh", async () => {
     mockApiFetch.mockImplementation(async (url: string) =>
       url === "/api/analyze" ? jsonResponse(200, REPORT) : jsonResponse(200, { events: [], conflicts: [], openItems: [] })

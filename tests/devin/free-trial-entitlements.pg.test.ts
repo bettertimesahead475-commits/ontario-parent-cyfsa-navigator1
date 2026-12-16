@@ -10,7 +10,7 @@ import { resolve } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
-  finalizeFreeReservation, freeTrialKey, platformDailyKey, readFreeTrialBalance, releaseFreeReservation, reserveFreeTrial,
+  canonicalDocumentId, finalizeFreeReservation, freeDemoKey, freeTrialKey, platformDailyKey, readFreeTrialBalance, releaseFreeReservation, reserveFreeTrial,
   type FreeTrialEnv, type FreeTrialKind,
 } from "../../functions/api/_free-trial";
 import type { CreditRpc } from "../../functions/api/_paid-credit-reservation";
@@ -43,10 +43,12 @@ describe.skipIf(!isLocal)("free-trial entitlements on a real PostgreSQL server",
     STAGING_SUPABASE_URL: "https://synthetic.supabase.test", STAGING_SUPABASE_SERVICE_ROLE_KEY: "sb_secret_synthetic", ...OFF, ...extra,
   });
   let seq = 0;
-  const attempt = (kind: FreeTrialKind, uid: string, email: string, extra: { env?: FreeTrialEnv; ip?: string; requestId?: string } = {}) =>
+  const DEMO = "Synthetic demonstration document: Children's Aid Society plan of care, hearing March 14, 2027.";
+  const attempt = async (kind: FreeTrialKind, uid: string, email: string, extra: { env?: FreeTrialEnv; ip?: string; requestId?: string; doc?: string } = {}) =>
     reserveFreeTrial({
       kind, uid, email, emailVerified: true, ip: extra.ip ?? null, captchaToken: null,
-      requestId: extra.requestId ?? `req_${process.pid}_${++seq}_padding`, rpc, env: extra.env ?? env(), fetcher,
+      requestId: extra.requestId ?? `req_${process.pid}_${++seq}_padding`, documentId: await canonicalDocumentId(extra.doc ?? DEMO),
+      rpc, env: extra.env ?? env(), fetcher,
     });
   const used = async (key: string) => (await pool.query("select analyses_used from public.free_usage where uid = $1", [key])).rows[0]?.analyses_used ?? 0;
 
@@ -68,6 +70,14 @@ describe.skipIf(!isLocal)("free-trial entitlements on a real PostgreSQL server",
     if (!admin) return;
     await admin.query(`drop database if exists ${scratch}`);
     await admin.end();
+  });
+
+  it("a run refused by the CAPTCHA does not choose the demonstration document", async () => {
+    const refused = await attempt("quick", "uid-cap", "cap@example.com", { env: env({ TURNSTILE_SECRET_KEY: "synthetic-turnstile-secret" }), doc: "A first synthetic document." });
+    expect(refused.status).toBe("captcha_failed");
+    expect(await used(await freeDemoKey("cap@example.com"))).toBe(0);
+    expect((await attempt("quick", "uid-cap", "cap@example.com")).status).toBe("reserved");
+    expect(await used(await freeDemoKey("cap@example.com"))).toBe(1);
   });
 
   it("25 concurrent Quick submissions from one verified email reserve exactly one entitlement", async () => {
@@ -176,5 +186,40 @@ describe.skipIf(!isLocal)("free-trial entitlements on a real PostgreSQL server",
     expect(rs).toEqual(["reserved", "reserved", "ip_limit", "ip_limit"]);
     expect(await used(await freeTrialKey("quick", "ip2@example.com"))).toBe(0);
     expect((await attempt("quick", "uid-ip9", "ip9@example.com", { env: e, ip: "198.51.100.4" })).status).toBe("reserved");
+  });
+
+  it("one demonstration document: Quick and Forensic of the same document, however it was extracted; another document is refused", async () => {
+    const q = await attempt("quick", "uid-demo", "demo@example.com");
+    expect(q.status).toBe("reserved");
+    await finalizeFreeReservation("uid-demo", "unused", q.status === "reserved" ? q.reservationId : null, rpc);
+    const other = await attempt("forensic", "uid-demo", "demo@example.com", { doc: "A different synthetic affidavit." });
+    expect(other.status).toBe("other_document");
+    expect(await used(await freeTrialKey("forensic", "demo@example.com"))).toBe(0);
+    const reformatted = `  ${DEMO.toUpperCase().replace(/ /g, "\n")}  `;
+    expect((await attempt("forensic", "uid-demo", "demo@example.com", { doc: reformatted })).status).toBe("reserved");
+    expect(await used(await freeDemoKey("demo@example.com"))).toBe(1);
+  });
+
+  it("concurrent free submissions of 10 different documents bind exactly one document", async () => {
+    const docs = Array.from({ length: 10 }, (_, i) => `Synthetic document number ${i}`);
+    const rs = await Promise.all(docs.map((doc, i) => attempt(i % 2 ? "forensic" : "quick", "uid-race", "race@example.com", { doc })));
+    const reserved = rs.map((r, i) => [r.status, docs[i]] as const).filter(([s]) => s === "reserved");
+    expect(reserved.length).toBeGreaterThanOrEqual(1);
+    expect(new Set(reserved.map(([, d]) => d)).size).toBe(1);
+    expect(rs.every((r) => ["reserved", "other_document", "limit"].includes(r.status))).toBe(true);
+    expect(await used(await freeDemoKey("race@example.com"))).toBe(1);
+  });
+
+  it("a new account on a Gmail alias cannot use its Forensic entitlement on another document", async () => {
+    expect((await attempt("quick", "uid-g1", "Pat.Lee@gmail.com")).status).toBe("reserved");
+    expect((await attempt("forensic", "uid-g2", "patlee+new@googlemail.com", { doc: "Another synthetic record." })).status).toBe("other_document");
+    expect((await attempt("forensic", "uid-g2", "patlee+new@googlemail.com")).status).toBe("reserved");
+  });
+
+  it("the earlier 3-Quick allowance is not tied to the demonstration document", async () => {
+    await pool.query("insert into public.free_usage (uid, analyses_used) values ('legacy-doc', 1)");
+    expect((await attempt("quick", "legacy-doc", "legacydoc@example.com", { doc: "Synthetic doc A" })).status).toBe("reserved");
+    expect((await attempt("quick", "legacy-doc", "legacydoc@example.com", { doc: "Synthetic doc B" })).status).toBe("reserved");
+    expect(await used(await freeDemoKey("legacydoc@example.com"))).toBe(0);
   });
 });

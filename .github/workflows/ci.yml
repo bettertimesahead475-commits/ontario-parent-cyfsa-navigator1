@@ -116,3 +116,8 @@ jobs:
         env:
           VITE_CASE_ASSESSMENT_BROWSER_ENABLED: 'true'
         run: npm run test:e2e -- e2e/binder-final-assessment.spec.ts
+
+      - name: Navigator assistant with Case Workspace, memory, history and isolation (synthetic data, scripted model)
+        env:
+          VITE_NAVIGATOR_CHAT_ENABLED: 'true'
+        run: npm run test:e2e -- e2e/navigator-assistant.spec.ts

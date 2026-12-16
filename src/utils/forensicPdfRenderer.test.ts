@@ -150,3 +150,12 @@ describe("Forensic PDF fidelity to the saved analysis", () => {
     expect(numbers).toEqual(numbers.map((_, i) => i + 1));
   });
 });
+
+it("prints findings from the expanded on-screen report and redacts the appended record", () => {
+  const privatePoint = "Synthetic private Charter finding";
+  const report = { charterAndHumanRightsIssues: [privatePoint] };
+  const html = renderForensicReportHtml(report);
+  expect(html).toContain('aria-label="Expanded analysis record"');
+  expect(html).toContain(privatePoint);
+  expect(renderForensicReportHtml(report, { redactionEnabled: true })).not.toContain(privatePoint);
+});

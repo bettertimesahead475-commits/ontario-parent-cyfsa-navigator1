@@ -60,15 +60,37 @@ describe("Stage 7E App Routing Regression Tests", () => {
     expect(await screen.findByTestId("mock-document-analyzer")).toBeTruthy();
   });
 
-  it("can navigate to lawyer directory proving it works alongside parent features", async () => {
+  it("keeps the lawyer directory behind account sign-in", async () => {
     const { hook } = memoryLocation({ path: "/lawyers" });
     render(
       <Router hook={hook}>
         <App />
       </Router>
     );
+    expect((await screen.findAllByTestId("mock-require-auth")).length).toBeGreaterThan(0);
     expect(await screen.findByTestId("mock-lawyer-directory")).toBeTruthy();
+  });
+
+  it("keeps the homepage public", async () => {
+    const { hook } = memoryLocation({ path: "/" });
+    render(
+      <Router hook={hook}>
+        <App />
+      </Router>
+    );
+    expect(await screen.findByTestId("mock-parent-journey")).toBeTruthy();
     expect(screen.queryAllByTestId("mock-require-auth").length).toBe(0);
+  });
+
+  it.each(["/rights", "/cyfsa-procedure", "/five-day-rule", "/45-day-roadmap"])("requires sign-in for %s", async (path) => {
+    const { hook } = memoryLocation({ path });
+    render(
+      <Router hook={hook}>
+        <App />
+      </Router>
+    );
+    expect((await screen.findAllByTestId("mock-require-auth")).length).toBeGreaterThan(0);
+    expect(await screen.findByTestId("mock-parent-journey")).toBeTruthy();
   });
 
   it("can navigate to professional workspace proving it remains distinct and protected", async () => {
@@ -82,7 +104,7 @@ describe("Stage 7E App Routing Regression Tests", () => {
     expect(await screen.findByTestId("mock-professional-workspace")).toBeTruthy();
   });
 
-  it("renders Membership & Pricing in navigation and routes to /pricing publicly", async () => {
+  it("renders Membership & Pricing in navigation and keeps /pricing behind sign-in", async () => {
     const { hook } = memoryLocation({ path: "/pricing" });
     render(
       <Router hook={hook}>
@@ -93,9 +115,9 @@ describe("Stage 7E App Routing Regression Tests", () => {
     // Nav pills include Membership & Pricing
     expect(screen.getAllByText(/Membership & Pricing/i).length).toBeGreaterThan(0);
 
-    // Pricing tab renders publicly without requiring auth gate
+    // Owner directive (#272): pricing is a product tab and requires an account.
+    expect((await screen.findAllByTestId("mock-require-auth")).length).toBeGreaterThan(0);
     expect(await screen.findByTestId("mock-pricing-tab")).toBeTruthy();
-    expect(screen.queryAllByTestId("mock-require-auth").length).toBe(0);
   });
 
   it("redirects /upgrade to /pricing", async () => {
