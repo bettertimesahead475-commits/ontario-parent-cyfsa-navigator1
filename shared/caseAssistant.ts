@@ -146,6 +146,20 @@ function stem(w: string): string {
 
 const squash = (s: string) => s.replace(/\s+/g, ' ').trim();
 
+/** Cuts text into pieces of at most `max` characters, at spaces where possible, losing nothing. */
+export function chunkAtSpaces(text: string, max: number): string[] {
+  const out: string[] = [];
+  let rest = squash(text);
+  while (rest.length > max) {
+    let cut = rest.lastIndexOf(' ', max);
+    if (cut < max / 2) cut = max;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
 function clip(text: string, max: number): string {
   const t = squash(text);
   return t.length <= max ? t : t.slice(0, max - 1).trimEnd() + '…';
@@ -211,7 +225,14 @@ export function splitIntoPassages(doc: AssistantDocument): Passage[] {
         const sentences = splitSentences(para);
         for (const sentence of sentences) {
           if (buffer && buffer.length + sentence.length > PASSAGE_TARGET) flush();
-          buffer += sentence.length > PASSAGE_TARGET * 1.5 ? clip(sentence, PASSAGE_TARGET * 1.5) : sentence;
+          if (sentence.length > PASSAGE_TARGET * 1.5) {
+            // A very long run with no sentence end (a table, a list, OCR text): keep all of it, in
+            // consecutive passages cut at spaces, so a question about its end can still find it.
+            flush();
+            for (const piece of chunkAtSpaces(sentence, PASSAGE_TARGET)) { buffer = piece; flush(); }
+            continue;
+          }
+          buffer += sentence;
         }
         flush();
         continue;
