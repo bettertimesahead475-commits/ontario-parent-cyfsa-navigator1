@@ -48,7 +48,23 @@ export function freeAttemptKey(reservationId: string | null | undefined, uid: st
   return `fat:${freeCounterKey(reservationId, uid)}`;
 }
 
+/** Optional seven-day access period. Removing the setting restores the original counters. */
+export function freeAccessDay(env: FreeTrialEnv, now: Date): string | null {
+  const start = env.TEMP_FREE_START_UTC;
+  if (!start || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(start)) return null;
+  const from = Date.parse(start);
+  if (!Number.isFinite(from) || new Date(from).toISOString() !== start.replace('Z', '.000Z')) return null;
+  const day = Math.floor((now.getTime() - from) / 86_400_000);
+  return day >= 0 && day < 7 ? start + '/' + day : null;
+}
+
+// Domain separate the promotional ledger. Keep the standard key format for RPCs.
+function ledgerIdentity(email: string, day: string | null): string {
+  return day === null ? email : 'temporary-free/v1\n' + day + '\n' + email;
+}
+
 export interface FreeTrialEnv extends SupabaseTargetEnv {
+  TEMP_FREE_START_UTC?: string;
   STAGING_SUPABASE_URL?: string;
   STAGING_SUPABASE_SERVICE_ROLE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
@@ -196,11 +212,13 @@ export interface FreeTrialBalance {
 }
 
 /** What reserveFreeTrial would allow, read without reserving. Null counts when the ledger cannot be read. */
-export async function readFreeTrialBalance(env: FreeTrialEnv, uid: string, email: string | null, emailVerified: boolean, fetcher: typeof fetch = fetch): Promise<FreeTrialBalance> {
+export async function readFreeTrialBalance(env: FreeTrialEnv, uid: string, email: string | null, emailVerified: boolean, fetcher: typeof fetch = fetch, now = new Date()): Promise<FreeTrialBalance> {
   const normalized = emailVerified ? normalizeEmail(email) : null;
   if (!normalized) return { emailVerified: false, legacy: false, quickLimit: FREE_TRIAL_LIMITS.quick, quickUsed: FREE_TRIAL_LIMITS.quick, forensicUsed: FREE_TRIAL_LIMITS.forensic };
+  const day = freeAccessDay(env, now);
+  const identity = ledgerIdentity(normalized, day);
   const [legacyUsed, quick, forensic] = await Promise.all([
-    readCounter(env, uid, fetcher), readCounter(env, await freeTrialKey('quick', normalized), fetcher), readCounter(env, await freeTrialKey('forensic', normalized), fetcher),
+    day ? 0 : readCounter(env, uid, fetcher), readCounter(env, await freeTrialKey('quick', identity), fetcher), readCounter(env, await freeTrialKey('forensic', identity), fetcher),
   ]);
   const legacy = (legacyUsed ?? 0) > 0;
   return {
@@ -244,7 +262,11 @@ export async function reserveFreeTrial(req: FreeTrialRequest): Promise<FreeTrial
 
   let key: string;
   let limit: number;
-  if (req.kind === 'quick') {
+  const day = freeAccessDay(env, now);
+  if (day) {
+    key = await freeTrialKey(req.kind, ledgerIdentity(email, day));
+    limit = FREE_TRIAL_LIMITS[req.kind];
+  } else if (req.kind === 'quick') {
     const legacyUsed = await readCounter(env, req.uid, fetcher);
     if (legacyUsed === null) return { status: 'unavailable' };
     const legacy = legacyUsed > 0;
@@ -341,12 +363,12 @@ export async function authorizeFreeOcr(env: FreeTrialEnv, uid: string, email: st
   const normalized = emailVerified ? normalizeEmail(email) : null;
   if (!normalized) return 'email_unverified';
   if (!/^[A-Za-z0-9_-]{8,128}$/.test(requestId)) return 'unavailable';
-  const b = await readFreeTrialBalance(env, uid, email, emailVerified, fetcher);
+  const b = await readFreeTrialBalance(env, uid, email, emailVerified, fetcher, now);
   if (b.quickUsed === null || b.forensicUsed === null) return 'unavailable';
   if (b.quickUsed >= b.quickLimit && b.forensicUsed >= FREE_TRIAL_LIMITS.forensic) return 'no_entitlement';
   // 1. Distinct documents (idempotent per document): a new document takes a lifetime unit, a repeat does not.
   //    A refusal here spends nothing, so refused requests cannot drain the shared daily capacity below.
-  const lifetime = await takeCapUnit(await freeOcrKey(normalized), requestId, FREE_OCR_LIFETIME_LIMIT, rpc);
+  const lifetime = await takeCapUnit(await freeOcrKey(ledgerIdentity(normalized, freeAccessDay(env, now))), requestId, FREE_OCR_LIFETIME_LIMIT, rpc);
   if (lifetime !== 'ok') return lifetime === 'limit' ? 'ocr_limit' : 'unavailable';
   // 2. From here every provider call counts (a fresh id per call). Without this, the document-derived id above made
   //    every repeat of an already-read document free and uncapped (independent review finding, 2026-11-28).
