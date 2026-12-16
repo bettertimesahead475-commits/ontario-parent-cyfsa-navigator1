@@ -105,3 +105,37 @@ describe("Case Assistant chat window", () => {
     expect(screen.queryByText(/API_KEY/)).toBeNull();
   });
 });
+
+describe("Legal Assistant page", () => {
+  beforeEach(() => {
+    localStorage.clear();
+    Element.prototype.scrollIntoView = vi.fn();
+    (api.apiFetch as any).mockImplementation(async (url: string) => {
+      if (url === "/api/review-matters") return respond({ items: [], next: null });
+      if (url === "/api/case-assistant") {
+        return respond({ answer: `Here is an easy dinner idea.\n\n${ASSISTANT_DISCLAIMER}`, sources: [], suggestions: [], grounded: false, documentCount: 0, findingCount: 0 });
+      }
+      return respond({}, 404);
+    });
+  });
+  afterEach(() => cleanup());
+
+  it("opens the assistant in the page, with the not-legal-advice notice and no floating button", async () => {
+    const { default: LegalAssistantPage } = await import("./LegalAssistantPage");
+    render(<LegalAssistantPage />);
+    expect(screen.getByRole("heading", { level: 1, name: "Legal Assistant" })).toBeTruthy();
+    expect(screen.getAllByText(/not legal advice/i).length).toBeGreaterThan(0);
+    expect(screen.getByRole("region", { name: /Case Assistant/i })).toBeTruthy();
+    expect(screen.queryByLabelText("Open the Case Assistant")).toBeNull();
+    expect(screen.queryByRole("button", { name: /close/i })).toBeNull();
+  });
+
+  it("holds a general conversation with no documents, without a no-documents warning", async () => {
+    const { default: LegalAssistantPage } = await import("./LegalAssistantPage");
+    render(<LegalAssistantPage />);
+    fireEvent.change(screen.getByPlaceholderText("Ask me anything..."), { target: { value: "Can you suggest an easy dinner?" } });
+    fireEvent.submit(screen.getByPlaceholderText("Ask me anything...").closest("form")!);
+    await waitFor(() => expect(screen.getByText(/easy dinner idea/)).toBeTruthy());
+    expect(screen.queryByText(/nothing in your documents matched/i)).toBeNull();
+  });
+});

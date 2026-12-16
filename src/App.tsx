@@ -45,7 +45,7 @@ const PrivacyNoticeTab = lazy(() => import("./components/PrivacyNoticeTab"));
 const DataDeletionPage = lazy(() => import("./components/DataDeletionPage"));
 const CaseActionWorkspace = lazy(() => import("./components/CaseActionWorkspace"));
 const RequireAuth = lazy(() => import("./components/RequireAuth"));
-const LegalChatPanel = lazy(() => import("./components/LegalChatPanel"));
+const LegalAssistantPage = lazy(() => import("./components/LegalAssistantPage"));
 const MigrationNotice = lazy(() => import("./components/MigrationNotice"));
 const StartLandingPage = lazy(() => import("./components/StartLandingPage"));
 
@@ -57,7 +57,7 @@ import { auth, signOutOfAccount } from "./utils/firebase";
 
 // Core icons represent core section identity
 import { Scale, BookOpen, Clock, Heart, Sparkles, FileSpreadsheet, Headphones, Users, ChevronRight, Menu, X, AlertCircle, Settings, Smartphone, Check, Printer, Shield, User, FolderHeart, Coins, LogOut, MessageSquare } from "lucide-react";
-import { isLegalAssistantEnabled, legalAssistantNavGroup } from "./utils/legalAssistantAvailability";
+import { isLegalAssistantEnabled, legalAssistantNavGroup, LEGAL_ASSISTANT_PATH } from "./utils/legalAssistantAvailability";
 import LegalAssistantUnavailable from "./components/LegalAssistantUnavailable";
 
 export default function App() {
@@ -599,7 +599,7 @@ export default function App() {
           </Route>
 
           <Route path="/legal-chat">
-            {legalEnabled ? <RequireAuth><LegalChatPanel /></RequireAuth> : <LegalAssistantUnavailable />}
+            {legalEnabled ? <LegalAssistantPage /> : <LegalAssistantUnavailable />}
           </Route>
 
           <Route path="/privacy">
@@ -747,7 +747,8 @@ export default function App() {
           <FloatingTTS />
           {/* Free educational Q&A chat ("OPA Coach") - always available, never gated by
               sign-in or payment: it's informational, not one of the paid document tools. */}
-          <ParentChatBot />
+          {/* On the Legal Assistant page the same assistant is already open in the page, so the button is not shown twice. */}
+          {!(legalEnabled && location === LEGAL_ASSISTANT_PATH) && <ParentChatBot />}
           <LegacySharedDataPrompt />
         </Suspense>
       )}

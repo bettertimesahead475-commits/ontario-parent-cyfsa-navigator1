@@ -52,9 +52,9 @@ const welcomeMessage = (): ChatMessage => ({
   id: "assistant-welcome",
   sender: "ai",
   text:
-    "Hi, I'm your **Case Assistant**. I answer from your own documents: the ones you analysed in the **Document Analyzer** and the ones saved in your **case workspace**.\n\n" +
-    "I show where each answer comes from, and I'll tell you when your documents don't cover something. When I find a question for your lawyer, a date, or something that doesn't add up, you can save it to your case with one tap.\n\n" +
-    "What would you like to know about your documents?",
+    "Hi, I'm your **Case Assistant**, an AI you can talk to about anything: your case, Ontario child protection law, writing a letter, or just what's on your mind.\n\n" +
+    "When a question is about your case, I read the documents you analysed in the **Document Analyzer** and the ones saved in your **case workspace**, plus the Ontario law library. I show where each answer comes from and tell you when your documents don't cover something. When I find a question for your lawyer, a date, or something that doesn't add up, you can save it to your case with one tap.\n\n" +
+    "What would you like to talk about?",
   timestamp: stamp(),
 });
 
@@ -76,8 +76,16 @@ function splitDisclaimer(text: string): { body: string; hasDisclaimer: boolean }
   return { body: trimmed, hasDisclaimer: false };
 }
 
-export default function ParentChatBot() {
-  const [isOpen, setIsOpen] = useState(false);
+/**
+ * "floating": the round button and pop-up panel shown on every page.
+ * "page": the same assistant laid out inside a page (the Legal Assistant page), always open, with no button.
+ */
+export type CaseAssistantVariant = "floating" | "page";
+
+export default function ParentChatBot({ variant = "floating" }: { variant?: CaseAssistantVariant } = {}) {
+  const isPage = variant === "page";
+  const [isOpenState, setIsOpen] = useState(false);
+  const isOpen = isPage || isOpenState;
   const [clearConfirm, setClearConfirm] = useState(false);
   const [uid, setUid] = useState<string | null>(() => auth.currentUser?.uid ?? null);
   const [cases, setCases] = useState<CaseOption[]>([]);
@@ -94,11 +102,11 @@ export default function ParentChatBot() {
 
   // Escape always closes the panel, even if the close button is hidden on a small screen.
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || isPage) return;
     const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setIsOpen(false); };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [isOpen]);
+  }, [isOpen, isPage]);
 
   useEffect(() => onAuthStateChanged(auth, (user) => setUid(user?.uid ?? null)), []);
 
@@ -315,6 +323,7 @@ export default function ParentChatBot() {
 
   return (
     <>
+      {!isPage && (
       <button
         onClick={() => setIsOpen(!isOpen)}
         title="Open the Case Assistant"
@@ -339,17 +348,20 @@ export default function ParentChatBot() {
           )}
         </AnimatePresence>
       </button>
+      )}
 
       <AnimatePresence>
         {isOpen && (
           <motion.div
-            initial={{ opacity: 0, y: 30, scale: 0.95 }}
+            initial={isPage ? false : { opacity: 0, y: 30, scale: 0.95 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 30, scale: 0.95 }}
             transition={{ duration: 0.25, ease: "easeOut" }}
-            className="fixed bottom-44 right-4 left-4 sm:left-auto sm:right-6 sm:w-[380px] md:w-[430px] h-[70vh] max-h-[600px] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden z-[99] no-print"
-            id="parent-coaching-sidebar"
-            role="dialog"
+            className={isPage
+              ? "relative w-full h-[75vh] min-h-[520px] max-h-[820px] bg-white border border-slate-200 rounded-2xl shadow-sm flex flex-col overflow-hidden no-print"
+              : "fixed bottom-44 right-4 left-4 sm:left-auto sm:right-6 sm:w-[380px] md:w-[430px] h-[70vh] max-h-[600px] bg-white border border-slate-200 rounded-2xl shadow-2xl flex flex-col overflow-hidden z-[99] no-print"}
+            id={isPage ? "case-assistant-page" : "parent-coaching-sidebar"}
+            role={isPage ? "region" : "dialog"}
             aria-label="Case Assistant"
           >
             <div className="bg-brand-950 text-white p-4 shrink-0 space-y-2.5 relative">
@@ -360,7 +372,7 @@ export default function ParentChatBot() {
                   </div>
                   <div>
                     <h3 className="text-xs font-display font-extrabold tracking-wide uppercase text-slate-100">CYFSA Navigator Case Assistant</h3>
-                    <p className="text-[10px] text-brand-300 font-medium">Answers from your own documents</p>
+                    <p className="text-[10px] text-brand-300 font-medium">Ask anything. I use your documents and Ontario law when they help.</p>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
@@ -372,9 +384,11 @@ export default function ParentChatBot() {
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
-                  <button onClick={() => setIsOpen(false)} aria-label="Close" className="p-1.5 rounded-md hover:bg-brand-900 text-brand-300 hover:text-white transition-colors">
-                    <X className="w-3.5 h-3.5" />
-                  </button>
+                  {!isPage && (
+                    <button onClick={() => setIsOpen(false)} aria-label="Close" className="p-1.5 rounded-md hover:bg-brand-900 text-brand-300 hover:text-white transition-colors">
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
               </div>
               {clearConfirm && <p className="text-[10px] text-amber-200">Tap the bin again to clear this conversation. Your documents and case are not touched.</p>}
@@ -455,8 +469,8 @@ export default function ParentChatBot() {
                     }`}>
                       {msg.sender === "ai" ? (
                         <div className="space-y-2">
-                          {msg.grounded === false && (
-                            <p className="text-[9.5px] font-semibold text-slate-500 bg-slate-100 rounded px-1.5 py-0.5 inline-block">General information: nothing in your documents matched this question</p>
+                          {msg.grounded === false && (hasDocuments || activeCase) && (
+                            <p className="text-[9.5px] font-semibold text-slate-500 bg-slate-100 rounded px-1.5 py-0.5 inline-block">General answer: nothing in your documents matched this message</p>
                           )}
                           <div className="prose prose-sm">{parseMessageText(body, msg)}</div>
 
@@ -479,8 +493,11 @@ export default function ParentChatBot() {
                                         <span className="font-mono text-brand-800 mr-1">{s.id}</span>
                                         {s.documentName || "Your document"}{s.page ? `, page ${s.page}` : ""}
                                         <span className="ml-1 font-normal text-slate-500">
-                                          {s.type === "finding" ? (s.verified ? "· analysis finding, quote checked" : "· analysis finding") : "· document text"}
+                                          {s.type === "law" ? "· Ontario law" : s.type === "finding" ? (s.verified ? "· analysis finding, quote checked" : "· analysis finding") : "· document text"}
                                         </span>
+                                        {s.type === "law" && typeof s.url === "string" && s.url.startsWith("https://") && (
+                                          <a href={s.url} target="_blank" rel="noopener noreferrer" className="ml-1 font-normal text-brand-700 underline">official text</a>
+                                        )}
                                       </div>
                                       <p className="text-slate-600 mt-0.5 whitespace-pre-line">{s.text.length > 320 ? `${s.text.slice(0, 320)}…` : s.text}</p>
                                     </li>
@@ -524,7 +541,7 @@ export default function ParentChatBot() {
             <div className="px-3 py-2 bg-white border-t border-slate-100 shrink-0 space-y-1.5">
               <div className="flex items-center gap-1 text-[9px] text-brand-950 font-bold tracking-wider uppercase font-sans">
                 <HelpCircle className="w-3.5 h-3.5 text-brand-700" />
-                <span>{hasDocuments || activeCase ? "Ask about your documents:" : "Common questions:"}</span>
+                <span>{hasDocuments || activeCase ? "Ask about your documents, or anything else:" : "Common questions, or ask anything:"}</span>
               </div>
               <div className="flex gap-1.5 overflow-x-auto pb-1 no-scrollbar scroll-smooth">
                 {chips.map((chip) => (
@@ -549,7 +566,7 @@ export default function ParentChatBot() {
                   onChange={(e) => setInput(e.target.value)}
                   disabled={isQuerying}
                   aria-label="Your question"
-                  placeholder={hasDocuments || activeCase ? "Ask about your documents..." : "Ask a CYFSA question..."}
+                  placeholder="Ask me anything..."
                   className="flex-1 bg-white border border-slate-200/90 rounded-xl px-3 py-2 text-xs text-slate-800 placeholder-slate-400 outline-none focus:ring-1 focus:ring-brand-500 focus:border-brand-500 disabled:opacity-75"
                 />
                 <button

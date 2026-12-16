@@ -64,8 +64,9 @@ async function readJson(res: Response): Promise<any> {
 
 /** Plain words for the errors a parent can meet. Never mentions keys, providers or settings. */
 export function assistantErrorMessage(status: number, body: any): string {
+  if (status === 429 && body?.code === "ASSISTANT_DAILY_LIMIT" && typeof body?.error === "string") return body.error;
   if (status === 429) return "You've asked a lot of questions in a short time. Please wait a few minutes and try again.";
-  if (status === 401 || body?.code === "SIGN_IN_REQUIRED") return "Please sign in again to use your case with the assistant.";
+  if (status === 401 || body?.code === "SIGN_IN_REQUIRED") return typeof body?.error === "string" && /sign in/i.test(body.error) ? body.error : "Please sign in again to use your case with the assistant.";
   if (status === 404) return "That case could not be found on your account. Choose another case and try again.";
   if (status === 413) return typeof body?.error === "string" ? body.error : "That is too much text for one question.";
   if (typeof body?.error === "string" && status < 500) return body.error;
