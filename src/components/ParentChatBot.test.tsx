@@ -105,3 +105,4 @@ describe("Case Assistant chat window", () => {
     expect(screen.queryByText(/API_KEY/)).toBeNull();
   });
 });
+

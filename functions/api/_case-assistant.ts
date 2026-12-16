@@ -1,5 +1,6 @@
 /**
- * Case Assistant (POST /api/case-assistant): answers a parent's question from their own analysed documents.
+ * Case Assistant (POST /api/case-assistant): a general conversation for parents that answers from their own
+ * analysed documents and the Ontario law library whenever a message touches them.
  *
  * Where the material comes from:
  *  - with a caseId, the case workspace: the analysis findings stored for the case (navigator_case_items) and the
@@ -12,9 +13,16 @@
  * quotation only when it is in the cited source. Nothing is written to the case here; saving is a separate,
  * parent-confirmed request (POST /api/workspace/cases/:id/items).
  *
- * Cost control: the same free OPA Coach limits and buckets as /api/rag-query (per IP and per signed-in account),
- * so this route does not add model spend beyond what the Coach already allows. The model is chosen here, never
- * by the browser.
+ * Law: the best-matching sections of the LEGAL_KB_DB law library (the same D1 knowledge base as /api/v2/legal-chat)
+ * are added as "law" sources. Without the binding the assistant still answers, without law sources.
+ *
+ * Cost control, all on the server, the model chosen here and never by the browser:
+ *  - the OPA Coach short-window limits (per IP and per signed-in account), as on /api/rag-query;
+ *  - a daily message cap: signed-in accounts are counted in chatbot_usage_metrics (feature "case_assistant"), so the
+ *    cap holds across every Cloudflare instance; guests are capped per IP on each instance. Each cap is set by an env
+ *    variable, and 0 switches the assistant off for that group. If the count cannot be read, the same cap is applied
+ *    per instance instead, so a database problem never removes the cap;
+ *  - one usage row (tokens in and out) is written for every model reply, which is also what the cap counts.
  */
 import { verifyFirebaseRequest } from './_auth-check';
 import { aiErrorResponse } from './_express-port-auth';
@@ -25,6 +33,7 @@ import { CaseError, createRest, resolveActiveAccount, type CaseEnv, type Rest } 
 import { requireOwnedMatter } from './_case-items';
 import { pointDocumentKey, supabaseObjectStore, type ObjectStore } from './_case-documents';
 import type { GenerateFn } from '../../api/services/analyzerSections';
+import { loadKnowledgeBaseFromD1, type D1Like } from '../../shared/legal-intelligence/d1-kb';
 import {
   ASSISTANT_DISCLAIMER,
   ASSISTANT_LIMITS,
@@ -36,10 +45,23 @@ import {
   withDisclaimer,
   type AssistantDocument,
   type AssistantFinding,
+  type AssistantLawSection,
   type HistoryTurn,
 } from '../../shared/caseAssistant';
 
-export type CaseAssistantEnv = CaseEnv & ModelAdapterEnv & OpaCoachEnv;
+export type CaseAssistantEnv = CaseEnv & ModelAdapterEnv & OpaCoachEnv & {
+  /** Messages per signed-in account per 24 hours. Default 50; 0 switches the assistant off for signed-in users. */
+  CASE_ASSISTANT_DAILY_LIMIT?: string;
+  /** Messages per visitor IP per 24 hours for people who are not signed in. Default 10; 0 means sign-in is required. */
+  CASE_ASSISTANT_GUEST_DAILY_LIMIT?: string;
+  /** The Ontario law library (d1/legal-kb). Optional: without it the assistant answers without law sources. */
+  LEGAL_KB_DB?: D1Like;
+};
+
+export const CASE_ASSISTANT_FEATURE = 'case_assistant';
+export const CASE_ASSISTANT_DAILY_DEFAULTS = { signedIn: 50, guest: 10 } as const;
+const DAY_MS = 24 * 60 * 60_000;
+const LAW_CACHE_MS = 10 * 60_000;
 
 export const CASE_ASSISTANT_MODEL = 'claude-sonnet-5';
 export const CASE_ASSISTANT_MAX_TOKENS = 2_500;
@@ -58,6 +80,66 @@ export interface CaseAssistantDeps {
   generate?: GenerateFn;
   store?: ObjectStore;
   now?: () => number;
+  /** Law library sections; defaults to reading LEGAL_KB_DB (cached per instance for 10 minutes). */
+  loadLaw?: () => Promise<AssistantLawSection[]>;
+}
+
+/** Whole number 0..10000 from an env variable, or the fallback. */
+function dailyLimit(raw: string | undefined, fallback: number): number {
+  if (raw === undefined) return fallback;
+  const t = raw.trim();
+  if (!/^\d+$/.test(t)) return fallback;
+  const n = Number(t);
+  return n <= 10_000 ? n : fallback;
+}
+
+export function caseAssistantDailyLimits(env: Pick<CaseAssistantEnv, 'CASE_ASSISTANT_DAILY_LIMIT' | 'CASE_ASSISTANT_GUEST_DAILY_LIMIT'>) {
+  return {
+    signedIn: dailyLimit(env.CASE_ASSISTANT_DAILY_LIMIT, CASE_ASSISTANT_DAILY_DEFAULTS.signedIn),
+    guest: dailyLimit(env.CASE_ASSISTANT_GUEST_DAILY_LIMIT, CASE_ASSISTANT_DAILY_DEFAULTS.guest),
+  };
+}
+
+const dailyCapResponse = (signedIn: boolean) => json({
+  code: 'ASSISTANT_DAILY_LIMIT',
+  error: signedIn
+    ? "You've reached today's message limit for the assistant. It resets within 24 hours. Your documents and case are not affected."
+    : "You've reached today's message limit for visitors. Sign in to keep talking with the assistant, or come back tomorrow.",
+  retryable: false,
+}, 429);
+
+/**
+ * Counts this account's assistant replies in the last 24 hours. Returns null when the count cannot be read, so the
+ * caller can fall back to the per-instance cap.
+ */
+export async function countRecentAssistantMessages(rest: Rest, uid: string, now: number, cap: number): Promise<number | null> {
+  try {
+    const since = new Date(now - DAY_MS).toISOString();
+    const rows = await rest('GET', `chatbot_usage_metrics?select=id&user_id=eq.${encodeURIComponent(uid)}&feature=eq.${CASE_ASSISTANT_FEATURE}&created_at=gte.${encodeURIComponent(since)}&limit=${cap}`);
+    return Array.isArray(rows) ? rows.length : null;
+  } catch {
+    return null;
+  }
+}
+
+let lawCache: { at: number; rows: AssistantLawSection[] } | null = null;
+export function resetLawCacheForTests(): void { lawCache = null; }
+
+/** Reads the law library once per instance every 10 minutes. Returns [] when it is missing or unreadable. */
+async function loadLawSections(env: CaseAssistantEnv, now: number): Promise<AssistantLawSection[]> {
+  if (!env.LEGAL_KB_DB) return [];
+  if (lawCache && now - lawCache.at < LAW_CACHE_MS) return lawCache.rows;
+  try {
+    const kb = await loadKnowledgeBaseFromD1(env.LEGAL_KB_DB);
+    const rows = kb.rows
+      .filter((r) => !r.superseded_date)
+      .map((r) => ({ sectionNumber: r.section_number, title: r.title, text: r.text, authority: r.short_name || r.authority_title, url: r.source_url || null }));
+    lawCache = { at: now, rows };
+    return rows;
+  } catch (e) {
+    console.error('CASE_ASSISTANT_LAW_LOAD_FAILED', e instanceof Error ? e.name : 'unknown');
+    return [];
+  }
 }
 
 function text(value: unknown, max: number): string {
@@ -239,15 +321,35 @@ export async function handleCaseAssistant(request: Request, env: CaseAssistantEn
     return refuse(auth.status === 'denied' ? 401 : 503, 'SIGN_IN_REQUIRED', 'Sign in to use your case workspace with the assistant.');
   }
 
+  const now = deps.now ? deps.now() : Date.now();
   const limits = opaCoachLimits(env);
   if (limits.enabled) {
-    const now = deps.now ? deps.now() : Date.now();
     const ipRetry = rateLimitRetryAfter('opaIp', rateLimitSubject(request), limits.ip, now);
     if (ipRetry) return rateLimitedResponse(ipRetry);
     if (auth.status === 'verified') {
       const uidRetry = rateLimitRetryAfter('opaUid', rateLimitSubject(request, auth.uid), limits.uid, now);
       if (uidRetry) return rateLimitedResponse(uidRetry);
     }
+  }
+
+  // Daily cap. Checked before any case data is read or any model call is made.
+  const daily = caseAssistantDailyLimits(env);
+  const signedIn = auth.status === 'verified';
+  const uid = signedIn ? auth.uid : null;
+  let usageRest: Rest | null = null;
+  if (uid) {
+    if (daily.signedIn === 0) return dailyCapResponse(true);
+    try { usageRest = createRest(env, fetcher); } catch { usageRest = null; }
+    const used = usageRest ? await countRecentAssistantMessages(usageRest, uid, now, daily.signedIn) : null;
+    if (used === null) {
+      // The count could not be read: keep a cap anyway, per instance.
+      if (rateLimitRetryAfter('caseAssistantDayFallback', rateLimitSubject(request, uid), { limit: daily.signedIn, windowMs: DAY_MS }, now)) return dailyCapResponse(true);
+    } else if (used >= daily.signedIn) {
+      return dailyCapResponse(true);
+    }
+  } else {
+    if (daily.guest === 0) return refuse(401, 'SIGN_IN_REQUIRED', 'Please sign in to talk with the assistant.');
+    if (rateLimitRetryAfter('caseAssistantGuestDay', rateLimitSubject(request), { limit: daily.guest, windowMs: DAY_MS }, now)) return dailyCapResponse(false);
   }
 
   let material: CaseMaterial = { documents: deviceDocs, findings: mergeMaterial({ documents: [], findings: [] }, deviceDocs, deviceFindings).findings };
@@ -264,7 +366,8 @@ export async function handleCaseAssistant(request: Request, env: CaseAssistantEn
     }
   }
 
-  const context = buildAssistantContext({ query, history, documents: material.documents, findings: material.findings });
+  const law = await (deps.loadLaw ? deps.loadLaw().catch(() => []) : loadLawSections(env, now));
+  const context = buildAssistantContext({ query, history, documents: material.documents, findings: material.findings, law });
   try {
     const generate = deps.generate || createCloudflareGenerateFn(env, fetcher);
     const result = await generate(
@@ -277,6 +380,21 @@ export async function handleCaseAssistant(request: Request, env: CaseAssistantEn
       },
       CASE_ASSISTANT_MODEL,
     );
+    if (uid && usageRest) {
+      // Recorded for every reply: it is both the cost record and what the daily cap counts. A failed write is logged,
+      // not shown to the parent; the per-instance fallback still caps them if the table stays unreachable.
+      try {
+        await usageRest('POST', 'chatbot_usage_metrics', [{
+          user_id: uid,
+          session_id: null,
+          feature: CASE_ASSISTANT_FEATURE,
+          input_tokens: result.usage?.input_tokens ?? 0,
+          output_tokens: result.usage?.output_tokens ?? 0,
+        }], 'return=minimal');
+      } catch {
+        console.error('CASE_ASSISTANT_USAGE_WRITE_FAILED');
+      }
+    }
     const parsed = parseAssistantReply(result.text || '', context.sources, material.documents);
     const cited = new Set(parsed.citedSourceIds);
     for (const s of parsed.suggestions) for (const id of s.sourceIds) cited.add(id);

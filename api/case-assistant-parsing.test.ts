@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseAssistantReply, splitSentences, SUGGESTION_BLOCK_TAG } from '../shared/caseAssistant';
+import { buildAssistantContext, buildAssistantSystemPrompt, parseAssistantReply, splitSentences, SUGGESTION_BLOCK_TAG, type AssistantLawSection } from '../shared/caseAssistant';
 
 describe('case assistant parsing helpers (linear-time)', () => {
   it('splits sentences and keeps every character', () => {
@@ -33,5 +33,42 @@ describe('case assistant parsing helpers (linear-time)', () => {
     const t0 = Date.now();
     parseAssistantReply(raw, []);
     expect(Date.now() - t0).toBeLessThan(500);
+  });
+});
+
+
+describe('law library in the assistant context', () => {
+  const law = (n: string, title: string, text: string): AssistantLawSection => ({ sectionNumber: n, title, text, authority: 'CYFSA', url: null });
+  const library = [
+    law('74', 'Child in need of protection', 'A child is in need of protection where there is a risk of physical harm.'),
+    law('87', 'Publication ban', 'No person shall publish information that has the effect of identifying a child who is a witness or a participant in a hearing.'),
+    law('125', 'Duty to report', 'A person who suspects a child is in need of protection shall report to a society.'),
+  ];
+
+  it('keeps at most three matching sections and none for unrelated small talk', () => {
+    const ctx = buildAssistantContext({ query: 'Can I post about my child hearing online, is there a publication ban?', documents: [], findings: [], law: library });
+    const lawSources = ctx.sources.filter((s) => s.type === 'law');
+    expect(lawSources.length).toBeGreaterThan(0);
+    expect(lawSources.length).toBeLessThanOrEqual(3);
+    expect(lawSources[0].documentName).toBe('CYFSA s. 87');
+    expect(ctx.grounded).toBe(false);
+
+    const chat = buildAssistantContext({ query: 'What is a good movie for tonight?', documents: [], findings: [], law: library });
+    expect(chat.sources).toEqual([]);
+  });
+
+  it('never turns a law-only citation into a case suggestion', () => {
+    const ctx = buildAssistantContext({ query: 'publication ban identifying a child', documents: [], findings: [], law: library });
+    const id = ctx.sources[0].id;
+    const raw = `The CYFSA bans identifying a child [${id}].\n<${SUGGESTION_BLOCK_TAG}>[{"kind":"QUESTION_FOR_LAWYER","title":"Ask","details":"d","sourceIds":["${id}"]}]</${SUGGESTION_BLOCK_TAG}>`;
+    const parsed = parseAssistantReply(raw, ctx.sources);
+    expect(parsed.suggestions).toEqual([]);
+  });
+
+  it('keeps the legal and safety limits in the system prompt', () => {
+    const sys = buildAssistantSystemPrompt();
+    expect(sys).toMatch(/not a lawyer/);
+    expect(sys).toMatch(/9-8-8/);
+    expect(sys).toMatch(/identifies a child/);
   });
 });
