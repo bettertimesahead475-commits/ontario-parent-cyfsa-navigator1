@@ -101,10 +101,13 @@ describe("Case Assistant chat window", () => {
     fireEvent.change(screen.getByLabelText("Case"), { target: { value: OTHER } });
     await waitFor(() => expect(screen.queryByText("Saved to My CAS case.")).toBeNull());
     expect(screen.queryByText("Saved to Second case.")).toBeNull();
-    expect(screen.getByText("Save to case")).toBeTruthy();
+    // Each case keeps its own conversation, so the first case's question and answer stay with it.
+    expect(screen.queryByText("Was there a warrant?")).toBeNull();
+    expect(screen.queryByText("Ask about the removal without a warrant")).toBeNull();
 
     fireEvent.change(screen.getByLabelText("Case"), { target: { value: CASE_ID } });
     expect(await screen.findByText("Saved to My CAS case.")).toBeTruthy();
+    expect(screen.getByText("Was there a warrant?")).toBeTruthy();
   });
 
   it("clearing the chat clears only the conversation", async () => {

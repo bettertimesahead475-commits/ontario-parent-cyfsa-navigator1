@@ -22,8 +22,11 @@ import {
   deviceMaterialFrom,
   saveSuggestionToCase,
   splitCitations,
+  withoutOtherCases,
   type DeviceMaterial,
 } from "../utils/caseAssistantClient";
+import { listAllBrowserWorkspaceDocuments } from "../utils/caseWorkspace/localWorkspace";
+import { currentQueueOwner } from "../utils/caseWorkspace/durableQueue";
 
 interface ChatMessage {
   id: string;
@@ -45,7 +48,23 @@ type SaveState =
   | { status: "saved"; duplicate: boolean; caseTitle: string }
   | { status: "error"; message: string };
 
-const MESSAGES_KEY = "OPA_CASE_ASSISTANT_MESSAGES";
+const LEGACY_MESSAGES_KEY = "OPA_CASE_ASSISTANT_MESSAGES";
+/** One conversation per case, so a case's answers, citations and history never show in another case. */
+const THREADS_KEY = "OPA_CASE_ASSISTANT_THREADS";
+const NO_CASE = "no-case";
+type Threads = Record<string, ChatMessage[]>;
+
+/** The older single conversation was not tied to a case, so it becomes the "no case" conversation. */
+function legacyThreads(): Threads {
+  try {
+    const uid = auth.currentUser?.uid;
+    const raw = uid ? localStorage.getItem(`${LEGACY_MESSAGES_KEY}_${uid}`) : null;
+    const old = raw ? JSON.parse(raw) : null;
+    return Array.isArray(old) && old.length ? { [NO_CASE]: old as ChatMessage[] } : {};
+  } catch {
+    return {};
+  }
+}
 const stamp = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 const welcomeMessage = (): ChatMessage => ({
@@ -64,6 +83,18 @@ function readOrganizedFiles(): unknown {
     return raw ? JSON.parse(raw)?.organizedFiles : null;
   } catch {
     return null;
+  }
+}
+
+/** This device's files for a question about one case. If the Binder cannot be read, no device file is sent. */
+async function materialForCase(material: DeviceMaterial, caseId: string | null): Promise<DeviceMaterial> {
+  if (!caseId) return material;
+  const owner = currentQueueOwner();
+  if (!owner) return material;
+  try {
+    return withoutOtherCases(material, await listAllBrowserWorkspaceDocuments(owner), caseId);
+  } catch {
+    return { documents: [], findings: [], unreadable: material.unreadable };
   }
 }
 
@@ -92,9 +123,14 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   const [casesState, setCasesState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [caseId, setCaseId] = useState<string | null>(() => readSelectedCaseId(browserSyncStorage));
   const [material, setMaterial] = useState<DeviceMaterial>(() => deviceMaterialFrom(readOrganizedFiles()));
-  const [messages, setMessages] = useAccountStorage<ChatMessage[]>(MESSAGES_KEY, () => [welcomeMessage()]);
+  const [threads, setThreads] = useAccountStorage<Threads>(THREADS_KEY, legacyThreads);
   const [input, setInput] = useState("");
-  const [isQuerying, setIsQuerying] = useState(false);
+  // Questions still waiting for an answer, by case. A pending answer belongs to the case it was asked in.
+  const [pending, setPending] = useState<Record<string, boolean>>({});
+  const pendingRef = useRef<Record<string, boolean>>({});
+  // The latest selection and conversations, for a question that waited for the case list.
+  const view = useRef({ caseId, threads });
+  view.current = { caseId, threads };
   const [showFilesList, setShowFilesList] = useState(false);
   const [openSources, setOpenSources] = useState<Record<string, boolean>>({});
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
@@ -119,8 +155,14 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   }, [uid]);
 
   // The signed-in parent's own cases, loaded when the panel opens.
+  // A question asked while the list is still loading waits for it, so it goes to the case the panel then shows.
+  const casesLoad = useRef<Promise<string | null> | null>(null);
   const loadCases = useCallback(async () => {
     if (!uid) { setCases([]); setCasesState("idle"); return; }
+    let done!: (chosen: string | null) => void;
+    const loading = new Promise<string | null>((r) => { done = r; });
+    casesLoad.current = loading;
+    let chosen: string | null = null;
     setCasesState("loading");
     try {
       const res = await apiFetch("/api/review-matters");
@@ -131,45 +173,64 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
         : [];
       setCases(items);
       setCasesState("ready");
-      setCaseId((current) => {
-        const stored = current || readSelectedCaseId(browserSyncStorage);
-        if (stored && items.some((c) => c.id === stored)) return stored;
-        return items[0]?.id ?? null;
-      });
+      const stored = view.current.caseId || readSelectedCaseId(browserSyncStorage);
+      chosen = stored && items.some((c) => c.id === stored) ? stored : items[0]?.id ?? null;
+      setCaseId(chosen);
     } catch {
       setCasesState("error");
+    } finally {
+      if (casesLoad.current === loading) casesLoad.current = null;
+      done(chosen);
     }
   }, [uid]);
 
   useEffect(() => { if (isOpen) void loadCases(); }, [isOpen, loadCases]);
 
-  useEffect(() => { messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" }); }, [messages, isQuerying]);
-
   const activeCase = uid ? cases.find((c) => c.id === caseId) ?? null : null;
+  const threadKey = activeCase?.id ?? NO_CASE;
+  const messages = threads[threadKey]?.length ? threads[threadKey] : [welcomeMessage()];
+  const isQuerying = !!pending[threadKey];
+  const appendTo = (key: string, msg: ChatMessage) =>
+    setThreads((prev) => {
+      const current = prev[key]?.length ? prev[key] : [welcomeMessage()];
+      return { ...prev, [key]: [...current, msg] };
+    });
 
   const chooseCase = (id: string) => {
     setCaseId(id);
     writeSelectedCaseId(browserSyncStorage, id);
   };
 
+  useEffect(() => { messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" }); }, [messages.length, isQuerying, threadKey]);
+
   const handleSendMessage = async (customQuery?: string) => {
     const queryText = (customQuery || input).trim();
     if (!queryText || isQuerying) return;
+    if (!customQuery) setInput("");
+    // While the case list loads, wait for it: the question then goes to the case the panel goes on to show.
+    const loaded = casesLoad.current ? await casesLoad.current : undefined;
+    const key = loaded === undefined ? threadKey : loaded ?? NO_CASE;
+    const askedCaseId = key === NO_CASE ? null : key;
+    if (pendingRef.current[key]) return;
+    const thread = view.current.threads[key];
     const userMsg: ChatMessage = { id: `user-${Date.now()}`, sender: "user", text: queryText, timestamp: stamp() };
-    const history = messages
+    const history = (thread?.length ? thread : [])
       .filter((m) => m.id !== "assistant-welcome" && !m.error && m.text.trim())
       .map((m) => ({ role: m.sender === "user" ? ("user" as const) : ("assistant" as const), content: splitDisclaimer(m.text).body }));
-    setMessages((prev) => [...prev, userMsg]);
-    if (!customQuery) setInput("");
-    setIsQuerying(true);
+    // Fixed when the question is asked: the answer goes to this case even if the parent switches cases meanwhile.
+    appendTo(key, userMsg);
+    pendingRef.current = { ...pendingRef.current, [key]: true };
+    setPending(pendingRef.current);
     try {
       const result = await askCaseAssistant(apiFetch, {
         query: queryText,
         history,
-        caseId: activeCase?.id ?? null,
-        material,
+        caseId: askedCaseId,
+        // Files this browser filed under another case are left out here; the server also leaves out any device file
+        // that is saved to a different case on the server.
+        material: await materialForCase(material, askedCaseId),
       });
-      setMessages((prev) => [...prev, {
+      appendTo(key, {
         id: `ai-${Date.now()}`,
         sender: "ai",
         text: result.answer,
@@ -177,24 +238,28 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
         sources: result.sources,
         suggestions: result.suggestions,
         grounded: result.grounded,
-      }]);
+      });
     } catch (err: any) {
-      setMessages((prev) => [...prev, {
+      appendTo(key, {
         id: `ai-err-${Date.now()}`,
         sender: "ai",
         text: err?.message || "The assistant could not answer just now. Please try again in a moment.",
         timestamp: stamp(),
         error: true,
-      }]);
+      });
     } finally {
-      setIsQuerying(false);
+      const next = { ...pendingRef.current };
+      delete next[key];
+      pendingRef.current = next;
+      setPending(next);
     }
   };
 
   // The key includes the case, so a save always reports against the case it was written to, even if the
   // parent switches cases while it is in flight or afterwards.
   const handleSave = async (key: string, suggestion: AssistantSuggestion) => {
-    const target = activeCase;
+    // A suggestion is saved only to the case whose conversation it is in.
+    const target = activeCase && activeCase.id === key.split(":")[0] ? activeCase : null;
     if (!target) return;
     setSaveStates((s) => ({ ...s, [key]: { status: "saving" } }));
     try {
@@ -213,8 +278,9 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
       return;
     }
     setClearConfirm(false);
-    setMessages([welcomeMessage()]);
-    setSaveStates({});
+    // Clears only this case's conversation; other cases keep theirs.
+    setThreads((prev) => { const next = { ...prev }; delete next[threadKey]; return next; });
+    setSaveStates((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !k.startsWith(`${threadKey}:`))));
     setOpenSources({});
   };
 
@@ -266,7 +332,7 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   });
 
   const renderSuggestion = (msg: ChatMessage, s: AssistantSuggestion, idx: number) => {
-    const key = `${activeCase?.id ?? "no-case"}:${msg.id}:${idx}`;
+    const key = `${threadKey}:${msg.id}:${idx}`;
     const state = saveStates[key];
     const where = [s.documentName, s.page ? `page ${s.page}` : null].filter(Boolean).join(", ");
     return (

@@ -11,6 +11,7 @@
  * - Calibrated fail-closed guards for unconfigured or disabled staging environments.
  */
 
+import { qaScriptedAnalysis } from './_qa-scripted-model';
 import { verifyFirebaseRequest } from './_auth-check';
 import { RATE_LIMITS, rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse } from './_rate-limit';
 import { readVerifiedPaidSession } from './_supabase-paid-session';
@@ -92,6 +93,9 @@ export function extractSessionId(raw: unknown): string | null {
 
 export interface AnalyzerEnv extends FreeTrialEnv {
   ANALYZER_ENABLED?: string; // 'true' enables execution; otherwise fails closed with 503
+  /** Isolated QA only: scripted reports with no model call (see _qa-scripted-model.ts). Fails closed elsewhere. */
+  QA_SCRIPTED_MODEL?: string;
+  APP_ENVIRONMENT?: string;
   /** Experimental Forensic reasoning. Only 'adaptive' changes behaviour; unset or any other value keeps the default. */
   ANALYZER_FORENSIC_REASONING?: string;
   /** Experimental Forensic pipeline. Only 'consolidated' changes behaviour; unset keeps the sectioned pipeline. */
@@ -309,8 +313,9 @@ export async function handleAnalyzeRequest(
     );
   }
 
-  // Verify core platform configuration
-  if (!env.FIREBASE_PROJECT_ID || !env.ANTHROPIC_API_KEY) {
+  // Verify core platform configuration. A QA site with scripted reports needs no model key: the scripted gate below
+  // either answers from the script or refuses, before any model call.
+  if (!env.FIREBASE_PROJECT_ID || (!env.ANTHROPIC_API_KEY && env.QA_SCRIPTED_MODEL !== 'true')) {
     return Response.json(
       { error: 'Analyzer service configuration is incomplete.', code: 'CONFIGURATION_ERROR', analyzerReady: false },
       { status: 503, headers: DEFAULT_HEADERS }
@@ -396,6 +401,12 @@ export async function handleAnalyzeRequest(
     );
   }
   const uid = identity.uid;
+
+  // Isolated QA walkthroughs: scripted report, no credit, queue or model call. Fails closed off the QA site.
+  if (!deps.trustedJob) {
+    const scripted = qaScriptedAnalysis(env, request, documentText, mode);
+    if (scripted) return scripted;
+  }
 
   if (!deps.trustedJob) {
     const retryAfter = rateLimitRetryAfter('analyze', rateLimitSubject(request, uid), RATE_LIMITS.analyze);

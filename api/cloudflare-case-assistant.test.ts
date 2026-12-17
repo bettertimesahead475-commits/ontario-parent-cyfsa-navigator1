@@ -193,6 +193,30 @@ describe('case assistant: answers from the parent\'s own documents (offline)', (
     expect(prompt).toContain('Worker affidavit (synthetic).pdf');
   });
 
+  it('keeps a device file that is saved to another of the parent\'s cases out of this case', async () => {
+    const f = fakeSupabase();
+    const { matterId, textPath } = await caseWithAffidavit(f);
+    const caseB = await newCase(f);
+    const account = f.t.accounts.find(a => a.firebase_uid === 'parentA');
+    const otherKey = 'doc-0000beef';
+    f.t.navigator_case_documents.push({ id: '22222222-2222-4222-8222-222222222222', matter_id: caseB, account_id: account.id, filename: 'Case B letter (synthetic).txt', point_key: otherKey, text_storage_path: null, deleted_at: null, created_at: 'T0' });
+    const m = model('ok [S1]');
+    const res = await handleCaseAssistant(req({
+      query: 'What does the letter say?',
+      caseId: matterId,
+      documents: [
+        { key: otherKey, name: 'Case B letter (synthetic).txt', text: 'Case B only: the meeting moved to Tuesday.' },
+        { key: 'doc-0000f00d', name: 'Unsaved note (synthetic).txt', text: 'Not saved to any case yet: bring the report card.' },
+      ],
+    }), env, { fetcher: f.fetcher, authenticate: verified('parentA'), generate: m.generate, store: store({ [textPath]: affidavit }) as any });
+    expect(res.status).toBe(200);
+    const prompt = m.calls[0].params.messages[0].content[0].text as string;
+    expect(prompt).not.toContain('Case B only');
+    expect(prompt).not.toContain('Case B letter (synthetic).txt');
+    expect(prompt).toContain('Unsaved note (synthetic).txt');
+    expect(prompt).toContain('Worker affidavit (synthetic).pdf');
+  });
+
   it('never reads another parent\'s case', async () => {
     const f = fakeSupabase();
     const { matterId, textPath } = await caseWithAffidavit(f, 'parentA');

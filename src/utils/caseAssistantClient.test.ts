@@ -5,6 +5,7 @@ import {
   deviceMaterialFrom,
   saveSuggestionToCase,
   splitCitations,
+  withoutOtherCases,
 } from "./caseAssistantClient";
 import {
   buildAssistantContext,
@@ -40,6 +41,42 @@ describe("device material", () => {
     expect(m.unreadable).toEqual(["Scan.pdf", "Empty.txt"]);
     expect(m.findings.length).toBeGreaterThan(0);
     expect(deviceMaterialFrom("nonsense").documents).toEqual([]);
+  });
+});
+
+describe("files filed to another case on this device", () => {
+  const other = "Case note (synthetic). Northfield access visit on 2 April 2026.";
+  const loose = "Unfiled synthetic note.";
+  const m = deviceMaterialFrom([
+    { name: "Affidavit.txt", content: affidavit, analysisReport: { whatToAskALawyer: ["Why was there no warrant?"] } },
+    { name: "Northfield note.txt", content: other, analysisReport: { whatToAskALawyer: ["Who attended the visit?"] } },
+    { name: "Loose.txt", content: loose },
+  ]);
+  const filed = [
+    { caseId: "case-a", filename: "Affidavit.txt", extractedText: affidavit },
+    { caseId: "case-b", filename: "Northfield note.txt", extractedText: other },
+    { caseId: null, filename: "Loose.txt", extractedText: loose },
+  ];
+
+  it("leaves out the other case's file and its findings, and keeps this case's and unfiled files", () => {
+    const a = withoutOtherCases(m, filed, "case-a");
+    expect(a.documents.map(d => d.name)).toEqual(["Affidavit.txt", "Loose.txt"]);
+    expect(a.findings.every(f => f.documentName !== "Northfield note.txt")).toBe(true);
+    expect(a.findings.length).toBeGreaterThan(0);
+    const b = withoutOtherCases(m, filed, "case-b");
+    expect(b.documents.map(d => d.name)).toEqual(["Northfield note.txt", "Loose.txt"]);
+  });
+
+  it("matches by file name when the saved text differs, unless this case has a file of that name too", () => {
+    const renamed = [{ caseId: "case-b", filename: "Affidavit.txt", extractedText: "different text" }];
+    expect(withoutOtherCases(m, renamed, "case-a").documents.map(d => d.name)).not.toContain("Affidavit.txt");
+    const both = [...renamed, { caseId: "case-a", filename: "Affidavit.txt", extractedText: "also different" }];
+    expect(withoutOtherCases(m, both, "case-a").documents.map(d => d.name)).toContain("Affidavit.txt");
+  });
+
+  it("changes nothing with no case chosen or nothing filed elsewhere", () => {
+    expect(withoutOtherCases(m, filed, null)).toBe(m);
+    expect(withoutOtherCases(m, [], "case-a")).toBe(m);
   });
 });
 
