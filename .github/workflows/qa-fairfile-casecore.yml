@@ -38,6 +38,13 @@ jobs:
           for (const [label, path] of [['workers scripts', `/accounts/${acct}/workers/scripts`], ['queues', `/accounts/${acct}/queues`], ['r2', `/accounts/${acct}/r2/buckets`], ['kv', `/accounts/${acct}/storage/kv/namespaces`]]) {
             const r = await get(path); console.log(label + ' readable:', r.status);
           }
+          // Compare the live project's binding ids with QA's (identifiers and hostnames only, no secret values).
+          if (prod.status === 200) for (const env of ['production', 'preview']) {
+            const c = prod.j.result.deployment_configs?.[env] ?? {};
+            const hostOf = v => { try { return new URL(v).hostname; } catch { return '(not a URL)'; } };
+            for (const [k, v] of Object.entries(c.env_vars ?? {})) if (/URL$|FIREBASE_PROJECT_ID|APP_ENVIRONMENT/.test(k) && v?.type !== 'secret_text') console.log(`LIVE ${env} var ${k}: ${/URL$/.test(k) ? 'host=' + hostOf(v.value) : v.value}`);
+            for (const kind of ['queue_producers','kv_namespaces','r2_buckets','d1_databases','services']) for (const [k, v] of Object.entries(c[kind] ?? {})) console.log(`LIVE ${env} ${kind} ${k}: ${v?.name ?? v?.id ?? v?.namespace_id ?? v?.service ?? JSON.stringify(v)}`);
+          }
           const qa = await get(`/accounts/${acct}/pages/projects/cyfsa-navigator-staging`);
           if (qa.status !== 200) { console.log('QA project not readable', qa.status); process.exit(1); }
           const p = qa.j.result;
