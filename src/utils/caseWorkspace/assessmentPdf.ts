@@ -9,7 +9,8 @@
 import { PDFDocument, rgb, type PDFFont, type PDFPage } from "pdf-lib";
 import fontkit from "@pdf-lib/fontkit";
 import {
-  ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, PARENT_ASSESSMENT_DISCLAIMER, PARENT_ASSESSMENT_TITLE, PARENT_CASE_ASSESSMENT_LABELS, type CaseAssessmentView,
+  ASSESSMENT_DISCLAIMER, CASE_ASSESSMENT_LABELS, PARENT_ASSESSMENT_DISCLAIMER, PARENT_ASSESSMENT_TITLE, PARENT_CASE_ASSESSMENT_LABELS,
+  REVIEW_LIST_LABELS, type CaseAssessmentView,
 } from "./assessmentExport";
 
 const PAGE_W = 595;
@@ -115,12 +116,24 @@ export async function renderCaseAssessmentPdf(
   if (view.unpaginated.length) write(`Page numbers unavailable for: ${view.unpaginated.join(", ")}. Shown as page 1.`, 10);
   y -= 6;
 
+  // The firewall's check, the type of a difference and an allegation's review lists, under the point they belong to.
+  const extras = (e: CaseAssessmentView["parent"]["sections"][number]["entries"][number] | CaseAssessmentView["professional"][number]["entries"][number]) => {
+    if (e.difference) write(`${e.difference.label}: ${e.difference.explanation}`, 8, font, 22, 1);
+    if (e.review) {
+      for (const { key, label } of REVIEW_LIST_LABELS) {
+        write(`${label}: ${e.review[key].length ? e.review[key].map(c => c.reference).join("; ") : "none found in these documents"}`, 8, font, 22, 1);
+      }
+    }
+    if (e.check) write(`${e.check.label}${e.check.note ? `. ${e.check.note}` : ""}`, 8, font, 22, 4);
+  };
+
   if (kind === "parent") {
     for (const section of view.parent.sections) {
       write(PARENT_CASE_ASSESSMENT_LABELS[section.category], 12, bold, 0, 4);
       for (const e of section.entries) {
         write(`- ${e.text} (${e.basis})`, 10, font, 10, 1);
         write(e.references.join("; "), 8, font, 22, 6);
+        extras(e);
       }
       y -= 4;
     }
@@ -134,6 +147,7 @@ export async function renderCaseAssessmentPdf(
           write(s.reference, 8, bold, 22, 1);
           write(s.text, 8, font, 22, 6);
         }
+        extras(e);
       }
       y -= 4;
     }

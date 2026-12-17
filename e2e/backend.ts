@@ -78,6 +78,11 @@ const MOCK_FINDINGS: Array<{ phrase: string; category: string; explanation: stri
   { phrase: "A warrant was produced to the Respondent on March 4.", category: "Procedural concern", explanation: "The second record says a warrant was produced on March 4." },
   { phrase: "The parent missed the scheduled visits in March.", category: "Procedural concern", explanation: "The parent missed the scheduled visits in March." },
   { phrase: "The parent attended the scheduled visits in March.", category: "Procedural concern", explanation: "The parent attended the scheduled visits in March." },
+  // FairFile's walkthrough files (e2e/fixtures/casecore).
+  { phrase: "Sam was left alone in the apartment for about an hour", category: "Allegation", explanation: "A neighbour's report that the child was left alone." },
+  { phrase: "Our incident report dated February 20, 2026 is enclosed with this letter.", category: "Missing record", explanation: "The letter refers to an incident report that is not attached." },
+  { phrase: "Morgan Lee no longer lives with the family.", category: "Changed circumstances", explanation: "The household has changed since the affidavit." },
+  { phrase: "Alex Moreau attended the access visit with Casey on time", category: "Positive record", explanation: "The parent attended the access visit." },
 ];
 
 /**
@@ -129,6 +134,16 @@ export class E2EBackend {
   /** Scripted faults: the next N sync writes or analyses fail with a transient error. */
   faults = { sync: 0, analyze: 0 };
   ledger: { reserved: string[]; finalized: string[]; released: string[] } = { reserved: [], finalized: [], released: [] };
+  /** Turns on the FairFile case review (Citation Firewall) for assessments, as CASECORE_CASE_REVIEW does in a deploy. */
+  caseReview = false;
+  /** Replaces the scripted assessment answer. Gets the prompt the model would see. */
+  assessmentScript: ((prompt: string) => string) | null = null;
+  /** Replaces the scripted Case Assistant answer. Gets the prompt the model would see. */
+  assistantScript: ((prompt: string) => string) | null = null;
+  /** Every prompt the Case Assistant's model was given, oldest first. */
+  assistantPrompts: string[] = [];
+  /** While set, Case Assistant answers wait for it, so a test can act while an answer is pending. */
+  private assistantHold: Promise<void> | null = null;
   private seq = 0;
 
   constructor() { this.reset(); }
@@ -158,6 +173,22 @@ export class E2EBackend {
     this.deepCalls = 0;
     this.faults = { sync: 0, analyze: 0 };
     this.ledger = { reserved: [], finalized: [], released: [] };
+    this.caseReview = false;
+    this.assessmentScript = null;
+    this.assistantScript = null;
+    this.assistantPrompts = [];
+    this.assistantHold = null;
+  }
+
+  /** Holds every Case Assistant answer until the returned function is called. */
+  holdAssistant(): () => void {
+    let release!: () => void;
+    this.assistantHold = new Promise<void>(r => { release = r; });
+    return () => { this.assistantHold = null; release(); };
+  }
+
+  private assessmentEnv(): AssessmentEnv & CaseEnv {
+    return this.caseReview ? { ...ENV, CASECORE_CASE_REVIEW: "true" } : ENV;
   }
 
   /** Test helper: seed failed rows for the owner's account, as earlier attempts would have left them. */
@@ -321,7 +352,7 @@ export class E2EBackend {
         if (this.modelMode === "down") throw new Error("e2e: model unavailable");
         const first = params?.messages?.[0]?.content;
         const prompt = typeof first === "string" ? first : (first ?? []).map((c) => c.text ?? "").join("\n");
-        const text = this.modelMode === "invalid" ? "not json" : goodAssessment(prompt);
+        const text = this.modelMode === "invalid" ? "not json" : (this.assessmentScript ?? goodAssessment)(prompt);
         return { text, model: "e2e-scripted", durationMs: 1 };
       },
     };
@@ -357,8 +388,8 @@ export class E2EBackend {
       const rest = m[2] ?? "";
       if (rest === "/assessment") {
         return request.method === "POST"
-          ? handleRequestCaseAssessment(request, ENV, matterId, deps as unknown as CaseAssessmentDeps)
-          : handleGetCaseAssessment(request, ENV, matterId, deps as unknown as CaseAssessmentDeps);
+          ? handleRequestCaseAssessment(request, this.assessmentEnv(), matterId, deps as unknown as CaseAssessmentDeps)
+          : handleGetCaseAssessment(request, this.assessmentEnv(), matterId, deps as unknown as CaseAssessmentDeps);
       }
       if (rest === "/documents" && request.method === "GET") return handleListDocuments(request, ENV, matterId, deps);
       if (rest === "/documents" && request.method === "POST") return this.guardSync(() => handleUploadDocument(request, ENV, matterId, deps));
@@ -382,8 +413,11 @@ export class E2EBackend {
         ...deps,
         generate: async (params: any) => {
           this.assistantCalls++;
-          this.lastAssistantPrompt = String(params?.messages?.[0]?.content?.[0]?.text ?? "");
-          return { text: scriptedAssistantReply(this.lastAssistantPrompt), model: "e2e-scripted", durationMs: 1 };
+          const prompt = String(params?.messages?.[0]?.content?.[0]?.text ?? "");
+          this.lastAssistantPrompt = prompt;
+          this.assistantPrompts.push(prompt);
+          if (this.assistantHold !== null) await this.assistantHold;
+          return { text: (this.assistantScript ?? scriptedAssistantReply)(prompt), model: "e2e-scripted", durationMs: 1 };
         },
       });
     }
