@@ -86,6 +86,7 @@ interface StoredMessage { id: string; role: string; mode: string | null; content
 export default function LegalChatPanel() {
   const reviewedStarter = import.meta.env.VITE_LEGAL_CHAT_REVIEWED_STARTER === "true";
   const [mode, setMode] = useState<string>(CHAT_MODES[0].value);
+  const [askAI, setAskAI] = useState(false);
   const [query, setQuery] = useState("");
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "idle" });
@@ -200,7 +201,7 @@ export default function LegalChatPanel() {
     if (!res.ok) setHistoryError("The conversation could not be deleted.");
   };
 
-  const send = async (question: string, session: string | null) => {
+  const send = async (question: string, session: string | null, explain = false) => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -208,7 +209,7 @@ export default function LegalChatPanel() {
     try {
       const res = await apiFetch("/api/v2/legal-chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(explain ? { "X-Reviewed-AI": "1" } : {}) },
         body: JSON.stringify({
           query: question,
           ...(reviewedStarter ? {} : { mode }),
@@ -241,7 +242,8 @@ export default function LegalChatPanel() {
     event.preventDefault();
     const question = query.trim();
     if (!question || Array.from(question).length > MAX_LEGAL_CHAT_CHARS || controllerRef.current) return;
-    void send(question, sessionId);
+    void send(question, sessionId, reviewedStarter && askAI);
+    setAskAI(false);
     setQuery("");
   };
 
@@ -372,6 +374,12 @@ export default function LegalChatPanel() {
 
       <form onSubmit={submit} aria-label="Ask a question"
         className="sticky bottom-0 z-10 mt-auto bg-white/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+        {reviewedStarter && import.meta.env.VITE_REVIEWED_AI === "true" && (
+          <label className="flex items-start gap-2 py-2 text-sm text-slate-700">
+            <input type="checkbox" checked={askAI} disabled={busy} onChange={e => setAskAI(e.target.checked)} />
+            Send this question to the AI provider for a plain-language explanation when sources match. Leave out personal information.
+          </label>
+        )}
         <div key={composerEpoch}><LegalChatComposer id="legal-chat-query" value={query} onChange={setQuery}
           onTranscript={text => setQuery(previous => appendLegalDictation(previous, text))}
           busy={busy} canSubmit={Boolean(query.trim()) && Array.from(query).length <= MAX_LEGAL_CHAT_CHARS} onCancel={cancel}>
@@ -409,7 +417,7 @@ function SavedAssistantMessage({ content }: { content: string }) {
       return (
         <div className="mt-1 space-y-2">
           {typeof view.what_this_means_for_you === "string" && <p>{view.what_this_means_for_you}</p>}
-          {typeof narrative === "string" && <p>{narrative}</p>}
+          {typeof narrative === "string" && <p>AI explanation · {narrative}</p>}
           {points.length > 0 && <ul className="list-disc space-y-1 pl-5">{points.map((point, i) => <li key={i}>{point}</li>)}</ul>}
           <VerifiedLegalSources citations={citations} />
           {steps.length > 0 && <ul aria-label="Practical next steps" className="list-disc space-y-1 pl-5">{steps.map((step, i) => <li key={i}>{step}</li>)}</ul>}
@@ -458,7 +466,7 @@ function Answer({ response }: { response: ChatResponse }) {
       {view.what_this_means_for_you && <p className="text-slate-800">{view.what_this_means_for_you}</p>}
 
       {narrative.status === "ok" && (
-        <div className="whitespace-pre-line text-slate-800">{narrative.text}</div>
+        <div className="whitespace-pre-line text-slate-800"><strong>AI explanation · Check against the sources below</strong><br />{narrative.text}</div>
       )}
       {narrative.status === "withheld_unverified_citations" && (
         <p className="rounded-md bg-amber-50 p-3 text-sm text-amber-900">
