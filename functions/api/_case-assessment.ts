@@ -30,13 +30,14 @@ import {
   validateCaseAssessment, type CaseAssessmentSections,
 } from '../../src/utils/caseWorkspace/caseAssessment';
 import { FIREWALL_INSTRUCTIONS, firewallCaseAssessment, type FirewallSummary } from '../../src/utils/caseWorkspace/caseFirewall';
+import { qaScriptedGenerate, type QaScriptedEnv } from './_qa-scripted-model';
 
 /**
  * CASECORE_CASE_REVIEW="true" turns on FairFile's Citation Firewall and cross-document checks for new assessments.
  * Off (the default), the strict validator decides as before, so the current analyzer stays as the fallback.
  * The cost is unchanged either way: one call, one credit, same limits.
  */
-export type AssessmentEnv = CaseEnv & ModelAdapterEnv & { ANALYZER_ENABLED?: string; CASECORE_CASE_REVIEW?: string };
+export type AssessmentEnv = CaseEnv & ModelAdapterEnv & QaScriptedEnv & { ANALYZER_ENABLED?: string; CASECORE_CASE_REVIEW?: string };
 export const caseReviewEnabled = (env: { CASECORE_CASE_REVIEW?: string }) => env.CASECORE_CASE_REVIEW === 'true';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -430,7 +431,7 @@ export async function handleRequestCaseAssessment(
 
     // 3. Generate from the case's own sources only. One call, no automatic retry: retries are the customer's
     // explicit choice and are bounded by the breaker and the per-source-set limit.
-    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher);
+    const generate = deps.generate || qaScriptedGenerate(env, request, 'assessment') || createCloudflareGenerateFn(env, fetcher);
     const firewallOn = caseReviewEnabled(env);
     const prompt = buildCaseAssessmentRequest(packet, firewallOn ? { firewall: true, extra: FIREWALL_INSTRUCTIONS } : {});
     let result;
