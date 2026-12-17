@@ -5,6 +5,7 @@
  * The signed-in customer's own Interac e-Transfer orders (pending, ready to activate, activated, refunded), payment
  * instructions for orders still awaiting verification, and active entitlements with renewal dates. Read-only.
  */
+import { resolvePaymentEmail } from './_payment-email';
 import { verifyFirebaseRequest } from './_auth-check';
 import { RATE_LIMITS, rateLimitRetryAfter, rateLimitSubject, rateLimitedResponse } from './_rate-limit';
 import { rest, type AdminStoreEnv } from './_admin-store';
@@ -29,7 +30,7 @@ export const onRequestGet = async ({ request, env }: { request: Request; env: En
   if (!resolveSupabaseTarget(env).url || !resolveSupabaseTarget(env).serviceRoleKey) {
     return Response.json({ error: 'Payment records are not available right now.', code: 'PAYMENT_STORAGE_NOT_READY' }, { status: 503, headers: HEADERS });
   }
-  const payTo = (env.PAYMENT_EMAIL || 'chris@cyfsanavigator.com').trim().toLowerCase();
+  const payTo = resolvePaymentEmail(env.PAYMENT_EMAIL);
   const now = Date.now();
   try {
     const payments = await paymentsOf(env, identity.uid);

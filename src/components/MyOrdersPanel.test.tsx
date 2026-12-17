@@ -2,7 +2,7 @@
 import React from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import MyOrdersPanel from "./MyOrdersPanel";
+import MyOrdersPanel, { ORDER_REFRESH_MS } from "./MyOrdersPanel";
 import * as api from "../utils/api";
 
 const ok = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -112,5 +112,27 @@ describe("MyOrdersPanel", () => {
     render(<MyOrdersPanel signedIn onActivated={() => {}} onRenewalDue={onRenewalDue} />);
     await screen.findByText("PS-USED2345");
     expect(onRenewalDue).toHaveBeenLastCalledWith(["Premium", "Pro"]);
+  });
+
+  it("refreshes itself while an order waits for payment, so Activate now appears without a manual refresh", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      let call = 0;
+      const spy = vi.spyOn(api, "apiFetch").mockImplementation(async () => {
+        call++;
+        const state = call === 1 ? "awaiting_verification" : "ready_to_activate";
+        return ok({ orders: [{ referenceNumber: "PS-WAIT2345", plan: "Basic", amount: 19.99, state, submittedAt: null }], entitlements: [] });
+      });
+      render(<MyOrdersPanel signedIn onActivated={() => {}} />);
+      expect(await screen.findByText("Awaiting payment verification")).toBeTruthy();
+      vi.advanceTimersByTime(ORDER_REFRESH_MS);
+      expect(await screen.findByRole("button", { name: "Activate now" })).toBeTruthy();
+      const before = spy.mock.calls.length;
+      vi.advanceTimersByTime(ORDER_REFRESH_MS * 3);
+      // Nothing is waiting any more, so polling stopped.
+      expect(spy.mock.calls.length).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

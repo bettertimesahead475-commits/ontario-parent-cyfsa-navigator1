@@ -41,6 +41,11 @@ interface PricingTabProps {
   firebaseSignedIn?: boolean;
 }
 
+// True whether the payment-check Worker approves the order (AUTO_APPROVE_ENABLED) or the owner does by hand, so it promises
+// no speed. Once automatic approval has run live, this can say "usually within minutes".
+const PAYMENT_CHECK_PROMISE =
+  "We match your transfer to your order and email you once it is confirmed. Your order then shows \u201cActivate now\u201d under Your orders.";
+
 const FALLBACK_TIER_PRICES: Record<string, number> = {
   Basic: 19.99,
   AnalyzerBasic: 19.99,
@@ -52,7 +57,11 @@ const FALLBACK_TIER_PRICES: Record<string, number> = {
   Community25: 7500,
 };
 
-const PAYMENT_EMAIL = "chris@cyfsanavigator.com";
+// Fallback only: the e-Transfer address normally comes from /api/request-access (env.PAYMENT_EMAIL on the server).
+// Keep in step with DEFAULT_PAYMENT_EMAIL / CONTACT_EMAIL in functions/api/_payment-email.ts (a test checks this).
+export const PAYMENT_EMAIL = "ontarioparentassist@gmail.com";
+// Business and organisational enquiries.
+export const INTAKE_EMAIL = "chris@cyfsanavigator.com";
 
 // Same format as the server's e-Transfer instructions (request-access getInstructions): 2,000 and 49.99.
 const formatCad = (amount: number) =>
@@ -1032,7 +1041,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
               </p>
             </div>
             <a
-              href={`mailto:${PAYMENT_EMAIL}?subject=Enterprise%20Community%20Access%20Inquiry`}
+              href={`mailto:${INTAKE_EMAIL}?subject=Enterprise%20Community%20Access%20Inquiry`}
               className="w-full mt-4 py-2.5 bg-emerald-900 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl transition uppercase tracking-wider text-center block"
             >
               Contact Intake
@@ -1043,8 +1052,8 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
         <div className="bg-white border border-slate-200 rounded-xl p-4 text-xs text-slate-600">
           <p>
             For organizational onboarding, direct invoicing, or purchase order arrangements, contact our intake desk directly at{" "}
-            <a href={`mailto:${PAYMENT_EMAIL}`} className="text-blue-700 underline font-semibold">
-              {PAYMENT_EMAIL}
+            <a href={`mailto:${INTAKE_EMAIL}`} className="text-blue-700 underline font-semibold">
+              {INTAKE_EMAIL}
             </a>
             .
           </p>
@@ -1127,7 +1136,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
               <span>Activate with your Access Code</span>
             </h3>
             <p className="text-xs text-gray-600 leading-relaxed">
-              If you already sent an Interac e-Transfer to <strong>{PAYMENT_EMAIL}</strong> and received a code, enter the same email and code here to unlock instantly. To start a new payment, select a plan above.
+              If you already sent an Interac e-Transfer to <strong>{payTo}</strong> and received a code, enter the same email and code here to unlock instantly. To start a new payment, select a plan above.
             </p>
           </div>
 
@@ -1182,7 +1191,7 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
               Ontario Legal Compliance &amp; Data Privacy
             </h4>
             <p className="text-gray-500 text-xs mt-1 leading-relaxed">
-              No card numbers or banking passwords are ever collected. Payment is completed securely via standard Interac e-Transfer. Our automated system monitors incoming transfer notifications for your unique payment reference and issues your access code once verified. Bank settlement clears per standard Interac banking rules.
+              No card numbers or banking passwords are ever collected. Payment is completed securely via standard Interac e-Transfer. {PAYMENT_CHECK_PROMISE} Bank settlement clears per standard Interac banking rules.
             </p>
           </div>
         </div>
@@ -1346,10 +1355,10 @@ export default function PricingTab({ currentTier, onChangeTier, userEmail = "", 
                 <div className="bg-blue-50/70 border border-blue-200 rounded-xl p-3 text-[11px] text-blue-900 leading-relaxed">
                   <p className="font-semibold mb-1 flex items-center gap-1">
                     <Info className="w-3.5 h-3.5 text-blue-700" />
-                    <span>Automated Notification &amp; Activation Process</span>
+                    <span>How your plan is activated</span>
                   </p>
                   <p className="text-blue-800 text-[10.5px]">
-                    Keep this page open or return later. Our automated payment listener continuously checks incoming Interac e-Transfer notifications for your unique payment reference. Once your transfer notification is received and verified, your access code is delivered directly to your email and can be activated here. (Bank settlement occurs per standard Interac timelines.)
+                    You can close this page and come back later. {PAYMENT_CHECK_PROMISE} Sign in with the same Google account to activate it. (Bank settlement occurs per standard Interac timelines.)
                   </p>
                 </div>
 
