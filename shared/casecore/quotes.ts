@@ -97,7 +97,7 @@ export function locate(quote: string, paras: { text: string }[], cited: number):
   const distance = (i: number) => (cited >= 0 ? Math.abs(i - cited) : i);
   const hits = txt.map((_, i) => i).filter(i => i !== cited && foundIn(quote, txt[i]));
   if (hits.length) {
-    const best = hits.reduce((x, y) => (distance(y) < distance(x) ? y : x));
+    const best = hits.reduce((x, y) => (distance(y) < distance(x) ? y : x), hits[0]);
     return { status: 'relocated', idx: [best], alternatives: hits.length - 1 };
   }
   const spans: number[] = [];
@@ -105,7 +105,7 @@ export function locate(quote: string, paras: { text: string }[], cited: number):
     if (!foundIn(quote, txt[i]) && !foundIn(quote, txt[i + 1]) && foundIn(quote, join(txt[i], txt[i + 1]))) spans.push(i);
   }
   if (spans.length) {
-    const best = spans.reduce((x, y) => (distance(y) < distance(x) ? y : x));
+    const best = spans.reduce((x, y) => (distance(y) < distance(x) ? y : x), spans[0]);
     return { status: 'relocated_span', idx: [best, best + 1], alternatives: spans.length - 1 };
   }
   return null;

@@ -159,12 +159,15 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
     await section(panel, "Records that are missing").getByRole("button", { name: `Open source: ${LETTER}, page 1, paragraph 7` }).first().click();
     const cited = panel.getByRole("dialog", { name: "Cited source" });
     await expect(cited.getByTestId("cited-paragraph")).toHaveText("Our incident report dated February 20, 2026 is enclosed with this letter.");
-    const [file] = await Promise.all([
+    const [file, original] = await Promise.all([
       page.waitForResponse(r => /\/documents\/[^/]+\/file$/.test(new URL(r.url()).pathname)),
+      page.context().waitForEvent("page"),
       cited.getByRole("button", { name: "Open original file" }).click(),
     ]);
     expect(file.status()).toBe(200);
-    expect(await file.text()).toContain("Our incident report dated February 20, 2026 is enclosed with this letter.");
+    await original.waitForLoadState();
+    await expect(original.locator("body")).toContainText("Our incident report dated February 20, 2026 is enclosed with this letter.");
+    await original.close();
     await cited.getByRole("button", { name: "Close" }).click();
 
     // The professional brief shows the same checks.

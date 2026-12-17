@@ -112,6 +112,7 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   const [input, setInput] = useState("");
   // Questions still waiting for an answer, by case. A pending answer belongs to the case it was asked in.
   const [pending, setPending] = useState<Record<string, boolean>>({});
+  const pendingRef = useRef<Record<string, boolean>>({});
   const [showFilesList, setShowFilesList] = useState(false);
   const [openSources, setOpenSources] = useState<Record<string, boolean>>({});
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
@@ -136,8 +137,13 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   }, [uid]);
 
   // The signed-in parent's own cases, loaded when the panel opens.
+  // A question asked while the list is still loading waits for it, so it goes to the case the panel then shows.
+  const casesLoad = useRef<Promise<void> | null>(null);
   const loadCases = useCallback(async () => {
     if (!uid) { setCases([]); setCasesState("idle"); return; }
+    let done!: () => void;
+    const loading = new Promise<void>((r) => { done = r; });
+    casesLoad.current = loading;
     setCasesState("loading");
     try {
       const res = await apiFetch("/api/review-matters");
@@ -155,6 +161,9 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
       });
     } catch {
       setCasesState("error");
+    } finally {
+      if (casesLoad.current === loading) casesLoad.current = null;
+      done();
     }
   }, [uid]);
 
@@ -164,6 +173,8 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   const threadKey = activeCase?.id ?? NO_CASE;
   const messages = threads[threadKey]?.length ? threads[threadKey] : [welcomeMessage()];
   const isQuerying = !!pending[threadKey];
+  const view = useRef({ threadKey, activeCase, messages });
+  view.current = { threadKey, activeCase, messages };
   const appendTo = (key: string, msg: ChatMessage) =>
     setThreads((prev) => {
       const current = prev[key]?.length ? prev[key] : [welcomeMessage()];
@@ -180,16 +191,20 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   const handleSendMessage = async (customQuery?: string) => {
     const queryText = (customQuery || input).trim();
     if (!queryText || isQuerying) return;
+    if (!customQuery) setInput("");
+    if (casesLoad.current) await casesLoad.current;
+    const shown = view.current;
+    if (pendingRef.current[shown.threadKey]) return;
     const userMsg: ChatMessage = { id: `user-${Date.now()}`, sender: "user", text: queryText, timestamp: stamp() };
-    const history = messages
+    const history = shown.messages
       .filter((m) => m.id !== "assistant-welcome" && !m.error && m.text.trim())
       .map((m) => ({ role: m.sender === "user" ? ("user" as const) : ("assistant" as const), content: splitDisclaimer(m.text).body }));
     // Fixed when the question is asked: the answer goes to this case even if the parent switches cases meanwhile.
-    const key = threadKey;
-    const askedCaseId = activeCase?.id ?? null;
+    const key = shown.threadKey;
+    const askedCaseId = shown.activeCase?.id ?? null;
     appendTo(key, userMsg);
-    if (!customQuery) setInput("");
-    setPending((p) => ({ ...p, [key]: true }));
+    pendingRef.current = { ...pendingRef.current, [key]: true };
+    setPending(pendingRef.current);
     try {
       const result = await askCaseAssistant(apiFetch, {
         query: queryText,
@@ -216,7 +231,10 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
         error: true,
       });
     } finally {
-      setPending((p) => { const next = { ...p }; delete next[key]; return next; });
+      const next = { ...pendingRef.current };
+      delete next[key];
+      pendingRef.current = next;
+      setPending(next);
     }
   };
 

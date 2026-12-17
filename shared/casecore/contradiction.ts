@@ -63,7 +63,7 @@ function clerical(d1: string, d2: string): boolean {
   const a = parse(d1); const b = parse(d2);
   if (a.y === b.y && a.m === b.d && a.d === b.m) return true; // day and month swapped
   if (a.m === b.m && a.d === b.d && Math.abs(a.y - b.y) === 1) return true; // year typed wrong
-  const pad = (n: number) => String(n).padStart(2, '0').split('').sort().join('');
+  const pad = (n: number) => String(n).padStart(2, '0').split('').sort((x, y) => x.localeCompare(y)).join('');
   if (a.y === b.y && a.m === b.m && pad(a.d) === pad(b.d)) return true; // digits transposed (12 / 21)
   const s1 = d1.replace(/-/g, ''); const s2 = d2.replace(/-/g, '');
   let diff = 0;
