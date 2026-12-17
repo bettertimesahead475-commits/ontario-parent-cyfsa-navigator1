@@ -39,7 +39,12 @@ jobs:
           }
           NODE
       - name: Build frontend
-        run: npx --no-install vite build && node scripts/prerender.mjs
+        # Only the browser bundle has a hostname. The separate, discarded SSR bundle
+        # renders public pages offline and must not receive the browser-only QA override.
+        run: |
+          npx --no-install vite build
+          grep -Fqlr 'cyfsa-navigator-e2e-20261108.firebaseapp.com' dist/assets
+          env -u VITE_STAGING_FIREBASE_CONFIG node scripts/prerender.mjs
         env:
           VITE_LEGAL_CHAT_ENABLED: ${{ inputs.reviewed_ai && 'true' || '' }}
           VITE_LEGAL_CHAT_REVIEWED_STARTER: ${{ inputs.reviewed_ai && 'true' || '' }}
