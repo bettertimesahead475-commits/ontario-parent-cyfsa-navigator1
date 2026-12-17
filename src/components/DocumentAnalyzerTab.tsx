@@ -309,14 +309,14 @@ export default function DocumentAnalyzerTab() {
 
   // Foldable Section component
 
-  // Findings start collapsed so the results page stays short. The content stays in the page and expands on click.
+  // Findings start open, as on the Vercel site, so the whole report is visible without clicking. Each section still folds.
   const [openReportSections, setOpenReportSections] = useState({
-    redFlags: false,
-    timeline: false,
-    thresholds: false,
-    verify: false,
-    missing: false,
-    questions: false,
+    redFlags: true,
+    timeline: true,
+    thresholds: true,
+    verify: true,
+    missing: true,
+    questions: true,
   });
   const [factCheckEnabled, setFactCheckEnabled] = useState(false);
 

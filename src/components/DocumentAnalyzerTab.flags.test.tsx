@@ -75,20 +75,20 @@ async function renderAnalyzer() {
 }
 
 describe("parent report flag in the analyzer", () => {
-  it("is on by default when the build variable is not set: the parent report appears", async () => {
-    // The parent-first report is the default view. Clear any local .env value so this reflects an unset flag.
+  it("is off by default when the build variable is not set: the full report shows without the parent summary", async () => {
+    // The full detailed report is the default view again (as on the Vercel site). Clear any local .env value.
     vi.stubEnv("VITE_PARENT_REPORT_UI", "");
     await renderAnalyzer();
-    expect(await screen.findByRole("heading", { name: "Parent report" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Parent report" })).toBeNull();
   });
 
-  it("stays on for any value other than exactly 'false'", async () => {
+  it("stays off for any value other than exactly 'true'", async () => {
     vi.stubEnv("VITE_PARENT_REPORT_UI", "1");
     await renderAnalyzer();
-    expect(await screen.findByRole("heading", { name: "Parent report" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Parent report" })).toBeNull();
   });
 
-  it("is hidden only when the build variable is exactly 'false'", async () => {
+  it("is hidden when the build variable is 'false'", async () => {
     vi.stubEnv("VITE_PARENT_REPORT_UI", "false");
     await renderAnalyzer();
     expect(screen.queryByRole("heading", { name: "Parent report" })).toBeNull();
