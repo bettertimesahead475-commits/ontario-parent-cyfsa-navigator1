@@ -135,8 +135,10 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
     await upload(page, OTHER_NOTE, CASE_B);
     expect(await binderFilesIn(page, CASE_B)).toEqual([OTHER_NOTE]);
     expect(await binderFilesIn(page, CASE_A)).toHaveLength(3);
-    // The files stay in the browser: none is uploaded to the server.
-    expect(serverDocs()).toEqual([]);
+    // The files stay in the browser: none of the four is uploaded to the server.
+    // (The shared test server may hold documents that other specs seeded.)
+    const ours = [AFFIDAVIT, LETTER, NOTE, OTHER_NOTE];
+    expect(serverDocs().filter(d => ours.includes(d.filename))).toEqual([]);
   });
 
   test("analyses the three files together, checks every citation, and opens one back to its source", async () => {
