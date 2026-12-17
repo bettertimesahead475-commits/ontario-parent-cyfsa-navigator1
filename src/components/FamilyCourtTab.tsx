@@ -49,7 +49,8 @@ export default function FamilyCourtTab() {
               <button
                 key={step.id}
                 onClick={() => setActiveStepId(step.id)}
-                className="relative z-10 flex flex-row md:flex-col items-center gap-3 md:gap-2 focus:outline-none group cursor-pointer w-full md:w-auto text-left md:text-center"
+                aria-current={isActive ? "step" : undefined}
+                className="relative z-10 flex flex-row md:flex-col items-center gap-3 md:gap-2 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand-700 group cursor-pointer w-full md:w-auto text-left md:text-center"
               >
                 {/* Node Dot Indicator */}
                 <div
