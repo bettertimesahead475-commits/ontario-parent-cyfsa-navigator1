@@ -18,6 +18,9 @@ import { fileURLToPath } from "node:url";
 import { E2EBackend, E2E_OTHER_SESSION, E2E_OTHER_UID, E2E_SESSION, E2E_UID } from "./backend";
 import { walkthroughAssessment, walkthroughAssistantReply } from "./casecore-script";
 
+// The release keeps case files in the browser's Binder; case review reads them only in that build.
+test.skip(process.env.VITE_CASE_ASSESSMENT_BROWSER_ENABLED !== "true", "requires Binder assessment build flag");
+
 const backend = new E2EBackend();
 const FIXTURES = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "fixtures", "casecore");
 const AFFIDAVIT = "riverbend-affidavit.txt";
