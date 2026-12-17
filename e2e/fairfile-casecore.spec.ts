@@ -226,13 +226,12 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
 
     const drinking = /family friend's report about drinking/;
     const QUESTION = "What does the affidavit say about drinking alcohol?";
-    await expect(panel.getByText("What exactly is CAS alleging?")).toBeVisible({ timeout: 30_000 });
+    // Each browser test starts a fresh tab, so Case A's conversation starts empty here.
     const answersBefore = await panel.getByText(drinking).count();
     const release = backend.holdAssistant();
     await ask(panel, QUESTION);
     await panel.getByLabel("Case").selectOption({ label: CASE_B });
     await expect(panel.getByText(QUESTION)).toHaveCount(0);
-    await expect(panel.getByText("What exactly is CAS alleging?")).toHaveCount(0);
     release();
     await expect.poll(() => backend.assistantPrompts.length).toBeGreaterThan(0);
     await page.waitForTimeout(1500);

@@ -113,6 +113,9 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   // Questions still waiting for an answer, by case. A pending answer belongs to the case it was asked in.
   const [pending, setPending] = useState<Record<string, boolean>>({});
   const pendingRef = useRef<Record<string, boolean>>({});
+  // The latest selection and conversations, for a question that waited for the case list.
+  const view = useRef({ caseId, threads });
+  view.current = { caseId, threads };
   const [showFilesList, setShowFilesList] = useState(false);
   const [openSources, setOpenSources] = useState<Record<string, boolean>>({});
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
@@ -138,12 +141,13 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
 
   // The signed-in parent's own cases, loaded when the panel opens.
   // A question asked while the list is still loading waits for it, so it goes to the case the panel then shows.
-  const casesLoad = useRef<Promise<void> | null>(null);
+  const casesLoad = useRef<Promise<string | null> | null>(null);
   const loadCases = useCallback(async () => {
     if (!uid) { setCases([]); setCasesState("idle"); return; }
-    let done!: () => void;
-    const loading = new Promise<void>((r) => { done = r; });
+    let done!: (chosen: string | null) => void;
+    const loading = new Promise<string | null>((r) => { done = r; });
     casesLoad.current = loading;
+    let chosen: string | null = null;
     setCasesState("loading");
     try {
       const res = await apiFetch("/api/review-matters");
@@ -154,16 +158,14 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
         : [];
       setCases(items);
       setCasesState("ready");
-      setCaseId((current) => {
-        const stored = current || readSelectedCaseId(browserSyncStorage);
-        if (stored && items.some((c) => c.id === stored)) return stored;
-        return items[0]?.id ?? null;
-      });
+      const stored = view.current.caseId || readSelectedCaseId(browserSyncStorage);
+      chosen = stored && items.some((c) => c.id === stored) ? stored : items[0]?.id ?? null;
+      setCaseId(chosen);
     } catch {
       setCasesState("error");
     } finally {
       if (casesLoad.current === loading) casesLoad.current = null;
-      done();
+      done(chosen);
     }
   }, [uid]);
 
@@ -173,8 +175,6 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   const threadKey = activeCase?.id ?? NO_CASE;
   const messages = threads[threadKey]?.length ? threads[threadKey] : [welcomeMessage()];
   const isQuerying = !!pending[threadKey];
-  const view = useRef({ threadKey, activeCase, messages });
-  view.current = { threadKey, activeCase, messages };
   const appendTo = (key: string, msg: ChatMessage) =>
     setThreads((prev) => {
       const current = prev[key]?.length ? prev[key] : [welcomeMessage()];
@@ -192,16 +192,17 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
     const queryText = (customQuery || input).trim();
     if (!queryText || isQuerying) return;
     if (!customQuery) setInput("");
-    if (casesLoad.current) await casesLoad.current;
-    const shown = view.current;
-    if (pendingRef.current[shown.threadKey]) return;
+    // While the case list loads, wait for it: the question then goes to the case the panel goes on to show.
+    const loaded = casesLoad.current ? await casesLoad.current : undefined;
+    const key = loaded === undefined ? threadKey : loaded ?? NO_CASE;
+    const askedCaseId = key === NO_CASE ? null : key;
+    if (pendingRef.current[key]) return;
+    const thread = view.current.threads[key];
     const userMsg: ChatMessage = { id: `user-${Date.now()}`, sender: "user", text: queryText, timestamp: stamp() };
-    const history = shown.messages
+    const history = (thread?.length ? thread : [])
       .filter((m) => m.id !== "assistant-welcome" && !m.error && m.text.trim())
       .map((m) => ({ role: m.sender === "user" ? ("user" as const) : ("assistant" as const), content: splitDisclaimer(m.text).body }));
     // Fixed when the question is asked: the answer goes to this case even if the parent switches cases meanwhile.
-    const key = shown.threadKey;
-    const askedCaseId = shown.activeCase?.id ?? null;
     appendTo(key, userMsg);
     pendingRef.current = { ...pendingRef.current, [key]: true };
     setPending(pendingRef.current);
