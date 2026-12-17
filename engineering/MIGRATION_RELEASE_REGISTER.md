@@ -79,6 +79,7 @@ Live history versions are apply times, not filenames. Apply through Supabase `ap
 | Free counters | #192 `engineering/migration-qualification/free-counters/free-queue-settlement-compat.sql` (proposed bridge) | not applied | `ed7720e270e659614e764ff8cd02566315c5d110afec00a67b558b847d9ddc58` (#192 `35d9bba`) | `apply-a-if-absent.sql` `97c88cb17c9a3ffce43087964fc525bb5109d849b189061164a4d890675c8542`<br>`worker-compatibility.sql` `7c90455482245e08c9aeeeec455b6a117e7f8ecbd856a9b9e1e46deb20d531a0` |
 | Refund/settlement ledger | #212 `migrations_pending_approval/payment_accounting_ledger.sql` | not applied | `8082633b424b818d1e50ce15704b2274eea98ad20d086b211a9e534130905e42` (#212 `6aa2acc`) | `payment_accounting_ledger.preflight.sql` `218423f032c6c9d8ec2e52fcd59e0d721e81462b2fe052144d89e15e4585bc03`<br>`payment_accounting_ledger.rollback.sql` `5fc3ff956d2fb6f9ae8e092babde1dfd5b58c2fa44e6aa321bd66c3d8d01446a` |
 | E | `migrations_pending_approval/paid_sessions_early_renewal_keeps_credits.sql` | not applied (deferred) | Release branch `81d972ccf7347a9f48af17f2a434b622fb159c82603621321df725b6f516fe12` (FAIL, do not apply). #202 `8034750` (432/432, with old-app guard): `57f6fea9c42ddaa5677c7315e9deea8b210779cf93a25c3e95ec9b82b7319f73`; superseded `caa2368`: `80c7484bf4efa43a953a9c0c5ba472c26d05124f878e67f24fc26995ab3bbeef` | `paid_sessions_early_renewal_keeps_credits.preflight.sql` `a6e7a78af6d8d1c06d9a7407d4b9633df041a79ae1f2f076fac624e7cfaf90ac`<br>`paid_sessions_early_renewal_keeps_credits.rollback.sql` release branch `a676a05ef986edb6a349434f38a74e267ad0f6c30748d400eeb6e2f5930b0433`; #202 `8034750` `74aa1be7562f44d3ac7cc89d25b4acc7004ac55832ee0ce4916bf8d7d4732908` (refuses when refund receipts exist; superseded `caa2368` `6e02bb1b13fb742276de50b5bf5485f3d3b60fffa0e56a1d95ba043fbcc565c3`) |
+| H | `migrations_pending_approval/payment_partial_refunds.sql` | not applied (draft) | Pending owner approval & backup verification | `payment_partial_refunds.preflight.sql`, `payment_partial_refunds.rollback.sql`, `payment_partial_refunds.verify.sql` (Order: E then H; see `engineering/reviews/partial-refunds-20261129.md`) |
 
 Recompute before applying: `sha256sum <file>` must equal the forward value above, or this register is updated first.
 **A:** the RC file differs from the audited SQL applied live (`0888970`). Never re-apply the `dd02ef3` file; re-apply only the audited matcher (`0888970`, or #199 once merged), and always A then B (#192: A alone drops B's live-job guard; use #192's `apply-a-if-absent.sql` wrapper, never the archived A file directly). `.down.sql` files of A, B and F must never run on live.
@@ -97,6 +98,7 @@ This register replaces #187's copy; these differences are deliberate, from later
 - **D needs P**: D's preflight requires `access_codes.redeemed_session_id` and P's RPC (`md5(prosrc)` `b835b252…`).
 - **P's rollback refuses while D's index exists**, so D is rolled back before P.
 - **E needs D** and the combined #200+#202 app, which carries #181's handler (#202 is stacked on #181). That handler calls `paid_refund_one_off_pack` only once `granted_credits` exists; Claude must qualify #181 at `d51dea0` or later. Deferred; order is the E row of the execution sequence.
+- **H needs E** (and backup/restore verification first; without F the refund email is not queued, the refund still records).
 - **G, C, F** are independent of each other and of P/D; G must precede any live e-Transfer approval.
 - **A, B** are live; production code calls A's functions, so they are kept, not rolled back.
 
@@ -122,6 +124,7 @@ Claude has not yet re-qualified.
 | P + D | Same as P, and D refuses the second code (`ORDER_ALREADY_ACTIVATED`): 1 entitlement |
 | Refund versus reissue (P and P + D) | On #171 head the reissued code activated a refunded order; #188 cancels it (409 `PAYMENT_REFUNDED`) |
 | E | Disposable PG with P + D + E (`tests/devin/early-renewal-credits-migration.pg.test.ts`, 22/22 at `a7584d2`; 24/24 re-run at `516b6aa`): refund with analyses used, reserved, retried, concurrent (separate connections), successive refunds of both packs (access ends, overage counted once) and with other entitlements; a reservation racing a refund waits and gets `limit` (it got `reserved` before the wrapper fix). Not yet qualified by Claude |
+| H | Disposable PG + PostgREST with G, P, D, E, F and H (`tests/devin/partial-refunds.pg.test.ts`, 25/25): amount in cents with actor and reason, proportional removal of unused analyses only, idempotent key (also concurrent), cumulative limit, partial versus full race, monthly days, partial refused after a pack refund by the receipt's stored order link (pack receipts written only for an exact `<reference>:<code id>` of a used code of that session; tab/NBSP, lowercase, unrelated-prefix, empty-suffix keys write nothing; a ':' reference matches only itself; pre-H receipts linked when exact, otherwise partials on that session refused), receipts writable only through the security-definer pack RPC (service_role direct insert/update/delete revoked by H, restored to E's insert by the rollback), preflight, verify after E re-apply and with the guard disabled, and rollback. Not yet qualified by Claude |
 
 ## P: repo/live drift (new launch blocker for payments)
 
@@ -143,7 +146,28 @@ Claude has not yet re-qualified.
 
 ## Execution sequence and owner approval checklist
 
+<<<<<<< HEAD
 Single owner approval covers the whole sequence; each step still stops on a failed check. Target: `nxfhvebzzobegubefcda` only.
+||||||| merged common ancestors
+1. Owner decides on the authorization for A/B, which are already live.
+2. Backup or PITR.
+3. G (independent; required before any live e-Transfer approval).
+4. P, then D's preflight.
+5. D.
+6. E.
+7. C, with the flag off; activate later per the #174 brief.
+8. F.
+=======
+1. Owner decides on the authorization for A/B, which are already live.
+2. Backup or PITR.
+3. G (independent; required before any live e-Transfer approval).
+4. P, then D's preflight.
+5. D.
+6. E.
+7. H (partial refunds), after E and with its preflight passing.
+8. C, with the flag off; activate later per the #174 brief.
+9. F.
+>>>>>>> pr-217
 
 | Step | Action | Gate (must be true to continue) | Rollback |
 |---|---|---|---|
