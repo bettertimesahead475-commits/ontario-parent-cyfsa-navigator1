@@ -10,6 +10,7 @@
 import React, { useEffect, useState, useRef, useCallback } from "react";
 import { apiFetch, safeReadJson } from "../utils/api";
 import CaseAssessmentPanel from "./CaseAssessmentPanel";
+import SavedAssistantItems from "./SavedAssistantItems";
 import CaseItemsPanel from "./CaseItemsPanel";
 import CaseSaveStatus from "./CaseSaveStatus";
 import { browserSyncStorage, writeSelectedCaseId } from "../utils/caseWorkspace/syncClient";
@@ -855,6 +856,7 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
         </> : <>
           <LocalCaseDocuments matterId={matterId || null} />
           <WorkspaceLegalReviewPanel caseId={matterId} />
+          {matterId && <SavedAssistantItems matterId={matterId} />}
         </>}
         {matterId ? <div className="mb-6"><CaseAssessmentPanel matterId={matterId}
           browserBinder={import.meta.env.VITE_CASE_ASSESSMENT_BROWSER_ENABLED === "true"} /></div> : null}
