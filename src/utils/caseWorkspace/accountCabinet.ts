@@ -15,7 +15,6 @@
  * Only this account's own browser data is ever moved: the cabinet is stored under a key that includes the account's
  * Firebase uid, so another person's data on a shared computer is never read here.
  */
-import { stableHash } from './analysisToWorkspace';
 import { documentKeyFor, looksLikeRawFile, readSelectedCaseId, type SyncStorage } from './syncClient';
 
 type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
@@ -243,9 +242,4 @@ export function mergeLoaded<T extends CabinetFile>(current: T[], loaded: LoadedD
   const ids = new Set(current.map(f => f.id));
   const additions = loaded.map(l => l.file).filter(f => !ids.has(f.id));
   return additions.length ? [...current, ...(additions as T[])] : current;
-}
-
-/** A short fingerprint for logs and tests; never includes document content. */
-export function cabinetFingerprint(files: CabinetFile[]): string {
-  return stableHash(files.map(f => f.id).sort().join('|'));
 }
