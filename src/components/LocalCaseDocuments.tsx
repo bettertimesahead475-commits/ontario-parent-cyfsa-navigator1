@@ -66,9 +66,9 @@ export default function LocalCaseDocuments({ matterId, compact = false }: { matt
   }, [owner, caseId, compact]);
 
   return (
-    <section aria-label="Files saved in this browser" className="mb-4 rounded-xl border border-slate-200 bg-white p-4 text-sm space-y-3">
-      <h2 className="font-bold">{compact ? "Files saved in this browser" : "Parent Case Binder"}</h2>
-      <p className="text-slate-700">Analyzer uploads and finished reports are filed here automatically on this device. This library does not sync to Google Drive or another device. Download copies before clearing browser data.</p>
+    <section aria-label="Your saved case files" className="mb-4 rounded-xl border border-slate-200 bg-white p-4 text-sm space-y-3">
+      <h2 className="font-bold">{compact ? "Your saved case files" : "Parent Case Binder"}</h2>
+      <p className="text-slate-700">Analyzer uploads and finished reports are filed here automatically and saved privately to your account, so they appear wherever you sign in. They are not copied to Google Drive.</p>
       <p className="text-xs text-slate-600">Running an analysis still sends the document for processing. Saving or reopening it here does not run another analysis.</p>
       {!compact && records.length > 0 && (
         <div className="space-y-2">
@@ -83,7 +83,7 @@ export default function LocalCaseDocuments({ matterId, compact = false }: { matt
       {compact
         ? <a className="font-semibold underline" href="/case-workspace">Open Case Workspace</a>
         : records.length === 0
-          ? <p>No files saved in this browser for this case yet. <a className="font-semibold underline" href="/document-analyzer">Go to Document Analyzer</a>.</p>
+          ? <p>No files saved for this case yet. <a className="font-semibold underline" href="/document-analyzer">Go to Document Analyzer</a>.</p>
           : visibleRecords.length === 0
             ? <p role="status">No files match that filename.</p>
             : selectedRecord && (

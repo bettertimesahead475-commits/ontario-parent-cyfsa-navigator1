@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { handleDeleteDocument, handleDocumentFile, handleListDocuments, handleUploadDocument, pointDocumentKey, type ObjectStore } from '../functions/api/_case-documents';
+import { handleDeleteDocument, handleDocumentFile, handleDocumentText, handleListDocuments, handleUploadDocument, pointDocumentKey, type ObjectStore } from '../functions/api/_case-documents';
+import { readFileSync } from 'node:fs';
 import { documentKeyFor } from '../src/utils/caseWorkspace/syncClient';
 
 // Offline doubles: an in-memory private object store and a PostgREST subset for the case document table.
@@ -313,5 +314,68 @@ describe('case document storage (offline)', () => {
     expect(res.status).toBe(401);
     expect(s.store.put).not.toHaveBeenCalled();
     expect(db.fetcher).not.toHaveBeenCalled();
+  });
+});
+
+describe('documents follow the account to another device (offline)', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+  const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10, 0x4a, 0x46]);
+  const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.from([0, 0, 0, 0]), Buffer.from('WEBPVP8 ')]);
+  const HEIC = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from('ftypheic'), Buffer.alloc(8)]);
+
+  it('keeps photos of documents (PNG, JPEG, WebP, HEIC) and still checks their bytes', async () => {
+    for (const [mimeType, bytes] of [['image/png', PNG], ['image/jpeg', JPEG], ['image/webp', WEBP], ['image/heic', HEIC]] as const) {
+      const db = fakeDb(); const s = memoryStore();
+      expect((await upload(db, s, { filename: 'photo', mimeType, contentBase64: b64(bytes) })).status).toBe(201);
+    }
+    const db = fakeDb(); const s = memoryStore();
+    expect((await upload(db, s, { filename: 'fake.png', mimeType: 'image/png', contentBase64: b64(PDF) })).status).toBe(415);
+    expect(s.objects.size).toBe(0);
+  });
+
+  it('adds the text to a document first saved without it, so the analysed copy reaches other devices', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    await upload(db, s, { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF) });
+    expect(db.tables.navigator_case_documents[0].text_storage_path).toBeNull();
+    const again = await (await upload(db, s, { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: 'Page 1 text' })).json();
+    expect(again.duplicate).toBe(true);
+    expect(again.document.hasExtractedText).toBe(true);
+    expect(again.document.documentKey).toBe(documentKeyFor('Page 1 text'));
+    expect(s.objects.size).toBe(2);
+    // A third save with text changes nothing: the first text stays.
+    await upload(db, s, { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: 'Other text' });
+    expect(s.objects.size).toBe(2);
+    expect(db.tables.navigator_case_documents[0].point_key).toBe(documentKeyFor('Page 1 text'));
+  });
+
+  it('serves the extracted text to its owner only; another account and a missing id get the same not-found', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    await upload(db, s, { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: 'Page 1 text' });
+    const docId = db.tables.navigator_case_documents[0].id;
+    const owner = await handleDocumentText(json('GET'), env, MATTER, docId, { fetcher: db.fetcher, authenticate: verified('parentA'), store: s.store });
+    expect(owner.status).toBe(200);
+    expect(await owner.json()).toEqual({ text: 'Page 1 text' });
+    const other = await handleDocumentText(json('GET'), env, MATTER, docId, { fetcher: db.fetcher, authenticate: verified('parentB'), store: s.store });
+    expect(other.status).toBe(404);
+    const bogus = await handleDocumentText(json('GET'), env, MATTER, 'not-a-uuid', { fetcher: db.fetcher, authenticate: verified('parentA'), store: s.store });
+    expect(bogus.status).toBe(404);
+    const signedOut = await handleDocumentText(json('GET'), env, MATTER, docId, { fetcher: db.fetcher, authenticate: async () => ({ status: 'denied' as const }), store: s.store } as any);
+    expect(signedOut.status).toBe(401);
+  });
+
+  it('says plainly when a document has no text yet', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    await upload(db, s, { filename: 'a.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF) });
+    const docId = db.tables.navigator_case_documents[0].id;
+    const res = await handleDocumentText(json('GET'), env, MATTER, docId, { fetcher: db.fetcher, authenticate: verified('parentA'), store: s.store });
+    expect(res.status).toBe(404);
+    expect((await res.json()).code).toBe('TEXT_NOT_FOUND');
+  });
+
+  it("the case routes never use fetch's redirect: 'error', which Cloudflare Workers rejects before sending", () => {
+    for (const file of ['_parent-cases.ts', '_case-documents.ts', '_case-analysis-reports.ts']) {
+      const source = readFileSync(new URL(`../functions/api/${file}`, import.meta.url), 'utf8');
+      expect(source, file).not.toMatch(/redirect:\s*['"]error['"]/);
+    }
   });
 });

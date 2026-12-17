@@ -1,6 +1,7 @@
 /**
  * Default customer document path at desktop and phone sizes. The analyzer is mocked through the real harness.
- * Originals and reports are written to browser IndexedDB and no workspace files are sent to the mock server.
+ * Originals and reports are written to browser IndexedDB and saved privately to the signed-in account, so they
+ * follow the parent to other devices. Another account never sees them.
  */
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
@@ -12,7 +13,7 @@ const FILE = "synthetic-affidavit.txt";
 const TEXT_FINDING = "The affidavit says no warrant was produced to the respondent.";
 
 for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "phone", width: 390, height: 844 }]) {
-  test(`${viewport.name}: analyzer files a report locally; refresh reopens it and downloads the original`, async ({ page }) => {
+  test(`${viewport.name}: analyzer files a report in the binder and the account; refresh reopens it and downloads the original`, async ({ page }) => {
     backend.reset();
     backend.tables.navigator_case_documents = [];
     const privateWrites: string[] = [];
@@ -78,7 +79,7 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "
     })).toBe(analyzedCount);
 
     await page.goto("/case-workspace");
-    const docs = page.getByRole("region", { name: "Files saved in this browser" });
+    const docs = page.getByRole("region", { name: "Your saved case files" });
     const savedButtons = docs.getByRole("navigation", { name: "Saved documents" });
     const savedButton = (name: string) => savedButtons.getByRole("button", { name, exact: true });
     const selectedPanel = docs.getByRole("article");
@@ -121,11 +122,11 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "
     expect(readFileSync(await download.path(), "utf8")).toBe(TEXT);
     await page.evaluate(uid => localStorage.setItem("e2e_identity", JSON.stringify({ uid, email: "other.e2e@example.test" })), E2E_OTHER_UID);
     await page.reload();
-    await expect(docs.getByText("No files saved in this browser for this case yet.", { exact: false })).toBeVisible();
+    await expect(docs.getByText("No files saved for this case yet.", { exact: false })).toBeVisible();
     await expect(savedButtons.getByRole("button")).toHaveCount(0);
     await expect(selectedPanel).toHaveCount(0);
-    expect(privateWrites).toEqual([]);
-    expect(backend.tables.navigator_case_documents).toHaveLength(0);
+    expect(privateWrites.some(path => path.endsWith("/documents"))).toBe(true);
+    await expect.poll(() => backend.tables.navigator_case_documents.map((row: { filename: string }) => row.filename)).toContain(FILE);
     expect(backend.analyzeCalls).toBe(analyzedCount);
   });
 }

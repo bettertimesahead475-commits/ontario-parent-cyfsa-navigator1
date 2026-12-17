@@ -49,7 +49,7 @@ test("two Analyzer files reach the Binder and one cited Final Case Assessment, w
     });
   })).toBe(2);
   await page.goto("/case-workspace");
-  const binder = page.getByRole("region", { name: "Files saved in this browser" });
+  const binder = page.getByRole("region", { name: "Your saved case files" });
   const panel = page.getByRole("region", { name: "Case assessment" });
   const savedDocuments = binder.getByRole("navigation", { name: "Saved documents" });
   for (const filename of filenames) await expect(savedDocuments.getByRole("button", { name: filename, exact: true })).toBeVisible();
