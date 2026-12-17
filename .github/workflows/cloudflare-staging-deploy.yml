@@ -1,6 +1,11 @@
 name: Deploy Cloudflare staging (manual, gated)
 on:
   workflow_dispatch:
+    inputs:
+      reviewed_ai:
+        description: Build reviewed Legal Assistant controls for synthetic staging tests
+        type: boolean
+        default: false
 permissions:
   contents: read
   deployments: write
@@ -24,6 +29,9 @@ jobs:
       - name: Build frontend
         run: npx --no-install vite build && node scripts/prerender.mjs
         env:
+          VITE_LEGAL_CHAT_ENABLED: ${{ inputs.reviewed_ai && 'true' || '' }}
+          VITE_LEGAL_CHAT_REVIEWED_STARTER: ${{ inputs.reviewed_ai && 'true' || '' }}
+          VITE_REVIEWED_AI: ${{ inputs.reviewed_ai && 'true' || '' }}
           VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
           VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
           VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
