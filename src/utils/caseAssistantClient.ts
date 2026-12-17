@@ -47,6 +47,30 @@ export function deviceMaterialFrom(organizedFiles: unknown): DeviceMaterial {
   return { documents, findings, unreadable };
 }
 
+/**
+ * Leaves out of a case question every device file that this browser filed under a different case, with its findings.
+ * Files filed under no case, and files the Binder does not know, stay. With no case chosen nothing is left out.
+ */
+export function withoutOtherCases(
+  material: DeviceMaterial,
+  filed: ReadonlyArray<{ caseId: string | null; filename: string; extractedText: string }>,
+  caseId: string | null,
+): DeviceMaterial {
+  if (!caseId) return material;
+  const elsewhere = filed.filter((r) => r.caseId !== null && r.caseId !== caseId);
+  if (!elsewhere.length) return material;
+  const here = new Set(filed.filter((r) => r.caseId === null || r.caseId === caseId).map((r) => r.filename));
+  const otherKeys = new Set(elsewhere.filter((r) => r.extractedText.trim()).map((r) => documentKeyFor(r.extractedText)));
+  const otherNames = new Set(elsewhere.map((r) => r.filename).filter((name) => !here.has(name)));
+  const dropped = new Set(material.documents.filter((d) => otherKeys.has(d.key) || otherNames.has(d.name)).map((d) => d.key));
+  for (const key of otherKeys) dropped.add(key);
+  return {
+    documents: material.documents.filter((d) => !dropped.has(d.key)),
+    findings: material.findings.filter((f) => !(f.documentKey && dropped.has(f.documentKey)) && !(f.documentName && otherNames.has(f.documentName))),
+    unreadable: material.unreadable,
+  };
+}
+
 export interface AssistantAnswer {
   answer: string;
   sources: AssistantSource[];

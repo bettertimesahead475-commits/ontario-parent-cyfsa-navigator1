@@ -22,8 +22,11 @@ import {
   deviceMaterialFrom,
   saveSuggestionToCase,
   splitCitations,
+  withoutOtherCases,
   type DeviceMaterial,
 } from "../utils/caseAssistantClient";
+import { listAllBrowserWorkspaceDocuments } from "../utils/caseWorkspace/localWorkspace";
+import { currentQueueOwner } from "../utils/caseWorkspace/durableQueue";
 
 interface ChatMessage {
   id: string;
@@ -80,6 +83,18 @@ function readOrganizedFiles(): unknown {
     return raw ? JSON.parse(raw)?.organizedFiles : null;
   } catch {
     return null;
+  }
+}
+
+/** This device's files for a question about one case. If the Binder cannot be read, no device file is sent. */
+async function materialForCase(material: DeviceMaterial, caseId: string | null): Promise<DeviceMaterial> {
+  if (!caseId) return material;
+  const owner = currentQueueOwner();
+  if (!owner) return material;
+  try {
+    return withoutOtherCases(material, await listAllBrowserWorkspaceDocuments(owner), caseId);
+  } catch {
+    return { documents: [], findings: [], unreadable: material.unreadable };
   }
 }
 
@@ -211,8 +226,9 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
         query: queryText,
         history,
         caseId: askedCaseId,
-        // The server leaves out any device file that is already saved to a different case.
-        material,
+        // Files this browser filed under another case are left out here; the server also leaves out any device file
+        // that is saved to a different case on the server.
+        material: await materialForCase(material, askedCaseId),
       });
       appendTo(key, {
         id: `ai-${Date.now()}`,

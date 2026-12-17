@@ -4,11 +4,15 @@
  * is enclosed (it is not uploaded), and a later case note that changes the circumstances. A fourth fictional note goes
  * to a second case to check that nothing crosses between cases.
  *
+ * On this branch the files stay in the browser (the Parent Case Binder): nothing is uploaded to the server, the case
+ * review is sent the selected Binder files, and the original opens from the browser's own copy. The first four tests
+ * share one browser so the Binder carries over; the last uses a separate browser for a second account.
+ *
  * Only the external edges are replaced (see backend.ts): the stub sign-in, the in-memory database and file store, and
  * scripted model answers (e2e/casecore-script.ts). OCR is not run: the "scanned" letter is given as the text a scanner
  * would produce, curly quotes and ligature included. Synthetic documents only. No network, no paid call.
  */
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type BrowserContext, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { E2EBackend, E2E_OTHER_SESSION, E2E_OTHER_UID, E2E_SESSION, E2E_UID } from "./backend";
@@ -51,7 +55,28 @@ const matterId = (title: string) => {
   if (!m) throw new Error(`no case titled ${title}`);
   return String(m.id);
 };
-const docsIn = (title: string) => backend.tables.navigator_case_documents.filter(d => d.matter_id === matterId(title) && !d.deleted_at);
+const serverDocs = () => backend.tables.navigator_case_documents.filter(d => !d.deleted_at);
+
+/** Files the analyzer filed in this browser's Binder under the case, with a finished report. */
+function binderFilesIn(page: Page, title: string): Promise<string[]> {
+  return page.evaluate(async ([uid, caseId]) => {
+    // Opening a database that does not exist yet would create it without its store, so wait for the app to create it.
+    if (!(await indexedDB.databases()).some(db => db.name === "cyfsa-local-case-workspace")) return [];
+    return await new Promise<string[]>((resolve, reject) => {
+      const open = indexedDB.open("cyfsa-local-case-workspace", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const all = db.transaction("documents", "readonly").objectStore("documents").getAll();
+        all.onsuccess = () => {
+          resolve(all.result.filter(r => r.owner === uid && r.caseId === caseId && r.reports?.basic).map(r => String(r.filename)).sort());
+          db.close();
+        };
+        all.onerror = () => { reject(all.error); db.close(); };
+      };
+    });
+  }, [E2E_UID, matterId(title)] as const);
+}
 
 async function createCase(page: Page, title: string) {
   await page.goto("/case-workspace");
@@ -63,7 +88,7 @@ async function createCase(page: Page, title: string) {
 async function upload(page: Page, file: string, title: string) {
   await page.goto("/document-analyzer");
   await page.locator('input[type="file"][accept*=".txt"]').setInputFiles(path.join(FIXTURES, file));
-  await expect.poll(() => docsIn(title).some(d => d.filename === file), { timeout: 90_000 }).toBe(true);
+  await expect.poll(() => binderFilesIn(page, title), { timeout: 90_000 }).toContain(file);
 }
 
 function section(panel: Locator, heading: string): Locator {
@@ -85,33 +110,48 @@ async function ask(panel: Locator, question: string) {
 }
 
 test.describe.serial("FairFile case review and case chat in Navigator", () => {
-  test.beforeAll(() => {
+  let context: BrowserContext;
+  let page: Page;
+
+  test.beforeAll(async ({ browser }, testInfo) => {
     backend.reset();
     backend.caseReview = true;
     backend.assessmentScript = walkthroughAssessment;
     backend.assistantScript = walkthroughAssistantReply;
+    const { baseURL, viewport } = testInfo.project.use;
+    context = await browser.newContext({ baseURL, viewport });
+    page = await context.newPage();
+    await startTab(page);
   });
 
-  test("uploads the three fictional files to one case, and a fourth file to a second case", async ({ page }) => {
-    await startTab(page);
+  test.afterAll(async () => { await context?.close(); });
+
+  test("files the three fictional files to one case in this browser, and a fourth file to a second case", async () => {
     await createCase(page, CASE_A);
     for (const f of [AFFIDAVIT, LETTER, NOTE]) await upload(page, f, CASE_A);
-    expect(docsIn(CASE_A).map(d => d.filename).sort()).toEqual([LETTER, AFFIDAVIT, NOTE].sort());
+    expect(await binderFilesIn(page, CASE_A)).toEqual([LETTER, AFFIDAVIT, NOTE].sort());
 
     await createCase(page, CASE_B);
     await upload(page, OTHER_NOTE, CASE_B);
-    expect(docsIn(CASE_B).map(d => d.filename)).toEqual([OTHER_NOTE]);
-    expect(docsIn(CASE_A)).toHaveLength(3);
+    expect(await binderFilesIn(page, CASE_B)).toEqual([OTHER_NOTE]);
+    expect(await binderFilesIn(page, CASE_A)).toHaveLength(3);
+    // The files stay in the browser: none is uploaded to the server.
+    expect(serverDocs()).toEqual([]);
   });
 
-  test("analyses the three files together, checks every citation, and opens one back to its source", async ({ page }) => {
-    await startTab(page);
+  test("analyses the three files together, checks every citation, and opens one back to its source", async () => {
     await page.goto("/case-workspace");
     await caseSelect(page).selectOption({ label: CASE_A });
     const panel = page.getByRole("region", { name: "Case assessment" });
     await page.getByRole("button", { name: "Case assessment from your documents" }).click();
+    for (const f of [AFFIDAVIT, LETTER, NOTE]) await expect(panel.getByRole("checkbox", { name: f })).toBeChecked();
+    await expect(panel.getByRole("checkbox", { name: OTHER_NOTE })).toHaveCount(0);
     await page.getByRole("button", { name: "Generate assessment" }).click();
+    const posted = page.waitForRequest(r => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/assessment"));
     await page.getByRole("button", { name: "Confirm and use one credit" }).click();
+    const body = (await posted).postDataJSON() as { shareBrowserText?: boolean; browserDocuments?: Array<{ name: string }> };
+    expect(body.shareBrowserText).toBe(true);
+    expect((body.browserDocuments ?? []).map(d => d.name).sort()).toEqual([LETTER, AFFIDAVIT, NOTE].sort());
     await expect(panel.getByRole("button", { name: "Parent view", exact: true })).toBeVisible({ timeout: 60_000 });
     expect(backend.modelCalls).toBe(1);
     expect(backend.ledger.reserved).toHaveLength(1);
@@ -155,16 +195,19 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
     // The quotation cited to the wrong paragraph is corrected and says so.
     await expect(panel.locator('[data-check="relocated"]')).toContainText(`The quotation is in ${LETTER}, page 1, paragraph 6`);
 
-    // Open a citation back to its source paragraph, then the original file.
+    // Open a citation back to its source paragraph, then the original file from this browser's own copy.
     await section(panel, "Records that are missing").getByRole("button", { name: `Open source: ${LETTER}, page 1, paragraph 7` }).first().click();
     const cited = panel.getByRole("dialog", { name: "Cited source" });
     await expect(cited.getByTestId("cited-paragraph")).toHaveText("Our incident report dated February 20, 2026 is enclosed with this letter.");
-    const [file, original] = await Promise.all([
-      page.waitForResponse(r => /\/documents\/[^/]+\/file$/.test(new URL(r.url()).pathname)),
+    const serverFiles: string[] = [];
+    const watch = (r: { url(): string }) => { if (/\/documents\/[^/]+\/file$/.test(new URL(r.url()).pathname)) serverFiles.push(r.url()); };
+    page.on("request", watch);
+    const [original] = await Promise.all([
       page.context().waitForEvent("page"),
       cited.getByRole("button", { name: "Open original file" }).click(),
     ]);
-    expect(file.status()).toBe(200);
+    page.off("request", watch);
+    expect(serverFiles).toEqual([]);
     await original.waitForLoadState();
     await expect(original.locator("body")).toContainText("Our incident report dated February 20, 2026 is enclosed with this letter.");
     await original.close();
@@ -175,8 +218,7 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
     await expect(section(panel, "Unverified points (held back: citation could not be checked)")).toContainText("struck Sam with a belt");
   });
 
-  test("answers across all three files, takes a follow-up and a process question, and keeps the chat after reload", async ({ page }) => {
-    await startTab(page);
+  test("answers across all three files, takes a follow-up and a process question, and keeps the chat after reload", async () => {
     await page.goto("/case-workspace");
     await caseSelect(page).selectOption({ label: CASE_A });
     const panel = await openAssistant(page);
@@ -217,8 +259,7 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
     await expect(again.getByText(/first court appearance/)).toBeVisible();
   });
 
-  test("an answer still pending when the parent switches cases stays in its own case", async ({ page }) => {
-    await startTab(page);
+  test("an answer still pending when the parent switches cases stays in its own case", async () => {
     await page.goto("/case-workspace");
     await caseSelect(page).selectOption({ label: CASE_A });
     const panel = await openAssistant(page);
@@ -226,7 +267,7 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
 
     const drinking = /family friend's report about drinking/;
     const QUESTION = "What does the affidavit say about drinking alcohol?";
-    // Each browser test starts a fresh tab, so Case A's conversation starts empty here.
+    // Case A's conversation already holds the previous test's questions, so count what is there first.
     const answersBefore = await panel.getByText(drinking).count();
     const release = backend.holdAssistant();
     await ask(panel, QUESTION);
@@ -237,7 +278,7 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
     await page.waitForTimeout(1500);
     await expect(panel.getByText(drinking)).toHaveCount(0);
 
-    // Case B's own question reads only Case B's file, even when files from Case A were analysed on this device.
+    // Case B's own question reads only Case B's file, though this browser analysed Case A's files too.
     const sent = page.waitForRequest(r => new URL(r.url()).pathname === "/api/case-assistant");
     await ask(panel, "What does my case note say?");
     const deviceFiles = ((await sent).postDataJSON()?.documents ?? []).map((d: { name: string }) => d.name);

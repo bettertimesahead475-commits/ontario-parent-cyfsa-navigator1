@@ -219,6 +219,26 @@ function CaseAssessment({ matterId, browserBinder, owner }: { matterId: string; 
   /** Opens the stored original of a cited document, through the signed-in owner's own access. */
   async function openOriginal(source: SourceEntry) {
     setFileError("");
+    if (browserBinder) {
+      // Binder files stay in this browser: open the copy filed under this case, never a server copy.
+      const record = records.find(r => r.caseId === matterId && r.filename === source.document && r.originalContent);
+      if (!record?.originalContent || owner !== getOwner()) {
+        setFileError("The original file is not saved in this browser. The cited paragraph is shown above.");
+        return;
+      }
+      try {
+        const bytes = record.mimeType === "text/plain"
+          ? record.originalContent
+          : Uint8Array.from(atob(record.originalContent), c => c.charCodeAt(0));
+        const type = record.mimeType === "text/plain" ? "text/plain;charset=utf-8" : record.mimeType || "application/octet-stream";
+        const url = URL.createObjectURL(new Blob([bytes], { type }));
+        window.open(url, "_blank", "noopener");
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } catch {
+        setFileError("The original file could not be opened. The cited paragraph is shown above.");
+      }
+      return;
+    }
     try {
       const res = await apiFetch(`/api/workspace/cases/${encodeURIComponent(matterId)}/documents/${encodeURIComponent(source.documentId)}/file`, { method: "GET" });
       if (!res.ok) throw new Error();
