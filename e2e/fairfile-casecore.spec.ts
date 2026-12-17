@@ -85,6 +85,14 @@ async function createCase(page: Page, title: string) {
   await expect(caseSelect(page).locator("option:checked")).toHaveText(title, { timeout: 30_000 });
 }
 
+/** Opens the case workspace on a case once sign-in has finished and the case's Binder files are listed. */
+async function showCase(page: Page, title: string, files: string[]) {
+  await page.goto("/case-workspace");
+  await caseSelect(page).selectOption({ label: title });
+  const saved = page.getByRole("region", { name: "Files saved in this browser" }).getByRole("navigation", { name: "Saved documents" });
+  for (const f of files) await expect(saved.getByRole("button", { name: f, exact: true })).toBeVisible({ timeout: 30_000 });
+}
+
 async function upload(page: Page, file: string, title: string) {
   await page.goto("/document-analyzer");
   await page.locator('input[type="file"][accept*=".txt"]').setInputFiles(path.join(FIXTURES, file));
@@ -142,8 +150,7 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
   });
 
   test("analyses the three files together, checks every citation, and opens one back to its source", async () => {
-    await page.goto("/case-workspace");
-    await caseSelect(page).selectOption({ label: CASE_A });
+    await showCase(page, CASE_A, [AFFIDAVIT, LETTER, NOTE]);
     const panel = page.getByRole("region", { name: "Case assessment" });
     await page.getByRole("button", { name: "Case assessment from your documents" }).click();
     for (const f of [AFFIDAVIT, LETTER, NOTE]) await expect(panel.getByRole("checkbox", { name: f })).toBeChecked();
@@ -221,8 +228,7 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
   });
 
   test("answers across all three files, takes a follow-up and a process question, and keeps the chat after reload", async () => {
-    await page.goto("/case-workspace");
-    await caseSelect(page).selectOption({ label: CASE_A });
+    await showCase(page, CASE_A, [AFFIDAVIT, LETTER, NOTE]);
     const panel = await openAssistant(page);
     await expect(panel.getByLabel("Case")).toHaveValue(matterId(CASE_A), { timeout: 30_000 });
     const credits = { ...backend.ledger, model: backend.modelCalls };
@@ -262,8 +268,7 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
   });
 
   test("an answer still pending when the parent switches cases stays in its own case", async () => {
-    await page.goto("/case-workspace");
-    await caseSelect(page).selectOption({ label: CASE_A });
+    await showCase(page, CASE_A, [AFFIDAVIT, LETTER, NOTE]);
     const panel = await openAssistant(page);
     await expect(panel.getByLabel("Case")).toHaveValue(matterId(CASE_A), { timeout: 30_000 });
 
