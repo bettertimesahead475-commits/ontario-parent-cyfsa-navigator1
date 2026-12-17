@@ -120,11 +120,22 @@ describe('RequireAuth account gate', () => {
     await act(async () => { finish(); });
   });
 
+  it('uses the Google popup on staging without requiring a separate password', async () => {
+    mocks.projectId = 'cyfsa-navigator-e2e-20261108';
+    mocks.signInMinimal.mockResolvedValueOnce(null);
+    renderGate();
+    emit(null);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Sign in with Google' })); });
+    expect(mocks.signInMinimal).toHaveBeenCalledTimes(1);
+    expect(mocks.signInWithEmailAndPassword).not.toHaveBeenCalled();
+  });
+
   it('offers the email/password form only on the isolated staging test project', async () => {
     mocks.projectId = 'cyfsa-navigator-e2e-20261108';
     mocks.signInWithEmailAndPassword.mockResolvedValueOnce({ user: { uid: 'staging-uid' } });
     renderGate();
     emit(null);
+    fireEvent.click(screen.getByText('Use a staging test account instead'));
     const email = screen.getByLabelText('Email') as HTMLInputElement;
     const password = screen.getByLabelText('Password') as HTMLInputElement;
     fireEvent.change(email, { target: { value: 'qa.synthetic.parent@example.com' } });
