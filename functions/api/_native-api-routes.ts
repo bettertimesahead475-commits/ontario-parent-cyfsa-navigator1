@@ -19,6 +19,7 @@ export const NATIVE_API_ROUTES: Record<string, readonly string[]> = {
   '/api/analyze': ['POST'],
   '/api/isolated-staging/jobs': ['POST'],
   '/api/analyzer-usage': ['GET'],
+  '/api/case-assistant': ['POST'],
   '/api/case-timeline': ['POST'],
   '/api/claim-purchase': ['POST'],
   '/api/analytics-event': ['POST'],

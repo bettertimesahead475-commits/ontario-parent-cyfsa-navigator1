@@ -37,6 +37,8 @@ export interface CaseItem {
   location: { page: number | null; paragraph: number | null };
   suggestedAction: string | null;
   analysisMode: "basic" | "deep";
+  /** "assistant-chat" for entries the parent saved from the Case Assistant. */
+  analysisId?: string;
   conflictOf: string | null;
   parentNote: string | null;
   documentId?: string | null;
@@ -202,7 +204,9 @@ export default function CaseItemsPanel({ matterId }: { matterId: string }) {
                   <p className="mt-2 text-[11px] text-slate-500">
                     {item.verification === "VERBATIM_IN_DOCUMENT"
                       ? "The exact words appear in the document."
-                      : "This is the analyzer's summary. Check it against the document."}
+                      : item.analysisId === "assistant-chat"
+                        ? "You saved this from the Case Assistant. Check it against the document."
+                        : "This is the analyzer's summary. Check it against the document."}
                     {item.conflictOf && " A later review worded this point differently. Both versions are kept."}
                   </p>
                   {item.suggestedAction && <p className="mt-1 text-xs text-slate-700">Next step: {item.suggestedAction}</p>}
