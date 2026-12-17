@@ -13,7 +13,8 @@ const CHAR_MAP: Record<string, string> = {
 };
 const INVISIBLE = /\u00ad|\u200b|\u200c|\u200d|\u2060|\ufeff/g;
 const LINEBREAK_HYPHEN = /([\p{L}\p{N}_])-[ \t]*\n\s*(?=[a-z])/gu;
-const SPACED_DASH = /\s*-{2,}\s*|\s+-\s+/g;
+// Spaces around the dash are left to the whitespace collapse below, which keeps this linear.
+const SPACED_DASH = /-{2,}|\s-\s/g;
 
 /** Undoes extraction artifacts; letters, case and other punctuation are kept. */
 export function clean(s: string | null | undefined): string {
