@@ -14,7 +14,7 @@ describe('QA scripted model gate', () => {
   it('answers from the script on the QA host and its preview subdomains', async () => {
     for (const url of ['https://cyfsa-navigator-staging.pages.dev/api/case-assistant', 'https://fairfile.cyfsa-navigator-staging.pages.dev/api/case-assistant']) {
       const generate = qaScriptedGenerate(QA, req(url), 'assistant');
-      const out = await generate!({ messages: [{ role: 'user', content: [{ type: 'text', text: assistantPrompt }] }] } as any);
+      const out = await generate!({ messages: [{ role: 'user', content: [{ type: 'text', text: assistantPrompt }] }] } as any, undefined as any);
       expect(out.model).toBe('qa-scripted');
       expect(out.text).toContain('[S1]');
     }
@@ -32,7 +32,7 @@ describe('QA scripted model gate', () => {
     for (const [env, url] of cases) {
       const generate = qaScriptedGenerate(env, req(url), 'assistant');
       expect(generate).not.toBeNull();
-      await expect(generate!({ messages: [{ role: 'user', content: assistantPrompt }] } as any)).rejects.toThrow(/isolated QA site/);
+      await expect(generate!({ messages: [{ role: 'user', content: assistantPrompt }] } as any, undefined as any)).rejects.toThrow(/isolated QA site/);
     }
   });
 
