@@ -1,0 +1,20 @@
+SYNTHETIC FIXTURE. Text as read from a scanned page (OCR is mocked here), so it keeps a scanner's curly quotes and ligatures. Every person, agency and date is invented.
+
+[Page 1]
+HILLCREST DAYCARE
+
+February 21, 2026
+
+To: Riverbend Children’s Aid Society
+
+Re: Sam Avery
+
+On February 20, 2026, our staff noticed a bruise on Sam’s right forearm during morning drop-off.
+
+Sam told the teacher that he fell at the park on the weekend.
+
+Our incident report dated February 20, 2026 is enclosed with this letter.
+
+Please contact the director if you need anything further.
+
+Signed for the ofﬁce: Dana Whitfield, Director

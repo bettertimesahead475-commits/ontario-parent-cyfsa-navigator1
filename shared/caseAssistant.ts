@@ -11,6 +11,7 @@
  * Nothing here decides what is saved. A proposal reaches the case workspace only after the parent presses
  * Save, and the save route checks it again on the server.
  */
+import { isBroad as isBroadQuestion, queryFor } from './casecore/questions';
 import { containsQuoteOnWordBoundaries } from './quoteVerification';
 import { splitPageText } from '../src/utils/caseWorkspace/pageText';
 
@@ -307,9 +308,13 @@ export function buildAssistantContext(input: {
   const documents = input.documents.filter((d) => d.text && d.text.trim() && !looksLikeUnreadableText(d.text));
   const findings = input.findings;
 
-  const queryTokens = tokenize(input.query);
-  const previous = [...(input.history || [])].reverse().find((h) => h.role === 'user');
-  const followTokens = previous ? tokenize(previous.content) : [];
+  // A broad question ("What exactly is CAS alleging?") is searched with its topic's vocabulary, and a short follow-up
+  // with the last two things the parent asked (casecore questions, from FairFile).
+  const previousTurns = (input.history || []).filter((h) => h.role === 'user').map((h) => h.content);
+  const broad = isBroadQuestion(input.query);
+  const queryTokens = tokenize(queryFor(input.query, previousTurns));
+  const previous = previousTurns[previousTurns.length - 1];
+  const followTokens = previous ? tokenize(previous) : [];
 
   const score = (units: string[][]) => {
     const main = bm25Scores(queryTokens, units);
@@ -333,6 +338,20 @@ export function buildAssistantContext(input: {
     return true;
   });
   let chosenPassages = rankedPassages.slice(0, maxPassages).map((x) => x.p);
+  if (broad && chosenPassages.length > 0) {
+    // A question about the whole case is answered across every document: each one keeps its best passage.
+    const covered = new Set(chosenPassages.map((p) => p.documentKey));
+    const missing: Passage[] = [];
+    for (const d of documents) {
+      if (covered.has(d.key)) continue;
+      const best = rankedPassages.find((x) => x.p.documentKey === d.key)?.p ?? passages.find((p) => p.documentKey === d.key);
+      if (best) missing.push(best);
+    }
+    if (missing.length) {
+      const keep = Math.max(0, maxPassages - missing.length);
+      chosenPassages = [...chosenPassages.slice(0, keep), ...missing].slice(0, Math.max(maxPassages, missing.length));
+    }
+  }
   if (chosenPassages.length === 0 && passages.length > 0) {
     // General question: the opening passage of each document, in order.
     const firsts = new Map<string, Passage>();
