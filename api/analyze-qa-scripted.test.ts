@@ -37,6 +37,18 @@ describe('analyze on the isolated QA site', () => {
     }
   });
 
+  it('needs no model key on the QA site, and still refuses without one elsewhere', async () => {
+    const noKey = { ...QA_ENV, ANTHROPIC_API_KEY: '' } as AnalyzerEnv;
+    const ok = await handleAnalyzeRequest(post('https://fairfile-casecore.cyfsa-navigator-staging.pages.dev'), noKey, deps());
+    expect(ok.status).toBe(200);
+    const d = deps();
+    const off = await handleAnalyzeRequest(post('https://cyfsanavigator.com'), noKey, d);
+    expect(off.status).toBe(503);
+    expect(d.generate).not.toHaveBeenCalled();
+    const withoutFlag = await handleAnalyzeRequest(post('https://cyfsa-navigator-staging.pages.dev'), { ...noKey, QA_SCRIPTED_MODEL: undefined } as AnalyzerEnv, deps());
+    expect(await withoutFlag.json()).toMatchObject({ code: 'CONFIGURATION_ERROR' });
+  });
+
   it('fails closed with the flag on anywhere else', async () => {
     const cases: Array<[AnalyzerEnv, string]> = [
       [QA_ENV, 'https://cyfsanavigator.com'],

@@ -313,8 +313,9 @@ export async function handleAnalyzeRequest(
     );
   }
 
-  // Verify core platform configuration
-  if (!env.FIREBASE_PROJECT_ID || !env.ANTHROPIC_API_KEY) {
+  // Verify core platform configuration. A QA site with scripted reports needs no model key: the scripted gate below
+  // either answers from the script or refuses, before any model call.
+  if (!env.FIREBASE_PROJECT_ID || (!env.ANTHROPIC_API_KEY && env.QA_SCRIPTED_MODEL !== 'true')) {
     return Response.json(
       { error: 'Analyzer service configuration is incomplete.', code: 'CONFIGURATION_ERROR', analyzerReady: false },
       { status: 503, headers: DEFAULT_HEADERS }
