@@ -1,0 +1,62 @@
+name: FairFile walkthrough on isolated QA (check only)
+# Read-only. Reads the isolated QA Pages project's settings with the cloudflare-staging key and prints names and
+# non-secret identifiers only, so we can confirm the QA site is separate from production before anything deploys.
+on:
+  push:
+    branches: [qa/fairfile-casecore]
+permissions:
+  contents: read
+concurrency:
+  group: cyfsa-cloudflare-staging
+  cancel-in-progress: false
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    environment: cloudflare-staging
+    timeout-minutes: 10
+    steps:
+      - name: Read QA project settings and the key's reach (no changes)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: '6dea4d69ac820b3b1736b302971190df'
+        run: |
+          node --input-type=module <<'JS'
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          if (!token) { console.log('NO_TOKEN'); process.exit(1); }
+          const base = 'https://api.cloudflare.com/client/v4';
+          const acct = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const get = async p => { const r = await fetch(base + p, { headers: { Authorization: 'Bearer ' + token } }); let j = null; try { j = await r.json(); } catch {} return { status: r.status, j }; };
+          const verify = await get('/user/tokens/verify');
+          console.log('token verify:', verify.status, verify.j?.result?.status ?? '', 'expires:', verify.j?.result?.expires_on ?? 'none');
+          const id = verify.j?.result?.id;
+          if (id) { const t = await get('/user/tokens/' + id); console.log('token details readable:', t.status);
+            if (t.status === 200) for (const p of t.j?.result?.policies ?? []) console.log('policy', p.effect, JSON.stringify(Object.keys(p.resources ?? {})), (p.permission_groups ?? []).map(g => g.name).join(', ')); }
+          const list = await get(`/accounts/${acct}/pages/projects`);
+          console.log('pages projects readable:', list.status, (list.j?.result ?? []).map(p => p.name).join(', '));
+          const prod = await get(`/accounts/${acct}/pages/projects/cyfsa-navigator-git-staging`);
+          console.log('live project readable with this key:', prod.status);
+          for (const [label, path] of [['workers scripts', `/accounts/${acct}/workers/scripts`], ['queues', `/accounts/${acct}/queues`], ['r2', `/accounts/${acct}/r2/buckets`], ['kv', `/accounts/${acct}/storage/kv/namespaces`]]) {
+            const r = await get(path); console.log(label + ' readable:', r.status);
+          }
+          const qa = await get(`/accounts/${acct}/pages/projects/cyfsa-navigator-staging`);
+          if (qa.status !== 200) { console.log('QA project not readable', qa.status); process.exit(1); }
+          const p = qa.j.result;
+          console.log('QA domains:', (p.domains ?? []).join(', '));
+          console.log('QA production branch:', p.production_branch);
+          const host = v => { try { return new URL(v).hostname; } catch { return '(not a URL)'; } };
+          const SHOW = new Set(['FIREBASE_PROJECT_ID','APP_ENVIRONMENT','CASECORE_CASE_REVIEW','QA_SCRIPTED_MODEL','ANALYZER_ENABLED','ANALYZER_PROVIDER','CASE_ASSISTANT_ENABLED','LEGAL_CHAT_ENABLED','VITE_CASE_ASSESSMENT_BROWSER_ENABLED','ALLOWED_ORIGINS','CASE_ASSESSMENT_BROWSER_ENABLED']);
+          for (const env of ['production', 'preview']) {
+            const c = p.deployment_configs?.[env] ?? {};
+            console.log(`--- ${env} ---`);
+            for (const [k, v] of Object.entries(c.env_vars ?? {}).sort()) {
+              let shown = v?.type === 'secret_text' ? '(secret)' : (/URL$/.test(k) ? 'host=' + host(v?.value) : SHOW.has(k) ? String(v?.value) : '(set)');
+              console.log(`var ${k}: ${shown}`);
+            }
+            for (const kind of ['queue_producers','kv_namespaces','r2_buckets','d1_databases','services','durable_object_namespaces','hyperdrive_bindings','analytics_engine_datasets']) {
+              for (const [k, v] of Object.entries(c[kind] ?? {})) console.log(`${kind} ${k}: ${v?.name ?? v?.id ?? v?.namespace_id ?? v?.service ?? JSON.stringify(v)}`);
+            }
+            console.log('compat date:', c.compatibility_date, 'flags:', (c.compatibility_flags ?? []).join(','));
+          }
+          const deps = await get(`/accounts/${acct}/pages/projects/cyfsa-navigator-staging/deployments?per_page=5`);
+          for (const d of deps.j?.result ?? []) console.log('recent deploy:', d.environment, d.deployment_trigger?.metadata?.branch, d.created_on, d.latest_stage?.status);
+          JS
