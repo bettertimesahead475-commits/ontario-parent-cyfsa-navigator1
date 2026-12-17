@@ -11,7 +11,7 @@ const CHAR_MAP: Record<string, string> = {
   '\u2032': "'", '\u00a0': ' ', '\u202f': ' ', '\u2007': ' ', '\u2009': ' ', '\u2010': '-', '\u2011': '-', '\u2012': '-',
   '\u2013': '-', '\u2014': '-', '\u2015': '-', '\u2212': '-', '\u2026': '...',
 };
-const INVISIBLE = /[\u00ad\u200b\u200c\u200d\u2060\ufeff]/g;
+const INVISIBLE = /\u00ad|\u200b|\u200c|\u200d|\u2060|\ufeff/g;
 const LINEBREAK_HYPHEN = /([\p{L}\p{N}_])-[ \t]*\n\s*(?=[a-z])/gu;
 const SPACED_DASH = /\s*-{2,}\s*|\s+-\s+/g;
 
