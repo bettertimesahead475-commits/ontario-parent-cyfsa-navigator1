@@ -58,7 +58,7 @@ jobs:
           fi
 
       # The workflow file comes from main. The code under test is the pinned commit only.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.APPROVED_COMMIT_SHA }}
           persist-credentials: false
