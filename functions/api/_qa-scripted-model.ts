@@ -12,6 +12,7 @@
  */
 import type { GenerateFn } from '../../api/services/analyzerSections';
 import { walkthroughAssessment, walkthroughAssistantReply } from '../../shared/qaWalkthroughScript';
+import { mockedAnalysisFor } from '../../shared/qaAnalyzerScript';
 
 export const QA_FIREBASE_PROJECT = 'cyfsa-navigator-e2e-20261108';
 export const QA_HOST = 'cyfsa-navigator-staging.pages.dev';
@@ -36,10 +37,31 @@ const textOf = (m: Message | undefined) =>
  * Returns the scripted generate function when the flag is on and the site is the isolated QA site, a refusing one when
  * the flag is on anywhere else, and null when the flag is off (use the real model).
  */
+function scriptedAllowed(env: QaScriptedEnv, request: Request): boolean {
+  return isQaHost(request.url) && env.FIREBASE_PROJECT_ID === QA_FIREBASE_PROJECT && env.APP_ENVIRONMENT !== 'production';
+}
+
+/**
+ * The Analyzer (/api/analyze) under the same rules. Called after sign-in is verified and before any credit, queue or
+ * model call: with the flag off it returns null (the real Analyzer runs); on the isolated QA site it returns the
+ * scripted report; anywhere else it refuses, so a misconfigured site neither reaches the paid model nor serves fake
+ * reports. Nothing is charged or saved on the server either way.
+ */
+export function qaScriptedAnalysis(env: QaScriptedEnv, request: Request, documentText: string, mode: 'fast' | 'full'): Response | null {
+  if (env.QA_SCRIPTED_MODEL !== 'true') return null;
+  const headers = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  if (!scriptedAllowed(env, request)) {
+    console.error('[QA_SCRIPTED_MODEL_REFUSED]', JSON.stringify({ kind: 'analysis' }));
+    return new Response(JSON.stringify({
+      error: 'The analysis service is not available on this site. Nothing was charged.', code: 'QA_SCRIPTED_MODEL_REFUSED', retryable: false,
+    }), { status: 503, headers });
+  }
+  return new Response(JSON.stringify(mockedAnalysisFor(documentText, mode, QA_SCRIPTED_MODEL_NAME)), { status: 200, headers });
+}
+
 export function qaScriptedGenerate(env: QaScriptedEnv, request: Request, kind: 'assessment' | 'assistant'): GenerateFn | null {
   if (env.QA_SCRIPTED_MODEL !== 'true') return null;
-  const allowed = isQaHost(request.url) && env.FIREBASE_PROJECT_ID === QA_FIREBASE_PROJECT && env.APP_ENVIRONMENT !== 'production';
-  if (!allowed) {
+  if (!scriptedAllowed(env, request)) {
     return async () => {
       console.error('[QA_SCRIPTED_MODEL_REFUSED]', JSON.stringify({ kind }));
       throw new Error('Scripted answers are only available on the isolated QA site.');
