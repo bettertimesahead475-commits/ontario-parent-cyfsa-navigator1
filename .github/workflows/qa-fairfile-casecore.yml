@@ -1,6 +1,7 @@
-name: FairFile walkthrough on isolated QA (check only)
-# Read-only. Reads the isolated QA Pages project's settings with the cloudflare-staging key and prints names and
-# non-secret identifiers only, so we can confirm the QA site is separate from production before anything deploys.
+name: FairFile walkthrough on an isolated QA preview
+# Uploads this branch (PR #308 + #310) as a PREVIEW of the isolated QA Pages project, never its production site and
+# never the live project. QA previews hold no model key; the walkthrough uses scripted answers (QA_SCRIPTED_MODEL).
+# Every setting and the one fictional test account added for the run are removed afterwards, pass or fail.
 on:
   push:
     branches: [qa/fairfile-casecore]
@@ -9,61 +10,180 @@ permissions:
 concurrency:
   group: cyfsa-cloudflare-staging
   cancel-in-progress: false
+env:
+  CLOUDFLARE_ACCOUNT_ID: '6dea4d69ac820b3b1736b302971190df'
+  QA_PROJECT: cyfsa-navigator-staging
+  QA_PREVIEW_BRANCH: fairfile-casecore
+  QA_FIREBASE_PROJECT: cyfsa-navigator-e2e-20261108
+  QA_SUPABASE_URL: https://ebdnxzcvcyogjaiqydkt.supabase.co
+  QA_LEGAL_KB_DB: 56544c9b-196e-4d7c-9243-35a7b1cb6a48
 jobs:
-  check:
+  walkthrough:
     runs-on: ubuntu-24.04
     environment: cloudflare-staging
-    timeout-minutes: 10
+    timeout-minutes: 40
     steps:
-      - name: Read QA project settings and the key's reach (no changes)
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Verify the QA project, its preview settings and the QA database key before any change
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: '6dea4d69ac820b3b1736b302971190df'
+          QA_SERVICE_KEY: ${{ secrets.QA_SUPABASE_SERVICE_ROLE_KEY }}
         run: |
           node --input-type=module <<'JS'
-          const token = process.env.CLOUDFLARE_API_TOKEN;
-          if (!token) { console.log('NO_TOKEN'); process.exit(1); }
-          const base = 'https://api.cloudflare.com/client/v4';
-          const acct = process.env.CLOUDFLARE_ACCOUNT_ID;
-          const get = async p => { const r = await fetch(base + p, { headers: { Authorization: 'Bearer ' + token } }); let j = null; try { j = await r.json(); } catch {} return { status: r.status, j }; };
-          const verify = await get('/user/tokens/verify');
-          console.log('token verify:', verify.status, verify.j?.result?.status ?? '', 'expires:', verify.j?.result?.expires_on ?? 'none');
-          const id = verify.j?.result?.id;
-          if (id) { const t = await get('/user/tokens/' + id); console.log('token details readable:', t.status);
-            if (t.status === 200) for (const p of t.j?.result?.policies ?? []) console.log('policy', p.effect, JSON.stringify(Object.keys(p.resources ?? {})), (p.permission_groups ?? []).map(g => g.name).join(', ')); }
-          const list = await get(`/accounts/${acct}/pages/projects`);
-          console.log('pages projects readable:', list.status, (list.j?.result ?? []).map(p => p.name).join(', '));
-          const prod = await get(`/accounts/${acct}/pages/projects/cyfsa-navigator-git-staging`);
-          console.log('live project readable with this key:', prod.status);
-          for (const [label, path] of [['workers scripts', `/accounts/${acct}/workers/scripts`], ['queues', `/accounts/${acct}/queues`], ['r2', `/accounts/${acct}/r2/buckets`], ['kv', `/accounts/${acct}/storage/kv/namespaces`]]) {
-            const r = await get(path); console.log(label + ' readable:', r.status);
-          }
-          // Compare the live project's binding ids with QA's (identifiers and hostnames only, no secret values).
-          if (prod.status === 200) for (const env of ['production', 'preview']) {
-            const c = prod.j.result.deployment_configs?.[env] ?? {};
-            const hostOf = v => { try { return new URL(v).hostname; } catch { return '(not a URL)'; } };
-            for (const [k, v] of Object.entries(c.env_vars ?? {})) if (/URL$|FIREBASE_PROJECT_ID|APP_ENVIRONMENT/.test(k) && v?.type !== 'secret_text') console.log(`LIVE ${env} var ${k}: ${/URL$/.test(k) ? 'host=' + hostOf(v.value) : v.value}`);
-            for (const kind of ['queue_producers','kv_namespaces','r2_buckets','d1_databases','services']) for (const [k, v] of Object.entries(c[kind] ?? {})) console.log(`LIVE ${env} ${kind} ${k}: ${v?.name ?? v?.id ?? v?.namespace_id ?? v?.service ?? JSON.stringify(v)}`);
-          }
-          const qa = await get(`/accounts/${acct}/pages/projects/cyfsa-navigator-staging`);
-          if (qa.status !== 200) { console.log('QA project not readable', qa.status); process.exit(1); }
-          const p = qa.j.result;
-          console.log('QA domains:', (p.domains ?? []).join(', '));
-          console.log('QA production branch:', p.production_branch);
-          const host = v => { try { return new URL(v).hostname; } catch { return '(not a URL)'; } };
-          const SHOW = new Set(['FIREBASE_PROJECT_ID','APP_ENVIRONMENT','CASECORE_CASE_REVIEW','QA_SCRIPTED_MODEL','ANALYZER_ENABLED','ANALYZER_PROVIDER','CASE_ASSISTANT_ENABLED','LEGAL_CHAT_ENABLED','VITE_CASE_ASSESSMENT_BROWSER_ENABLED','ALLOWED_ORIGINS','CASE_ASSESSMENT_BROWSER_ENABLED']);
-          for (const env of ['production', 'preview']) {
-            const c = p.deployment_configs?.[env] ?? {};
-            console.log(`--- ${env} ---`);
-            for (const [k, v] of Object.entries(c.env_vars ?? {}).sort()) {
-              let shown = v?.type === 'secret_text' ? '(secret)' : (/URL$/.test(k) ? 'host=' + host(v?.value) : SHOW.has(k) ? String(v?.value) : '(set)');
-              console.log(`var ${k}: ${shown}`);
-            }
-            for (const kind of ['queue_producers','kv_namespaces','r2_buckets','d1_databases','services','durable_object_namespaces','hyperdrive_bindings','analytics_engine_datasets']) {
-              for (const [k, v] of Object.entries(c[kind] ?? {})) console.log(`${kind} ${k}: ${v?.name ?? v?.id ?? v?.namespace_id ?? v?.service ?? JSON.stringify(v)}`);
-            }
-            console.log('compat date:', c.compatibility_date, 'flags:', (c.compatibility_flags ?? []).join(','));
-          }
-          const deps = await get(`/accounts/${acct}/pages/projects/cyfsa-navigator-staging/deployments?per_page=5`);
-          for (const d of deps.j?.result ?? []) console.log('recent deploy:', d.environment, d.deployment_trigger?.metadata?.branch, d.created_on, d.latest_stage?.status);
+          const fail = m => { console.error('STOP: ' + m); process.exit(1); };
+          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: acct, QA_PROJECT, QA_FIREBASE_PROJECT, QA_SUPABASE_URL, QA_SERVICE_KEY } = process.env;
+          if (!token || !QA_SERVICE_KEY) fail('a required secret is missing');
+          const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/pages/projects/${QA_PROJECT}`, { headers: { Authorization: 'Bearer ' + token } });
+          if (!r.ok) fail('QA project not readable');
+          const p = (await r.json()).result;
+          const prod = p.deployment_configs?.production ?? {}, prev = p.deployment_configs?.preview ?? {};
+          const host = v => { try { return new URL(v).hostname; } catch { return ''; } };
+          if (p.name !== QA_PROJECT) fail('wrong project');
+          if (JSON.stringify(p.domains) !== JSON.stringify(['cyfsa-navigator-staging.pages.dev'])) fail('QA domains changed');
+          if (p.production_branch !== 'migration/cloudflare-staging-20261029') fail('QA production branch changed');
+          if (prod.env_vars?.FIREBASE_PROJECT_ID?.value !== QA_FIREBASE_PROJECT || prev.env_vars?.FIREBASE_PROJECT_ID?.value !== QA_FIREBASE_PROJECT) fail('QA Firebase project changed');
+          if (host(prod.env_vars?.STAGING_SUPABASE_URL?.value) !== host(QA_SUPABASE_URL)) fail('QA database changed');
+          if (prod.d1_databases?.LEGAL_KB_DB?.id !== process.env.QA_LEGAL_KB_DB) fail('QA law library changed');
+          const modelKeys = Object.keys(prev.env_vars ?? {}).filter(k => /ANTHROPIC|GEMINI|OPENAI|_API_KEY$/.test(k));
+          if (modelKeys.length) fail('the QA preview holds a model key: ' + modelKeys.join(','));
+          if (Object.keys(prev.services ?? {}).length || Object.keys(prev.queue_producers ?? {}).length) fail('the QA preview has a service or queue bound');
+          // The QA database key must open the QA database (and nothing here can point it elsewhere: the URL is pinned above).
+          const db = await fetch(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions?select=id&limit=1`, { headers: { apikey: QA_SERVICE_KEY, Authorization: 'Bearer ' + QA_SERVICE_KEY } });
+          if (!db.ok) fail('the QA database key does not open the QA database');
+          console.log('QA project, preview settings and database key verified. Preview holds no model key.');
+          JS
+
+      - name: Resolve the isolated Firebase web configuration from the QA site
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          const project = process.env.QA_FIREBASE_PROJECT, origin = 'https://cyfsa-navigator-staging.pages.dev';
+          const read = async p => { const r = await fetch(origin + p, { redirect: 'error', signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error(); return r.text(); };
+          const html = await read('/');
+          const js = await read(html.match(/src="(\/assets\/index-[\w-]+\.js)"/)[1]);
+          const c = JSON.parse([...js.matchAll(/\{"apiKey":"[^"{}]+"[^{}]*\}/g)].map(m => m[0]).find(x => JSON.parse(x).projectId === project) || '{}');
+          if (c.projectId !== project || c.authDomain !== project + '.firebaseapp.com' || !/^AIza[\w-]+$/.test(c.apiKey) || !/^1:\d+:web:[\da-f]+$/.test(c.appId)) { console.error('STOP: Firebase config not verified'); process.exit(1); }
+          const config = { apiKey: c.apiKey, appId: c.appId, projectId: c.projectId, authDomain: c.authDomain };
+          appendFileSync(process.env.GITHUB_ENV, 'QA_FIREBASE_BUILD_CONFIG=' + JSON.stringify(config) + '\nQA_FIREBASE_API_KEY=' + c.apiKey + '\n');
+          console.log('Isolated Firebase web configuration verified.');
+          JS
+
+      - run: npm ci --ignore-scripts
+      - run: npx --no-install playwright install chromium
+
+      - name: Build with the Binder case review switched on
+        env:
+          VITE_STAGING_FIREBASE_CONFIG: ${{ env.QA_FIREBASE_BUILD_CONFIG }}
+          VITE_CASE_ASSESSMENT_BROWSER_ENABLED: 'true'
+        run: |
+          npx --no-install vite build
+          node scripts/prerender.mjs
+          npx --no-install wrangler pages functions build functions --outdir=dist/_worker.js --build-output-directory=dist --compatibility-date=2026-11-04
+
+      - name: Add the walkthrough settings to the QA preview
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          QA_SERVICE_KEY: ${{ secrets.QA_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: acct, QA_PROJECT, QA_SUPABASE_URL, QA_SERVICE_KEY, QA_LEGAL_KB_DB } = process.env;
+          const plain = value => ({ type: 'plain_text', value });
+          const body = { deployment_configs: { preview: {
+            env_vars: {
+              ANALYZER_ENABLED: plain('true'), QA_SCRIPTED_MODEL: plain('true'), APP_ENVIRONMENT: plain('qa'),
+              CASECORE_CASE_REVIEW: plain('true'), CASE_ASSESSMENT_BROWSER_ENABLED: plain('true'),
+              CASE_ASSESSMENT_BROWSER_RETENTION_CONFIRMED: plain('true'),
+              STAGING_SUPABASE_URL: plain(QA_SUPABASE_URL),
+              STAGING_SUPABASE_SERVICE_ROLE_KEY: { type: 'secret_text', value: QA_SERVICE_KEY },
+            },
+            d1_databases: { LEGAL_KB_DB: { id: QA_LEGAL_KB_DB } },
+          } } };
+          const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/pages/projects/${QA_PROJECT}`, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          if (!r.ok) { console.error('STOP: could not update the QA preview settings', r.status); process.exit(1); }
+          const prev = (await r.json()).result.deployment_configs.preview;
+          if (Object.keys(prev.env_vars ?? {}).some(k => /ANTHROPIC|GEMINI|OPENAI|_API_KEY$/.test(k))) { console.error('STOP: a model key appeared in the preview'); process.exit(1); }
+          console.log('QA preview settings added for the walkthrough.');
+          JS
+
+      - name: Upload the preview (QA project, preview branch only)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          release_directory="$(mktemp -d)"
+          cp -a dist/. "$release_directory"
+          cd "$release_directory"
+          "$GITHUB_WORKSPACE/node_modules/.bin/wrangler" pages deploy . --project-name="$QA_PROJECT" --branch="$QA_PREVIEW_BRANCH" --commit-hash="$GITHUB_SHA" --commit-dirty=false
+          echo "QA_BASE_URL=https://${QA_PREVIEW_BRANCH}.${QA_PROJECT}.pages.dev" >> "$GITHUB_ENV"
+
+      - name: Make one fictional QA test account with a QA-only plan
+        id: account
+        env:
+          QA_SERVICE_KEY: ${{ secrets.QA_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          import { appendFileSync } from 'node:fs';
+          import { randomBytes, randomUUID } from 'node:crypto';
+          const { QA_FIREBASE_API_KEY: key, QA_SUPABASE_URL, QA_SERVICE_KEY, GITHUB_ENV, GITHUB_RUN_ID } = process.env;
+          const email = `qa-fairfile-${GITHUB_RUN_ID}-${randomBytes(3).toString('hex')}@example.com`;
+          const password = randomBytes(18).toString('base64url');
+          console.log('::add-mask::' + password);
+          const r = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) });
+          const j = await r.json();
+          if (!r.ok || !j.localId) { console.error('STOP: the isolated Firebase project would not create a test account:', j?.error?.message ?? r.status); process.exit(1); }
+          console.log('::add-mask::' + j.idToken);
+          const session = randomUUID();
+          const s = await fetch(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions`, { method: 'POST', headers: { apikey: QA_SERVICE_KEY, Authorization: 'Bearer ' + QA_SERVICE_KEY, 'Content-Type': 'application/json', Prefer: 'return=minimal' },
+            body: JSON.stringify({ id: session, firebase_uid: j.localId, email, tier: 'Pro', expires_at: new Date(Date.now() + 2 * 3600_000).toISOString() }) });
+          if (!s.ok) { console.error('STOP: could not add the QA-only plan', s.status); process.exit(1); }
+          appendFileSync(GITHUB_ENV, `QA_EMAIL=${email}\nQA_PASSWORD=${password}\nQA_UID=${j.localId}\nQA_SESSION=${session}\nQA_ID_TOKEN=${j.idToken}\n`);
+          console.log('Fictional QA test account ready.');
+          JS
+
+      - name: Run the walkthrough on the QA preview
+        run: npx --no-install playwright test --config=e2e/qa/playwright.qa.config.ts
+
+      - name: Remove the test account and its plan
+        if: ${{ always() && env.QA_UID != '' }}
+        env:
+          QA_SERVICE_KEY: ${{ secrets.QA_SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          node --input-type=module <<'JS'
+          const { QA_FIREBASE_API_KEY: key, QA_SUPABASE_URL, QA_SERVICE_KEY, QA_SESSION, QA_EMAIL, QA_PASSWORD } = process.env;
+          const h = { apikey: QA_SERVICE_KEY, Authorization: 'Bearer ' + QA_SERVICE_KEY, 'Content-Type': 'application/json', Prefer: 'return=minimal' };
+          const s = await fetch(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions?id=eq.${QA_SESSION}`, { method: 'PATCH', headers: h, body: JSON.stringify({ revoked_at: new Date().toISOString(), revocation_reason: 'qa walkthrough finished' }) });
+          console.log('QA-only plan revoked:', s.ok);
+          // Sign in again for a fresh token, then delete the Firebase account.
+          const t = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: QA_EMAIL, password: QA_PASSWORD, returnSecureToken: true }) });
+          const tj = await t.json();
+          if (tj.idToken) console.log('::add-mask::' + tj.idToken);
+          const d = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: tj.idToken }) });
+          console.log('Firebase test account deleted:', d.ok);
+          if (!s.ok || !d.ok) process.exit(1);
+          JS
+
+      - name: Remove the walkthrough settings from the QA preview
+        if: ${{ always() }}
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: acct, QA_PROJECT } = process.env;
+          const body = { deployment_configs: { preview: {
+            env_vars: {
+              ANALYZER_ENABLED: { type: 'plain_text', value: 'false' }, QA_SCRIPTED_MODEL: null, APP_ENVIRONMENT: null, CASECORE_CASE_REVIEW: null,
+              CASE_ASSESSMENT_BROWSER_ENABLED: null, CASE_ASSESSMENT_BROWSER_RETENTION_CONFIRMED: null,
+              STAGING_SUPABASE_URL: null, STAGING_SUPABASE_SERVICE_ROLE_KEY: null,
+            },
+            d1_databases: { LEGAL_KB_DB: null },
+          } } };
+          const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/pages/projects/${QA_PROJECT}`, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+          const prev = r.ok ? (await r.json()).result.deployment_configs.preview : null;
+          const left = prev ? Object.keys(prev.env_vars ?? {}).filter(k => ['QA_SCRIPTED_MODEL','APP_ENVIRONMENT','CASECORE_CASE_REVIEW','STAGING_SUPABASE_URL','STAGING_SUPABASE_SERVICE_ROLE_KEY','CASE_ASSESSMENT_BROWSER_ENABLED','CASE_ASSESSMENT_BROWSER_RETENTION_CONFIRMED'].includes(k)) : ['(unreadable)'];
+          console.log('QA preview settings restored:', r.ok && !left.length && prev.env_vars?.ANALYZER_ENABLED?.value === 'false' && !prev.d1_databases?.LEGAL_KB_DB, left.join(','));
+          if (!r.ok || left.length) process.exit(1);
           JS
