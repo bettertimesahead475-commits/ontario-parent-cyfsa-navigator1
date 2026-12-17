@@ -26,16 +26,25 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm test
+      - name: Check isolated Firebase web configuration
+        env:
+          WEB_CONFIG: ${{ vars.VITE_STAGING_FIREBASE_CONFIG }}
+        run: |
+          node --input-type=module <<'NODE'
+          const cfg = JSON.parse(process.env.WEB_CONFIG || '{}')
+          const project = 'cyfsa-navigator-e2e-20261108'
+          if (cfg.projectId !== project || cfg.authDomain !== project + '.firebaseapp.com' ||
+              !cfg.apiKey || !cfg.appId || cfg.private_key || cfg.client_email) {
+            throw new Error('Set VITE_STAGING_FIREBASE_CONFIG to the isolated public Firebase web app config.')
+          }
+          NODE
       - name: Build frontend
         run: npx --no-install vite build && node scripts/prerender.mjs
         env:
           VITE_LEGAL_CHAT_ENABLED: ${{ inputs.reviewed_ai && 'true' || '' }}
           VITE_LEGAL_CHAT_REVIEWED_STARTER: ${{ inputs.reviewed_ai && 'true' || '' }}
           VITE_REVIEWED_AI: ${{ inputs.reviewed_ai && 'true' || '' }}
-          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
-          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
-          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          VITE_STAGING_FIREBASE_CONFIG: ${{ vars.VITE_STAGING_FIREBASE_CONFIG }}
       - name: Verify build artifact
         run: test -s dist/index.html && test -s dist/404.html && test -s dist/rights.html
       - name: Deploy static frontend to existing Direct Upload project
