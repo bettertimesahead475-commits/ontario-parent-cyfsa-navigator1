@@ -45,7 +45,23 @@ type SaveState =
   | { status: "saved"; duplicate: boolean; caseTitle: string }
   | { status: "error"; message: string };
 
-const MESSAGES_KEY = "OPA_CASE_ASSISTANT_MESSAGES";
+const LEGACY_MESSAGES_KEY = "OPA_CASE_ASSISTANT_MESSAGES";
+/** One conversation per case, so a case's answers, citations and history never show in another case. */
+const THREADS_KEY = "OPA_CASE_ASSISTANT_THREADS";
+const NO_CASE = "no-case";
+type Threads = Record<string, ChatMessage[]>;
+
+/** The older single conversation was not tied to a case, so it becomes the "no case" conversation. */
+function legacyThreads(): Threads {
+  try {
+    const uid = auth.currentUser?.uid;
+    const raw = uid ? localStorage.getItem(`${LEGACY_MESSAGES_KEY}_${uid}`) : null;
+    const old = raw ? JSON.parse(raw) : null;
+    return Array.isArray(old) && old.length ? { [NO_CASE]: old as ChatMessage[] } : {};
+  } catch {
+    return {};
+  }
+}
 const stamp = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 const welcomeMessage = (): ChatMessage => ({
@@ -92,9 +108,10 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   const [casesState, setCasesState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [caseId, setCaseId] = useState<string | null>(() => readSelectedCaseId(browserSyncStorage));
   const [material, setMaterial] = useState<DeviceMaterial>(() => deviceMaterialFrom(readOrganizedFiles()));
-  const [messages, setMessages] = useAccountStorage<ChatMessage[]>(MESSAGES_KEY, () => [welcomeMessage()]);
+  const [threads, setThreads] = useAccountStorage<Threads>(THREADS_KEY, legacyThreads);
   const [input, setInput] = useState("");
-  const [isQuerying, setIsQuerying] = useState(false);
+  // Questions still waiting for an answer, by case. A pending answer belongs to the case it was asked in.
+  const [pending, setPending] = useState<Record<string, boolean>>({});
   const [showFilesList, setShowFilesList] = useState(false);
   const [openSources, setOpenSources] = useState<Record<string, boolean>>({});
   const [saveStates, setSaveStates] = useState<Record<string, SaveState>>({});
@@ -143,14 +160,22 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
 
   useEffect(() => { if (isOpen) void loadCases(); }, [isOpen, loadCases]);
 
-  useEffect(() => { messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" }); }, [messages, isQuerying]);
-
   const activeCase = uid ? cases.find((c) => c.id === caseId) ?? null : null;
+  const threadKey = activeCase?.id ?? NO_CASE;
+  const messages = threads[threadKey]?.length ? threads[threadKey] : [welcomeMessage()];
+  const isQuerying = !!pending[threadKey];
+  const appendTo = (key: string, msg: ChatMessage) =>
+    setThreads((prev) => {
+      const current = prev[key]?.length ? prev[key] : [welcomeMessage()];
+      return { ...prev, [key]: [...current, msg] };
+    });
 
   const chooseCase = (id: string) => {
     setCaseId(id);
     writeSelectedCaseId(browserSyncStorage, id);
   };
+
+  useEffect(() => { messagesEndRef.current?.scrollIntoView?.({ behavior: "smooth" }); }, [messages.length, isQuerying, threadKey]);
 
   const handleSendMessage = async (customQuery?: string) => {
     const queryText = (customQuery || input).trim();
@@ -159,17 +184,21 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
     const history = messages
       .filter((m) => m.id !== "assistant-welcome" && !m.error && m.text.trim())
       .map((m) => ({ role: m.sender === "user" ? ("user" as const) : ("assistant" as const), content: splitDisclaimer(m.text).body }));
-    setMessages((prev) => [...prev, userMsg]);
+    // Fixed when the question is asked: the answer goes to this case even if the parent switches cases meanwhile.
+    const key = threadKey;
+    const askedCaseId = activeCase?.id ?? null;
+    appendTo(key, userMsg);
     if (!customQuery) setInput("");
-    setIsQuerying(true);
+    setPending((p) => ({ ...p, [key]: true }));
     try {
       const result = await askCaseAssistant(apiFetch, {
         query: queryText,
         history,
-        caseId: activeCase?.id ?? null,
+        caseId: askedCaseId,
+        // The server leaves out any device file that is already saved to a different case.
         material,
       });
-      setMessages((prev) => [...prev, {
+      appendTo(key, {
         id: `ai-${Date.now()}`,
         sender: "ai",
         text: result.answer,
@@ -177,24 +206,25 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
         sources: result.sources,
         suggestions: result.suggestions,
         grounded: result.grounded,
-      }]);
+      });
     } catch (err: any) {
-      setMessages((prev) => [...prev, {
+      appendTo(key, {
         id: `ai-err-${Date.now()}`,
         sender: "ai",
         text: err?.message || "The assistant could not answer just now. Please try again in a moment.",
         timestamp: stamp(),
         error: true,
-      }]);
+      });
     } finally {
-      setIsQuerying(false);
+      setPending((p) => { const next = { ...p }; delete next[key]; return next; });
     }
   };
 
   // The key includes the case, so a save always reports against the case it was written to, even if the
   // parent switches cases while it is in flight or afterwards.
   const handleSave = async (key: string, suggestion: AssistantSuggestion) => {
-    const target = activeCase;
+    // A suggestion is saved only to the case whose conversation it is in.
+    const target = activeCase && activeCase.id === key.split(":")[0] ? activeCase : null;
     if (!target) return;
     setSaveStates((s) => ({ ...s, [key]: { status: "saving" } }));
     try {
@@ -213,8 +243,9 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
       return;
     }
     setClearConfirm(false);
-    setMessages([welcomeMessage()]);
-    setSaveStates({});
+    // Clears only this case's conversation; other cases keep theirs.
+    setThreads((prev) => { const next = { ...prev }; delete next[threadKey]; return next; });
+    setSaveStates((m) => Object.fromEntries(Object.entries(m).filter(([k]) => !k.startsWith(`${threadKey}:`))));
     setOpenSources({});
   };
 
@@ -266,7 +297,7 @@ export default function ParentChatBot({ variant = "floating" }: { variant?: Case
   });
 
   const renderSuggestion = (msg: ChatMessage, s: AssistantSuggestion, idx: number) => {
-    const key = `${activeCase?.id ?? "no-case"}:${msg.id}:${idx}`;
+    const key = `${threadKey}:${msg.id}:${idx}`;
     const state = saveStates[key];
     const where = [s.documentName, s.page ? `page ${s.page}` : null].filter(Boolean).join(", ");
     return (

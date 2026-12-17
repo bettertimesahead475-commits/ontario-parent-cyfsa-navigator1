@@ -2,7 +2,7 @@
  * Labels and the downloadable HTML for a case assessment. Pure: no network, no DOM.
  * The HTML is a standalone page; the parent can print it to PDF from their browser.
  */
-import type { CategoryKey, ParentView, ProfessionalEntry } from "./caseAssessment";
+import type { CategoryKey, Citation, EntryReview, ParentView, PointDifference, ProfessionalEntry, SourceEntry } from "./caseAssessment";
 
 export interface CaseAssessmentView {
   reused?: boolean;
@@ -12,12 +12,18 @@ export interface CaseAssessmentView {
   sourceCount: number;
   documentsWithoutText: string[];
   unpaginated: string[];
+  /** Every cited source with its full text, so a citation can be opened. Absent on reports saved before it existed. */
+  sources?: Record<string, SourceEntry>;
+  /** Counts from the Citation Firewall, when it reviewed the report. */
+  firewall?: { verified: number; relocated: number; partlySupported: number; unverified: number; missingAttachments: number };
 }
 
 export const CASE_ASSESSMENT_LABELS: Record<CategoryKey, string> = {
   rights_concerns: "Rights concerns",
   procedural_concerns: "Procedural concerns",
   contradictions: "Contradictions between documents",
+  later_changes: "Later changes in circumstances (not contradictions)",
+  other_differences: "Other differences between documents (not contradictions)",
   date_conflicts: "Conflicting dates",
   changed_allegations: "Changed allegations",
   unsupported_claims: "Claims without stated support",
@@ -33,6 +39,7 @@ export const CASE_ASSESSMENT_LABELS: Record<CategoryKey, string> = {
   legal_concerns: "Possible legal concerns to check",
   counsel_questions: "Questions for counsel",
   next_steps: "Next steps",
+  unverified_points: "Unverified points (held back: citation could not be checked)",
 };
 
 export const ASSESSMENT_DISCLAIMER =
@@ -43,6 +50,8 @@ export const PARENT_CASE_ASSESSMENT_LABELS: Record<CategoryKey, string> = {
   rights_concerns: "Possible rights concerns",
   procedural_concerns: "Possible problems with the process",
   contradictions: "Places where documents disagree",
+  later_changes: "Things that changed later (not a contradiction)",
+  other_differences: "Other differences that are not contradictions",
   date_conflicts: "Dates that do not match",
   changed_allegations: "Claims that changed over time",
   unsupported_claims: "Claims with no stated proof",
@@ -58,6 +67,7 @@ export const PARENT_CASE_ASSESSMENT_LABELS: Record<CategoryKey, string> = {
   legal_concerns: "Possible legal issues to check",
   counsel_questions: "Questions for your lawyer",
   next_steps: "Next steps",
+  unverified_points: "Points we could not check (not shown as findings)",
 };
 
 export const PARENT_ASSESSMENT_TITLE = "Your case summary";
@@ -77,10 +87,32 @@ function header(view: CaseAssessmentView, title: string): string {
 ${notes.map(n => `<p>${escapeHtml(n)}</p>`).join("\n")}`;
 }
 
+/** Plain words for an allegation's review lists, in the order they are shown. */
+export const REVIEW_LIST_LABELS: { key: keyof EntryReview; label: string }[] = [
+  { key: "supports", label: "Supported by" },
+  { key: "disputes", label: "Conflicts with" },
+  { key: "laterChanges", label: "Changed later" },
+];
+
+const refs = (list: Citation[]) => list.map(c => escapeHtml(c.reference)).join("; ");
+
+/** The check label, difference type and review lists for one entry, as HTML. Empty for older reports. */
+function extrasHtml(e: { check?: { label: string; note?: string }; review?: EntryReview; difference?: PointDifference }): string {
+  const parts: string[] = [];
+  if (e.difference) parts.push(`<p class="diff"><strong>${escapeHtml(e.difference.label)}:</strong> ${escapeHtml(e.difference.explanation)}</p>`);
+  if (e.review) {
+    for (const { key, label } of REVIEW_LIST_LABELS) {
+      parts.push(`<p class="rev">${escapeHtml(label)}: ${e.review[key].length ? refs(e.review[key]) : "none found in these documents"}</p>`);
+    }
+  }
+  if (e.check) parts.push(`<p class="check">${escapeHtml(e.check.label)}${e.check.note ? `. ${escapeHtml(e.check.note)}` : ""}</p>`);
+  return parts.join("");
+}
+
 function parentHtml(view: CaseAssessmentView): string {
   const body = view.parent.sections.map(section => `<section>
 <h2>${escapeHtml(PARENT_CASE_ASSESSMENT_LABELS[section.category])}</h2>
-<ul>${section.entries.map(e => `<li>${escapeHtml(e.text)} <em>${escapeHtml(e.basis)}</em> <span>${e.references.map(escapeHtml).join("; ")}</span></li>`).join("")}</ul>
+<ul>${section.entries.map(e => `<li>${escapeHtml(e.text)} <em>${escapeHtml(e.basis)}</em> <span>${e.references.map(escapeHtml).join("; ")}</span>${extrasHtml(e)}</li>`).join("")}</ul>
 </section>`).join("\n");
   return header(view, PARENT_ASSESSMENT_TITLE) + "\n" + body;
 }
@@ -91,6 +123,7 @@ function professionalHtml(view: CaseAssessmentView): string {
 ${section.entries.map(e => `<div class="point">
 <p>${escapeHtml(e.text)} <em>${escapeHtml(e.basis)}</em></p>
 ${e.quote ? `<blockquote>${escapeHtml(e.quote)}</blockquote>` : ""}
+${extrasHtml(e)}
 <ul>${e.sources.map(s => `<li><strong>${escapeHtml(s.reference)}</strong><pre>${escapeHtml(s.text)}</pre></li>`).join("")}</ul>
 </div>`).join("\n")}
 </section>`).join("\n");

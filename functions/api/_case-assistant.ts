@@ -33,6 +33,8 @@ import { CaseError, createRest, resolveActiveAccount, type CaseEnv, type Rest } 
 import { requireOwnedMatter } from './_case-items';
 import { pointDocumentKey, supabaseObjectStore, type ObjectStore } from './_case-documents';
 import type { GenerateFn } from '../../api/services/analyzerSections';
+import type { StoredReport } from './_case-assessment';
+import { referenceOf } from '../../src/utils/caseWorkspace/caseSourcePacket';
 import { loadKnowledgeBaseFromD1, type D1Like } from '../../shared/legal-intelligence/d1-kb';
 import {
   ASSISTANT_DISCLAIMER,
@@ -215,7 +217,7 @@ export function readDeviceFindings(raw: unknown): AssistantFinding[] {
   return out;
 }
 
-interface CaseMaterial { documents: AssistantDocument[]; findings: AssistantFinding[] }
+interface CaseMaterial { documents: AssistantDocument[]; findings: AssistantFinding[]; otherCaseKeys?: string[] }
 
 /** Loads the case's findings and stored document text. Owner-checked and account-scoped. */
 export async function loadCaseMaterial(rest: Rest, store: ObjectStore, uid: string, email: string | null, matterId: string): Promise<CaseMaterial> {
@@ -226,6 +228,14 @@ export async function loadCaseMaterial(rest: Rest, store: ObjectStore, uid: stri
     rest('GET', `navigator_case_documents?select=id,filename,point_key,text_storage_path,created_at&matter_id=eq.${matterId}&account_id=eq.${account.id}&deleted_at=is.null&order=created_at.desc&limit=200`),
   ]);
   if (!Array.isArray(itemRows) || !Array.isArray(docRows)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+  // Files this account saved to its other cases. A file analysed on this device that belongs to another case is
+  // kept out of this case's answers (see mergeMaterial).
+  const otherRows = await rest('GET', `navigator_case_documents?select=point_key&account_id=eq.${account.id}&matter_id=neq.${matterId}&deleted_at=is.null&limit=1000`).catch(() => null);
+  if (!Array.isArray(otherRows)) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');
+  const ownKeys = new Set(docRows.map((d: any) => d.point_key).filter((k: unknown) => typeof k === 'string'));
+  const otherCaseKeys = otherRows
+    .map((d: any) => d.point_key)
+    .filter((k: unknown): k is string => typeof k === 'string' && DOC_KEY.test(k) && !ownKeys.has(k));
 
   const nameByKey = new Map<string, string>();
   for (const d of docRows) if (typeof d.point_key === 'string' && DOC_KEY.test(d.point_key)) nameByKey.set(d.point_key, d.filename);
@@ -242,10 +252,13 @@ export async function loadCaseMaterial(rest: Rest, store: ObjectStore, uid: stri
       return null; // One unreadable copy must not stop the answer; its findings still count.
     }
   }));
+  const keyById = new Map<string, string>();
+  for (const d of docRows) if (typeof d.point_key === 'string' && DOC_KEY.test(d.point_key)) keyById.set(String(d.id), d.point_key);
   readable.forEach((d: any, i: number) => {
     const body = texts[i];
     if (!body || !body.trim()) return;
     const key = typeof d.point_key === 'string' && DOC_KEY.test(d.point_key) ? d.point_key : pointDocumentKey(body);
+    keyById.set(String(d.id), key);
     if (!nameByKey.has(key)) nameByKey.set(key, d.filename);
     const text = body.length > ASSISTANT_LIMITS.documentChars ? body.slice(0, ASSISTANT_LIMITS.documentChars) : body;
     if (!documents.some((x) => x.key === key)) documents.push({ key, name: d.filename, text, origin: 'case' });
@@ -266,15 +279,77 @@ export async function loadCaseMaterial(rest: Rest, store: ObjectStore, uid: stri
     parentStatus: r.parent_status ?? null,
     origin: 'case',
   }));
-  return { documents, findings };
+  findings.push(...await savedAssessmentFindings(rest, account.id, matterId, keyById));
+  return { documents, findings, otherCaseKeys };
 }
+
+/**
+ * The points of the case's latest saved assessment, as findings the assistant can cite. Reading a saved report costs
+ * nothing: no credit is reserved and no model is called for it. Points held back as unverified are left out, and a
+ * quotation counts as the document's own words only when the report's check verified it.
+ */
+export async function savedAssessmentFindings(
+  rest: Rest, accountId: string, matterId: string, keyById: Map<string, string>,
+): Promise<AssistantFinding[]> {
+  let rows: unknown;
+  try {
+    rows = await rest('GET',
+      `navigator_case_assessments?select=report,status,updated_at&matter_id=eq.${matterId}&account_id=eq.${accountId}&status=in.(completed,generated)&order=updated_at.desc&limit=1`);
+  } catch {
+    return []; // The documents and saved points still answer; the saved report is extra.
+  }
+  const report = Array.isArray(rows) ? (rows[0] as { report?: StoredReport } | undefined)?.report : undefined;
+  if (!report?.sections || !report.packet?.sources) return [];
+  const byId = new Map(report.packet.sources.map((s) => [s.id, s]));
+  const out: AssistantFinding[] = [];
+  for (const [category, points] of Object.entries(report.sections)) {
+    if (category === 'unverified_points' || !Array.isArray(points)) continue;
+    for (const p of points) {
+      const first = p.sources.map((id) => byId.get(id)).find(Boolean);
+      const verifiedQuote = !!p.quote && (p.check ? p.check.status === 'verified' || p.check.status === 'relocated' : true);
+      out.push({
+        id: `assessment-${out.length + 1}`,
+        kind: `ASSESSMENT_${category.toUpperCase()}`,
+        title: `${ASSESSMENT_KIND_LABEL[category] ?? category}: ${p.text}`.slice(0, 300),
+        description: [
+          p.difference ? `${p.difference.label}: ${p.difference.explanation}.` : '',
+          p.check?.status === 'partially_supported' && p.check.note ? p.check.note : '',
+          ...(['supports', 'disputes', 'laterChanges'] as const).map((k) => {
+            const list = (p[k] ?? []).map((id) => byId.get(id)).filter(Boolean);
+            return list.length ? `${REVIEW_WORDS[k]}: ${list.map((s) => referenceOf(s!)).join('; ')}.` : '';
+          }),
+        ].filter(Boolean).join(' ').slice(0, ASSISTANT_LIMITS.findingTextChars),
+        quote: verifiedQuote ? p.quote ?? null : null,
+        verified: verifiedQuote,
+        page: first?.page ?? null,
+        date: null,
+        documentKey: first ? keyById.get(first.documentId) ?? null : null,
+        documentName: first?.document ?? null,
+        origin: 'case',
+      });
+    }
+  }
+  return out;
+}
+
+const ASSESSMENT_KIND_LABEL: Record<string, string> = {
+  allegations: 'Allegation', contradictions: 'Contradiction between documents', later_changes: 'Later change (not a contradiction)',
+  other_differences: 'Difference (not a contradiction)', missing_evidence: 'Missing record', verified_facts: 'Stated in the document',
+  rights_concerns: 'Possible rights concern', procedural_concerns: 'Possible procedural concern', court_orders: 'Court order',
+  outstanding_requirements: 'Outstanding requirement', counsel_questions: 'Question for counsel', next_steps: 'Next step',
+};
+const REVIEW_WORDS = { supports: 'Supported by', disputes: 'Conflicts with', laterChanges: 'Changed later' } as const;
 
 /**
  * Case material is the record. A browser document with the same key is not added twice, and the browser's
  * findings for a document the case already holds findings for are left out. Browser names fill in case
  * findings whose document has no stored original yet.
  */
-export function mergeMaterial(caseMaterial: CaseMaterial, deviceDocs: AssistantDocument[], deviceFindings: AssistantFinding[]): CaseMaterial {
+export function mergeMaterial(caseMaterial: CaseMaterial, allDeviceDocs: AssistantDocument[], allDeviceFindings: AssistantFinding[]): CaseMaterial {
+  // A device file already saved to another of the parent's cases stays with that case.
+  const elsewhere = new Set(caseMaterial.otherCaseKeys ?? []);
+  const deviceDocs = allDeviceDocs.filter((d) => !elsewhere.has(d.key));
+  const deviceFindings = allDeviceFindings.filter((f) => !f.documentKey || !elsewhere.has(f.documentKey));
   const caseDocKeys = new Set(caseMaterial.documents.map((d) => d.key));
   const caseFindingKeys = new Set(caseMaterial.findings.map((f) => f.documentKey).filter(Boolean) as string[]);
   const documents = [...caseMaterial.documents, ...deviceDocs.filter((d) => !caseDocKeys.has(d.key))];
