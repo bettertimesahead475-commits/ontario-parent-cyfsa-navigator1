@@ -13,6 +13,9 @@ import React, { useState, useRef, useEffect, useMemo, useCallback } from "react"
 import { AnalysisReport, SavedBrief } from "../types";
 import { apiFetch, safeReadJson, ApiResponseError, readAnalysisEventStream, readAnalysisResponse, pollAnalysisJob, STREAM_INTERRUPTED, type AnalysisJobSnapshot } from "../utils/api";
 import { attachOriginalToWorkspace, syncAnalysisToWorkspace } from "../utils/caseWorkspace/durableQueue";
+import { useAccountCabinet } from "../hooks/useAccountCabinet";
+import { mergeLoaded, type CabinetFile } from "../utils/caseWorkspace/accountCabinet";
+import { canAttachOriginal } from "../utils/caseWorkspace/syncClient";
 import { aggregateCaseTimeline } from "../utils/caseWorkspace/timelineAggregation";
 import { signInMinimal } from "../utils/firebase";
 import { requireCompleteExtraction } from "../utils/extractionCompleteness";
@@ -593,6 +596,24 @@ export default function DocumentAnalyzerTab() {
     try { return JSON.parse(localStorage.getItem(getUserKey("OPA_QUICK_REVIEW_SNAPSHOTS") || "OPA_QUICK_REVIEW_SNAPSHOTS") || "{}"); }
     catch { return {}; }
   });
+
+  // Documents saved to the parent's account follow them to every device: load the ones this browser lacks and
+  // hand this browser's own documents to the account once. Nothing here runs an analysis or spends credit.
+  const accountCabinet = useAccountCabinet(
+    () => ({ files: organizedFiles as CabinetFile[], deepReports: deepScanReports }),
+    (documents) => {
+      setOrganizedFiles(prev => mergeLoaded(prev as (OrganizedFile & CabinetFile)[], documents) as OrganizedFile[]);
+      const deep = Object.fromEntries(documents.filter(d => d.deepReport).map(d => [d.file.id, d.deepReport]));
+      if (Object.keys(deep).length) {
+        setDeepScanReports(prev => {
+          const updated = { ...deep, ...prev };
+          try { localStorage.setItem(getUserKey("OPA_DEEPSCAN_REPORTS") || "OPA_DEEPSCAN_REPORTS", JSON.stringify(updated)); }
+          catch { /* storage full: the reports stay in the account and load again next visit */ }
+          return updated;
+        });
+      }
+    },
+  );
 
   // Professional 5-Tab Report Workspace state & independent report mode selection
   const [reportWorkspaceTab, setReportWorkspaceTab] = useState<"brief" | "chronology" | "evidence" | "thresholds" | "findings" | "compliance">("brief");
@@ -1886,6 +1907,12 @@ export default function DocumentAnalyzerTab() {
 
     const chunkedFiles = chunkFilesForAnalysis(loadedFiles);
     setOrganizedFiles(prev => [...prev, ...chunkedFiles]);
+    // Keep each new document with the parent's account straight away, so it is there on any device even before
+    // (or without) an analysis. The analysis adds its text and reports to the same saved copy later.
+    for (const file of chunkedFiles) {
+      const original = { filename: file.name, mimeType: file.mimeType, originalContent: file.content, extractedText: file.mimeType === "text/plain" ? file.content : "" };
+      if (canAttachOriginal(original)) attachOriginalToWorkspace(original, apiFetch);
+    }
     setSelectedFileId(chunkedFiles[0]?.id || null);
     setSelectedReport(null);
     // Single-file uploads use full streaming and stage callbacks; batches use parallel engine
@@ -3261,6 +3288,16 @@ export default function DocumentAnalyzerTab() {
   return (
     <div className="space-y-3 w-full max-w-full overflow-x-hidden break-words font-sans analyzer-reading-workspace" id="document-analyzer-tab">
       <CaseReportRestore />
+      {accountCabinet.added > 0 && (
+        <p className="text-sm text-emerald-800" role="status">
+          {accountCabinet.added === 1 ? "1 document saved to your account was added here." : `${accountCabinet.added} documents saved to your account were added here.`}
+        </p>
+      )}
+      {accountCabinet.unreadable > 0 && (
+        <p className="text-sm text-amber-800" role="status">
+          {accountCabinet.unreadable === 1 ? "1 document in your account couldn't be opened right now. It will try again next time." : `${accountCabinet.unreadable} documents in your account couldn't be opened right now. They will try again next time.`}
+        </p>
+      )}
       
       <FinalCaseAssessment redactionEnabled={redactionEnabled} />
       {/* Platform Sub-Header Banner */}

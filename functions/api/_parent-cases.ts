@@ -85,7 +85,7 @@ export function createRest(env: CaseEnv, fetcher: typeof fetch) {
       method,
       headers,
       body: body === undefined ? undefined : JSON.stringify(body),
-      redirect: 'error',
+      redirect: 'manual',
       signal: AbortSignal.timeout(8000),
     });
     if (!res.ok) throw new CaseError(503, 'CASE_DATABASE_UNAVAILABLE');

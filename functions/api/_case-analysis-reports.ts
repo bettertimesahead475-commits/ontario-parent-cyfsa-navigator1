@@ -47,7 +47,7 @@ export function supabaseReportStore(env: CaseEnv, fetcher: typeof fetch): Report
   return {
     async putOnce(objectKey, json) {
       const res = await fetcher(objectUrl(objectKey), {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15000),
         headers: { ...headers, 'Content-Type': 'application/json', 'x-upsert': 'false' }, body: json,
       });
       if (res.status === 409) return 'exists';
@@ -56,7 +56,7 @@ export function supabaseReportStore(env: CaseEnv, fetcher: typeof fetch): Report
     },
     async list(prefix, limit) {
       const res = await fetcher(new URL(`/storage/v1/object/list/${CASE_DOCUMENT_BUCKET}`, base).toString(), {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10000),
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
         headers: { ...headers, 'Content-Type': 'application/json' },
         body: JSON.stringify({ prefix: prefix.replace(/\/$/, ''), limit, sortBy: { column: 'name', order: 'asc' } }),
       });
@@ -66,7 +66,7 @@ export function supabaseReportStore(env: CaseEnv, fetcher: typeof fetch): Report
       return rows.map(r => String((r as { name?: unknown }).name ?? '')).filter(n => n.endsWith('.json'));
     },
     async get(objectKey) {
-      const res = await fetcher(objectUrl(objectKey), { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(15000), headers });
+      const res = await fetcher(objectUrl(objectKey), { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(15000), headers });
       if (res.status === 404) return null;
       if (!res.ok) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');
       return res.json();
