@@ -13,6 +13,9 @@ async function expectBranded(heading: Locator) {
   await expect(heading).toHaveCSS("color", GOLD);
 }
 
+// The parent report panel and parent PDF are opt-in (VITE_PARENT_REPORT_UI="true"); CI runs this spec with that flag on.
+test.skip(process.env.VITE_PARENT_REPORT_UI !== "true", "requires the parent report build flag");
+
 for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
   test(`analyzer section bars and exported PDFs at ${viewport.width}px`, async ({ page }, info) => {
     const backend = new E2EBackend();

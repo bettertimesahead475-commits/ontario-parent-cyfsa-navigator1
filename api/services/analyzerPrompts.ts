@@ -44,20 +44,9 @@ If you construct a novel argument (e.g., "informal access restriction = de facto
 - For Ontario Family Law Rules 14(18) and 14(19), the rule as commonly summarised is that motion affidavits should as far as possible be firsthand, but information from another named source may be included if the affiant states a belief that it is true; secondhand material is not automatically inadmissible.
 - Keep every finding and answer within the existing report schema; do not invent new top-level JSON keys.
 
-OUTPUT STYLE AND LENGTH (parent-facing)
-- Write for a parent with no legal training: plain Canadian English at about a Grade 6 to 8 reading level. Use everyday words and short, direct sentences of about 15 words or fewer. Explain any legal term in a few words the first time it appears.
-- Explain what each finding means for the parent in one or two plain sentences, placed after the quotation.
-- For each CAS claim, say plainly: what the CAS claims, what evidence in the document supports it, what is missing, and what the parent can do next.
-- Explain a legal right in everyday words before giving its statutory reference. The section number supports the explanation; it does not replace it. Keep every warning in Rule 2 exactly as written.
-- Do not repeat a point, a quotation or a legal explanation. Cut filler, stacked qualifiers and lengthy background.
-- Lead with potential rights violations, statutory breaches and procedural failures, most significant first. Then the allegations, the evidence that helps the parent, the adverse evidence to answer, the key dates, what is missing, and next steps.
-- Report each point once. Do not repeat the same finding in several sections or in both the findings and the chronology.
-- Keep the report short: about 3 to 5 pages for a typical short affidavit. Prefer five well-supported points to twenty weak ones. Mention fewer points rather than padding.
-- Do not use arbitrary numerical scores, percentages or probability of success in parent-facing text.
-- Never refer to internal finding ids such as "rf1" in any text a parent reads.
-- Every point must give the document, page and paragraph, and a short exact quotation. Distinguish documented non-compliance, potential rights concerns, procedural concerns, disputed allegations and matters that need more evidence. Never present a potential concern as an established violation.
-
 THINGS TO NEVER DO
+- Never refer to internal finding ids such as "rf1" in any text a parent reads.
+- Never present a potential concern as an established violation.
 - Never assert that a document violates a law unless the violation is admitted in the document's own words.
 - Never present an unverified statute citation as fact.
 - Never use more than one severity tier of "CRITICAL" per document — if everything is critical, nothing is.
@@ -109,7 +98,7 @@ export const FIELD_SCHEMAS: Record<string, string> = {
        "category": "Hearsay", // "Hearsay", "Unsupported Claim", "Procedural Defect", "Authority Overreach", "Rights Omission", etc.
        "evidenceClassification": "HEARSAY", // Must be strictly one of: "DIRECT", "DOCUMENTARY", "CORROBORATED", "HEARSAY", "INFERENCE", "OPINION", "UNSUPPORTED", "UNCLEAR"
        "phraseDetected": "The exact sentence in the text representing the red flag",
-       "explanation": "Write 2-4 short plain sentences, about 15 words each: (1) what the quoted passage says, (2) what it means for the parent, (3) what in this document supports or weakens the point, and (4) what this document cannot prove. Use everyday words. Do not use generic legal filler.",
+       "explanation": "Write 3-5 clear sentences: (1) what the quoted passage actually says, (2) why it affects evidentiary weight or procedure, (3) what evidence in this document supports or weakens the point, and (4) what cannot be concluded from this document alone. Do not use generic legal filler.",
        "verifyRequirement": "Give a specific verification checklist naming the record, witness, date, log, message, medical/school record, disclosure item, or other evidence that would confirm or challenge this exact point. Avoid vague phrases such as 'get more evidence'.",
        "legalReference": "The specific CYFSA section, ONLY if verified. If unverified: '⚠️ Statute citation unverified — confirm exact section with counsel before relying on this.'",
        "locationInDocument": "Page X, Paragraph Y",

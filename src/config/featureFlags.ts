@@ -10,5 +10,6 @@ export function flagEnabled(value: unknown): boolean {
 export const REPORT_SECTIONS_UI_ENABLED = flagEnabled(import.meta.env.VITE_REPORT_SECTIONS_UI);
 export const COURT_PREP_UI_ENABLED = flagEnabled(import.meta.env.VITE_COURT_PREP_UI);
 export const PARENT_QA_UI_ENABLED = flagEnabled(import.meta.env.VITE_PARENT_QA_UI);
-// The parent-first report is the default product view. Only an explicit "false" turns it off.
-export const PARENT_REPORT_UI_ENABLED = import.meta.env.VITE_PARENT_REPORT_UI !== "false";
+// The short parent summary is opt-in again (as on the Vercel site): the full detailed report is the default view.
+// Set VITE_PARENT_REPORT_UI="true" to show the parent summary above the report and make the parent PDF the default.
+export const PARENT_REPORT_UI_ENABLED = flagEnabled(import.meta.env.VITE_PARENT_REPORT_UI);

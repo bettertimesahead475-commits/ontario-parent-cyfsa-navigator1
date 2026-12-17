@@ -204,23 +204,23 @@ describe("analyzer summary log export (exportSummaryLog)", () => {
 });
 
 describe("analyzer print export (printAnalyzer)", () => {
-  it("downloads the plain-language parent report by default for Quick Review", async () => {
+  // The full detailed report is the default download again (as on the Vercel site); the short parent PDF is used
+  // only when VITE_PARENT_REPORT_UI="true".
+  it("downloads the full detailed report by default for Quick Review", async () => {
     seed({ redact: false });
     render(<DocumentAnalyzerTab />);
     fireEvent.click(screen.getByRole("button", { name: /Export Quick Review PDF/i }));
     const html = printedHtml[printedHtml.length - 1];
-    expect(html).toContain("Quick Review: your document explained");
-    expect(html).toContain("Points raised in this document");
+    expect(html).not.toContain("Quick Review: your document explained");
     expect(html).toContain("ZQQUOTE a neighbour told me");
   });
 
-  it("downloads the plain-language parent report by default for Deep Scan", async () => {
+  it("downloads the full detailed report by default for Deep Scan", async () => {
     seed({ redact: false });
     render(<DocumentAnalyzerTab />);
     fireEvent.click(screen.getByRole("button", { name: /Export Deep Scan PDF/i }));
     const html = printedHtml[printedHtml.length - 1];
-    expect(html).toContain("Forensic Deep Scan: your document explained");
-    expect(html).not.toContain("ZQDEEP");
+    expect(html).not.toContain("Forensic Deep Scan: your document explained");
   });
 
   it("keeps titles, quotes, chat and file text in the printed page when redaction is off", async () => {
