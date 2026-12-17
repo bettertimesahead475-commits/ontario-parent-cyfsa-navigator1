@@ -39,7 +39,7 @@ interface Env extends CaseEnv, ModelAdapterEnv, LegalChatBudgetEnv {
   LEGAL_CHAT_STORE_CONFIRMED?: string;
   /** D1 binding holding the legal knowledge base (d1/legal-kb/0001_init.sql). Not bound on staging yet. */
   LEGAL_KB_DB?: D1Like;
-  /** Turns on the reviewed, no-provider starter corpus. Unknown versions fail closed. */
+  /** Turns on the reviewed starter corpus. Unknown versions fail closed. */
   LEGAL_CHAT_VERIFIED_CORPUS_VERSION?: string;
 }
 
@@ -79,7 +79,7 @@ export async function loadLegalKnowledgeBase(env: Pick<Env, 'LEGAL_KB_DB' | 'LEG
  * Both gates must pass: the store confirmation flag (checked first, so no database is read while it is off)
  * and a knowledge base loaded from D1.
  */
-async function legalChatDeps(env: Env, fetcher: typeof fetch, uid: string): Promise<LegalChatDeps | null> {
+async function legalChatDeps(env: Env, fetcher: typeof fetch, uid: string, reviewedAiRequested: boolean): Promise<LegalChatDeps | null> {
   if (env.LEGAL_CHAT_STORE_CONFIRMED !== 'true') return null;
   const kb = await loadLegalKnowledgeBase(env);
   if (!kb) return null;
@@ -93,7 +93,7 @@ async function legalChatDeps(env: Env, fetcher: typeof fetch, uid: string): Prom
   // Every paid model call is authorized first: emergency stop, then per-account and platform daily caps, all fail-closed.
   // A refusal throws before the provider is reached; the chat service then drops only the optional narrative.
   let model: ReturnType<typeof legalModelForAnalyzer> | undefined;
-  if (!reviewedSourcesOnly && env.LEGAL_CHAT_LLM_ENABLED === 'true') {
+  if ((!reviewedSourcesOnly || reviewedAiRequested) && env.LEGAL_CHAT_LLM_ENABLED === 'true') {
     const rpc = createStagingCreditRpc(env as never, fetcher);
     const counter: CapCounter = (key, limit) => takeCapUnit(key, crypto.randomUUID(), limit, rpc);
     model = guardLegalModel(legalModelForAnalyzer(createCloudflareGenerateFn(env, fetcher)), () =>
@@ -108,6 +108,7 @@ async function legalChatDeps(env: Env, fetcher: typeof fetch, uid: string): Prom
     store: createSupabaseChatbotStore(rest),
     model,
     reviewedSourcesOnly,
+    reviewedAiRequested,
     isMatterReviewer: (uid, matterId) => isInvitedMatterReviewer(rest, { uid, matterId }),
   };
 }
@@ -125,7 +126,7 @@ export const onRequestPost = async ({ request, env }: { request: Request; env: E
     );
   }
 
-  const deps = await legalChatDeps(env, fetch, identity.uid);
+  const deps = await legalChatDeps(env, fetch, identity.uid, request.headers.get('X-Reviewed-AI') === '1');
   if (!deps) {
     return Response.json({ error: 'CHATBOT_STORE_NOT_CONFIGURED' }, { status: 503, headers: DEFAULT_HEADERS });
   }

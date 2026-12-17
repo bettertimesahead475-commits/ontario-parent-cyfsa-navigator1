@@ -201,6 +201,29 @@ describe('handleLegalChat: sessions, persistence and usage', () => {
     expect(r.body.disclaimer).toBe(analysis.disclaimer);
   });
 
+  it('limits opted-in AI to supported reviewed questions and retains the source answer on failure', async () => {
+    const calls: string[] = [];
+    const d = deps({ reviewedSourcesOnly: true, reviewedAiRequested: true,
+      rows: [{ ...fixture.rows[0], section_number: '88', title: 'Time in place of safety',
+        keywords: ['place of safety'], text: 'Reviewed summary for this test.',
+        effective_date: '2026-07-01', superseded_date: null }],
+      model: async ({ user }) => {
+        calls.push(user);
+        if (calls.length > 1) throw new Error('provider unavailable');
+        return { text: 'This describes the available options.', model: 'stub', inputTokens: 2, outputTokens: 3 };
+      },
+    });
+    await handleLegalChat(ALICE, { query: 'Explain section 88 in 2024' }, d);
+    await handleLegalChat(ALICE, { query: 'Explain section 88 in Quebec' }, d);
+    expect(calls).toHaveLength(0);
+    const ask = () => handleLegalChat(ALICE, { query: 'Explain section 88' }, d);
+    expect((await ask()).body.narrative).toMatchObject({ status: 'ok' });
+    expect(calls[0]).toContain('Reviewed summary for this test.');
+    const fallback = await ask();
+    expect(fallback.body.narrative).toMatchObject({ status: 'model_unavailable' });
+    expect(fallback.body.analysis).toMatchObject({ citations: [{ section_number: '88' }] });
+  });
+
   it('answers from matching reviewed sources without a paid narrative or historical extrapolation', async () => {
     let providerCalls = 0;
     const row = {

@@ -1,6 +1,11 @@
 name: Deploy Cloudflare staging (manual, gated)
 on:
   workflow_dispatch:
+    inputs:
+      reviewed_ai:
+        description: Build reviewed Legal Assistant controls for synthetic staging tests
+        type: boolean
+        default: false
 permissions:
   contents: read
   deployments: write
@@ -21,13 +26,44 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm test
-      - name: Build frontend
-        run: npx --no-install vite build && node scripts/prerender.mjs
+      - name: Check isolated Firebase web configuration
         env:
-          VITE_FIREBASE_API_KEY: ${{ vars.VITE_FIREBASE_API_KEY }}
-          VITE_FIREBASE_AUTH_DOMAIN: ${{ vars.VITE_FIREBASE_AUTH_DOMAIN }}
-          VITE_FIREBASE_PROJECT_ID: ${{ vars.VITE_FIREBASE_PROJECT_ID }}
-          VITE_FIREBASE_APP_ID: ${{ vars.VITE_FIREBASE_APP_ID }}
+          WEB_CONFIG: ${{ vars.VITE_STAGING_FIREBASE_CONFIG }}
+        run: |
+          node --input-type=module <<'NODE'
+          const cfg = JSON.parse(process.env.WEB_CONFIG || '{}')
+          const project = 'cyfsa-navigator-e2e-20261108'
+          if (cfg.projectId !== project || cfg.authDomain !== project + '.firebaseapp.com' ||
+              !cfg.apiKey || !cfg.appId || cfg.private_key || cfg.client_email) {
+            throw new Error('Set VITE_STAGING_FIREBASE_CONFIG to the isolated public Firebase web app config.')
+          }
+          NODE
+      - name: Build frontend
+        # Only the browser bundle has a hostname. The separate, discarded SSR bundle
+        # renders public pages offline and must not receive the browser-only QA override.
+        run: |
+          npx --no-install vite build
+          grep -Fqlr 'cyfsa-navigator-e2e-20261108.firebaseapp.com' dist/assets
+          env -u VITE_STAGING_FIREBASE_CONFIG node scripts/prerender.mjs
+        env:
+          VITE_LEGAL_CHAT_ENABLED: ${{ inputs.reviewed_ai && 'true' || '' }}
+          VITE_LEGAL_CHAT_REVIEWED_STARTER: ${{ inputs.reviewed_ai && 'true' || '' }}
+          VITE_REVIEWED_AI: ${{ inputs.reviewed_ai && 'true' || '' }}
+          VITE_STAGING_FIREBASE_CONFIG: ${{ vars.VITE_STAGING_FIREBASE_CONFIG }}
+      - name: Pin the staging Firebase auth iframe in the built security policy
+        run: |
+          node --input-type=module <<'NODE'
+          import {readFileSync, writeFileSync} from 'node:fs'
+          const file = 'dist/_headers'
+          const before = readFileSync(file, 'utf8')
+          const qa = 'https://cyfsa-navigator-e2e-20261108.firebaseapp.com'
+          const after = before.replace(/frame-src[^;\n]*/g, rule =>
+            rule.replace('https://gen-lang-client-0105737183.firebaseapp.com', qa))
+          if (!after.match(/frame-src[^;\n]*/g)?.every(rule => rule.split(/\s+/).includes(qa))) {
+            throw new Error('Missing isolated Firebase frame source')
+          }
+          writeFileSync(file, after)
+          NODE
       - name: Verify build artifact
         run: test -s dist/index.html && test -s dist/404.html && test -s dist/rights.html
       - name: Deploy static frontend to existing Direct Upload project
