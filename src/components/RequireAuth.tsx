@@ -51,13 +51,13 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  const handleSignIn = async () => {
+  const handleSignIn = async (useTestPassword = false) => {
     if (signInPending.current) return;
     signInPending.current = true;
     setSigningIn(true);
     setError(null);
     try {
-      const signedIn = stagingTestAuth
+      const signedIn = stagingTestAuth && useTestPassword
         ? (await signInWithEmailAndPassword(auth, testEmail, testPassword)).user
         : await signInMinimal();
       if (stagingTestAuth) setTestPassword("");
@@ -113,23 +113,24 @@ export default function RequireAuth({ children }: { children: ReactNode }) {
           case information.
         </p>
 
-        {stagingTestAuth && (
-          <div className="flex flex-col gap-3 w-full max-w-sm mb-4">
-            <p className="text-sm text-slate-600">Isolated staging test account</p>
-            <label className="text-left text-sm">Email<input type="email" autoComplete="username" value={testEmail} onChange={e => setTestEmail(e.target.value)} className="block w-full border rounded p-2" /></label>
-            <label className="text-left text-sm">Password<input type="password" autoComplete="current-password" value={testPassword} onChange={e => setTestPassword(e.target.value)} className="block w-full border rounded p-2" /></label>
-          </div>
-        )}
         <div className="flex flex-col sm:flex-row items-center gap-3">
           <button
-            onClick={handleSignIn}
+            onClick={() => void handleSignIn(false)}
             disabled={signingIn}
             className="w-full sm:w-auto px-6 py-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-sm font-semibold disabled:bg-slate-300 transition-all cursor-pointer shadow-xs"
           >
-            {signingIn ? "Signing in..." : stagingTestAuth ? "Sign in to staging" : "Sign in with Google"}
+            {signingIn ? "Signing in..." : "Sign in with Google"}
           </button>
         </div>
 
+        {stagingTestAuth && (
+          <details className="flex flex-col gap-3 w-full max-w-sm mb-4">
+            <summary className="cursor-pointer text-sm text-slate-600">Use a staging test account instead</summary>
+            <label className="text-left text-sm">Email<input type="email" autoComplete="username" value={testEmail} onChange={e => setTestEmail(e.target.value)} className="block w-full border rounded p-2" /></label>
+            <label className="text-left text-sm">Password<input type="password" autoComplete="current-password" value={testPassword} onChange={e => setTestPassword(e.target.value)} className="block w-full border rounded p-2" /></label>
+            <button type="button" disabled={signingIn} onClick={() => void handleSignIn(true)} className="mt-3 rounded-lg bg-slate-800 px-4 py-2 text-white">Sign in to staging</button>
+          </details>
+        )}
         {error && <p role="alert" className="text-xs text-red-600 mt-4 max-w-sm bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
         
         <p className="text-[11px] text-slate-600 mt-5 max-w-xs leading-normal">
