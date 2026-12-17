@@ -114,7 +114,7 @@ export default function PrivacyNoticeTab() {
             7. Retention Policy, Governance & Privacy Requests
           </h2>
           <p>
-            Case Workspace saves your Analyzer originals and reports privately to your Navigator account, so they appear wherever you sign in with that account. Only your account can open them. They are kept until you delete them, and they are not copied to Google Drive. The browser you use also keeps its own copy so your binder opens without a connection.
+            Case Workspace saves your Analyzer originals and reports privately to your Navigator account, so they appear wherever you sign in with that account. Only your account can open them. They are kept until you delete them under Saved documents in Case Workspace, and they are not copied to Google Drive. The browser you use also keeps its own copy so your binder opens without a connection.
           </p>
           {import.meta.env.VITE_ANALYZER_TEMP_RETENTION_ENABLED === 'true' ? (
             <p>

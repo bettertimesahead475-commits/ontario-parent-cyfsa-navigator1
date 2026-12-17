@@ -16,7 +16,7 @@
  * which are not yet applied to the live database.
  */
 import { CaseError, resolveActiveAccount, run, type CaseEnv, type Rest } from './_parent-cases';
-import { CASE_DOCUMENT_BUCKET } from './_case-documents';
+import { CASE_DOCUMENT_BUCKET, documentReportPrefix } from './_case-documents';
 import { requireOwnedMatter } from './_case-items';
 import { resolveSupabaseTarget } from './_supabase-target';
 
@@ -79,7 +79,7 @@ function bodyObject(body: unknown): Record<string, any> {
 }
 
 function reportPrefix(accountId: string, matterId: string, documentId: string): string {
-  return `reports/${accountId}/${matterId}/${documentId}/`;
+  return documentReportPrefix(accountId, matterId, documentId);
 }
 
 function checkedIds(matterId: string, documentId: unknown, analysisId?: unknown) {

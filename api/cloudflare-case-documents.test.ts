@@ -25,6 +25,7 @@ function memoryStore(options: { failRemove?: boolean; failPut?: boolean } = {}) 
       if (options.failRemove) throw new Error('remove failed');
       keys.forEach(k => objects.delete(k));
     }),
+    list: vi.fn(async (prefix: string) => [...objects.keys()].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length))),
   };
   return { store, objects };
 }
@@ -274,6 +275,23 @@ describe('case document storage (offline)', () => {
     // Deleting the last supporting document removes the points.
     await handleDeleteDocument(json('DELETE'), env, MATTER, second.id, { fetcher: db.fetcher, authenticate: verified(), store: s.store });
     expect(db.tables.navigator_case_items).toHaveLength(0);
+  });
+
+  it('deleting a document also deletes the full reports saved for it, unless another copy of the same text remains', async () => {
+    const db = fakeDb(); const s = memoryStore();
+    const text = 'Synthetic text with saved reports.';
+    const key = documentKeyFor(text);
+    await upload(db, s, { filename: 'first.pdf', mimeType: 'application/pdf', contentBase64: b64(PDF), extractedText: text });
+    await upload(db, s, { filename: 'second.txt', mimeType: 'text/plain', contentBase64: b64(TEXT), extractedText: text });
+    const report = `reports/acc-1/${MATTER}/${key}/basic-0000abcd.json`;
+    const otherDocReport = `reports/acc-1/${MATTER}/doc-ffffffff/basic-0000abcd.json`;
+    s.objects.set(report, new Uint8Array([1])); s.objects.set(otherDocReport, new Uint8Array([1]));
+    const [first, second] = db.tables.navigator_case_documents;
+    await handleDeleteDocument(json('DELETE'), env, MATTER, first.id, { fetcher: db.fetcher, authenticate: verified(), store: s.store });
+    expect(s.objects.has(report)).toBe(true);
+    await handleDeleteDocument(json('DELETE'), env, MATTER, second.id, { fetcher: db.fetcher, authenticate: verified(), store: s.store });
+    expect(s.objects.has(report)).toBe(false);
+    expect(s.objects.has(otherDocReport)).toBe(true);
   });
 
   it('links points that were synced before their original arrived, when the original is uploaded', async () => {

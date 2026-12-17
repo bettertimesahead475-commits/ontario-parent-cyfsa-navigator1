@@ -39,6 +39,13 @@ export interface ObjectStore {
   put(key: string, bytes: Uint8Array, mimeType: string): Promise<void>;
   get(key: string): Promise<Response | null>;
   remove(keys: string[]): Promise<void>;
+  /** Object names under a folder prefix, relative to it. Used to find a document's saved reports. */
+  list?(prefix: string, limit: number): Promise<string[]>;
+}
+
+/** Saved analysis reports for one document live under this folder (see _case-analysis-reports.ts). */
+export function documentReportPrefix(accountId: string, matterId: string, documentKey: string): string {
+  return `reports/${accountId}/${matterId}/${documentKey}/`;
 }
 
 export function supabaseObjectStore(env: CaseEnv, fetcher: typeof fetch): ObjectStore {
@@ -68,6 +75,17 @@ export function supabaseObjectStore(env: CaseEnv, fetcher: typeof fetch): Object
         headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: keys }),
       });
       if (!res.ok) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');
+    },
+    async list(prefix, limit) {
+      const res = await fetcher(new URL(`/storage/v1/object/list/${CASE_DOCUMENT_BUCKET}`, base).toString(), {
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(10000),
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prefix: prefix.replace(/\/$/, ''), limit, sortBy: { column: 'name', order: 'asc' } }),
+      });
+      if (!res.ok) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');
+      const rows = await res.json() as unknown;
+      if (!Array.isArray(rows)) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');
+      return rows.map(r => String((r as { name?: unknown }).name ?? '')).filter(n => n.endsWith('.json'));
     },
   };
 }
@@ -324,6 +342,12 @@ export async function removeDocumentRow(rest: Rest, store: ObjectStore, row: Rec
     successor = (same as { id: string }[]).find(r => r.id !== docId)?.id ?? null;
   }
   await store.remove([row.storage_path, ...(row.text_storage_path ? [row.text_storage_path] : [])]);
+  // With no other copy of the same text left in this case, the full reports saved for it go too.
+  if (pointKey && !successor && store.list) {
+    const prefix = documentReportPrefix(accountId, matterId, pointKey);
+    const names = await store.list(prefix, 1000);
+    await store.remove(names.map(name => prefix + name));
+  }
 
   // Points linked to this record, plus legacy points keyed by the text but not yet linked.
   const linked = await rest('GET', `navigator_case_items?select=id,analysis_id&matter_id=eq.${matterId}&account_id=eq.${accountId}&document_record_id=eq.${encodeURIComponent(docId)}&limit=5000`);
