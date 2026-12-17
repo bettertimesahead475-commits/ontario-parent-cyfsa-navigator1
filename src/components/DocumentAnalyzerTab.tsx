@@ -101,7 +101,6 @@ import {
   FullReportListenButton,
   NarrationBar,
 } from "./narration";
-import { FindingPresentationCard } from "./FindingPresentationCard";
 import { AgencyComplianceMatrixView } from "./AgencyComplianceMatrixView";
 import { buildComplianceMatrixFromReport } from "../../shared/complianceMatrixEngine";
 import { useNarration } from "../hooks/useNarration";
@@ -663,8 +662,7 @@ export default function DocumentAnalyzerTab() {
     catch { return {}; }
   });
 
-  // Professional 5-Tab Report Workspace state & independent report mode selection
-  const [reportWorkspaceTab, setReportWorkspaceTab] = useState<"brief" | "chronology" | "evidence" | "thresholds" | "findings" | "compliance">("brief");
+  // Independent report mode selection
   const [activeReportMode, setActiveReportMode] = useState<"quick" | "deep">("quick");
 
   // Helper to reliably detect whether any report is a Forensic In-Depth report
@@ -4607,48 +4605,12 @@ export default function DocumentAnalyzerTab() {
                         </div>
                       )}
 
-                      {/* 5-Tab Report Workspace Navigation Bar */}
-                      <div className="flex border-b border-slate-200 gap-1 overflow-x-auto pt-2" role="tablist">
-                        {[
-                          { id: "brief", label: "Lawyer Brief", icon: Briefcase, count: displayedReport.lawyerCaseBrief?.length },
-                          { id: "chronology", label: "Chronology", icon: Clock, count: (displayedReport.chronology?.length || 0) + (displayedReport.proceduralTimelineViolations?.length || 0) },
-                          { id: "evidence", label: "Evidence & Hearsay", icon: ShieldAlert, count: displayedReport.redFlags?.length },
-                          { id: "thresholds", label: "CYFSA Thresholds", icon: Scale, count: displayedReport.thresholdAnalysis?.length },
-                          { id: "findings", label: "Findings & Legal Assessment", icon: FileCheck, count: (displayedReport.whatToVerify?.length || 0) + (displayedReport.whatIsMissing?.length || 0) + (displayedReport.whatToAskALawyer?.length || 0) },
-                          { id: "compliance", label: "Agency Compliance Matrix", icon: Scale, count: displayedReport.complianceMatrix?.items?.length },
-                        ].map(tab => {
-                          const Icon = tab.icon;
-                          const isActive = reportWorkspaceTab === tab.id;
-                          return (
-                            <button
-                              key={tab.id}
-                              role="tab"
-                              aria-selected={isActive}
-                              onClick={() => setReportWorkspaceTab(tab.id as any)}
-                              className={`px-4 py-2.5 text-xs font-sans font-bold flex items-center gap-2 border-b-2 transition-all whitespace-nowrap cursor-pointer ${
-                                isActive
-                                  ? "border-brand-600 text-brand-700 bg-brand-50/50"
-                                  : "border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300"
-                              }`}
-                            >
-                              <Icon className={`w-3.5 h-3.5 ${isActive ? "text-brand-600" : "text-slate-500"}`} />
-                              <span>{tab.label}</span>
-                              {tab.count !== undefined && tab.count > 0 && (
-                                <span className={`px-1.5 py-0.2 rounded-full text-[10px] ${
-                                  isActive ? "bg-brand-600 text-white" : "bg-slate-200 text-slate-700"
-                                }`}>
-                                  {tab.count}
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
+                      {/* One-page report (restored Oct 2026 layout): every section in one scrolling page */}
 
                       {/* ============================================================ */}
-                      {/* TAB 1: LAWYER BRIEF                                           */}
+                      {/* SECTION 1: LAWYER BRIEF                                       */}
                       {/* ============================================================ */}
-                      {reportWorkspaceTab === "brief" && (
+                      {(
                         <div className="space-y-5 animate-fadeIn">
                           {/* Educational Notice */}
                           <div className="p-3 bg-[#fffbeb] border border-[#fef3c7]/80 rounded-xl text-xs text-amber-900 flex gap-2">
@@ -4901,9 +4863,199 @@ export default function DocumentAnalyzerTab() {
                       )}
 
                       {/* ============================================================ */}
-                      {/* TAB 2: CHRONOLOGY                                             */}
+                      {/* SECTION 2: EVIDENCE & HEARSAY                                 */}
                       {/* ============================================================ */}
-                      {reportWorkspaceTab === "chronology" && (
+                      {(
+                        <div className="space-y-4 animate-fadeIn">
+                          <FoldableSection 
+                            title={
+                              <div className="flex items-center justify-between w-full">
+                                <span>Evidence Objections & Hearsay ({displayedReport.redFlags?.length || 0})</span>
+                                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
+                                   <SectionListenButton 
+                                     sectionId="redFlags" 
+                                     segments={reportSegments} 
+                                     sectionTitle="Evidence Findings" 
+                                     label="Listen to Findings" 
+                                   />
+                                   <input type="checkbox" checked={factCheckEnabled} onChange={() => setFactCheckEnabled(!factCheckEnabled)} />
+                                   <span className="text-[9px]">Fact-Check</span>
+                                </div>
+                              </div>
+                            }
+                            icon={<ShieldAlert className="w-4 h-4 text-rose-600 animate-pulse" />} 
+                            isOpen={openReportSections.redFlags}
+                            onToggle={() => setOpenReportSections(prev => ({ ...prev, redFlags: !prev.redFlags }))}
+                          >
+                            <div className="space-y-4">
+                              {/* Platform-Level Explanation: Parents Rights & Court Formalities */}
+                              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-start gap-2.5 text-xs text-slate-700">
+                                <Info className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
+                                <div className="leading-relaxed">
+                                  <strong className="text-slate-900 font-bold">Platform Educational Guidance:</strong> CYFSA Navigator analyzes document evidence and connects findings to official Ontario court forms for educational purposes. Parents have the legal right to represent themselves without a lawyer; legal representation is optional. However, specific court formalities are legally mandatory: affidavits (Forms 14A and 35.1A) must be sworn or affirmed before an authorized commissioner (available free of charge at Ontario family court counters), and all materials must adhere to strict Family Law Rules filing and service timelines.
+                                </div>
+                              </div>
+
+                              {(displayedReport.redFlags || []).map((flag: any, idx: number) => {
+                                const flagId = flag.id || `rf-${idx + 1}`;
+                                const isFlagActive = narration.isSegmentActive(`rf-${flagId}`);
+                                return (
+                                  <div
+                                    key={flagId}
+                                    id={`red-flag-card-${flagId}`}
+                                    className={`bg-white border p-4.5 rounded-xl space-y-3.5 text-xs shadow-xs transition-colors ${
+                                      isFlagActive ? "border-rose-400 ring-2 ring-rose-500 bg-rose-50/30" : "border-gray-200 hover:border-brand-200"
+                                    }`}
+                                  >
+                                    <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-gray-100">
+                                      <div className="flex flex-wrap items-center gap-1.5">
+                                        <span className={`px-2.5 py-1 rounded-md text-[10px] font-sans font-bold tracking-wide uppercase ${
+                                          flag.severity?.includes("CRITICAL") ? "bg-rose-100 text-rose-800" : flag.severity?.includes("Worth") ? "bg-amber-100 text-amber-800" : "bg-brand-100 text-brand-800"
+                                        }`}>
+                                          {flag.severity}
+                                        </span>
+                                        {flag.modelSeverity && flag.modelSeverity !== flag.severity && (
+                                          <span className="text-[10px] font-sans text-slate-600" title={flag.severityCapReason || ""}>
+                                            Model severity: {flag.modelSeverity}. {flag.severityCapReason || "Limited by the quotation check."}
+                                          </span>
+                                        )}
+                                        <span className="font-sans font-bold text-rose-800 text-xs px-2 py-0.5 bg-rose-50 rounded-md border border-rose-100">
+                                          {flag.category}
+                                        </span>
+                                        {flag.evidenceClassification && (
+                                          <span className="px-2 py-0.5 rounded-md text-[10px] font-sans font-bold bg-slate-100 text-slate-800 border border-slate-200 uppercase tracking-wide">
+                                            Evidence: {flag.evidenceClassification}
+                                          </span>
+                                        )}
+                                        {factCheckEnabled && (() => {
+                                          // An internal-reference match is NOT verification against official legislation.
+                                          const status = effectiveCitationStatus(flag);
+                                          const matched = status === "INTERNAL_REFERENCE_MATCH";
+                                          const none = status === "NONE";
+                                          return (
+                                            <span
+                                              className={`px-2 py-0.5 rounded-md text-[10px] font-sans font-bold tracking-wide uppercase ${
+                                                matched ? "bg-sky-100 text-sky-800" : none ? "bg-slate-100 text-slate-700" : "bg-rose-100 text-rose-800"
+                                              }`}
+                                              title={flag.citationReason || "Review this citation against official sources or with legal counsel"}
+                                            >
+                                              {matched ? "Internal reference match" : none ? "No statute cited" : "Citation unverified"}
+                                            </span>
+                                          );
+                                        })()}
+                                        {flag.forensicVerification && (
+                                          <span
+                                            className={`px-2 py-0.5 rounded-md text-[10px] font-sans font-bold tracking-wide uppercase border ${
+                                              flag.forensicVerification.verdict === "SUPPORTED"
+                                                ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                                : flag.forensicVerification.verdict === "NEEDS_CONTEXT"
+                                                  ? "bg-slate-50 text-slate-700 border-slate-200"
+                                                  : "bg-amber-50 text-amber-800 border-amber-200"
+                                            }`}
+                                            title={flag.forensicVerification.note || ""}
+                                          >
+                                            Second review: {String(flag.forensicVerification.verdict || "").replace("_", " ")}
+                                          </span>
+                                        )}
+                                      </div>
+                                      {flag.legalReference && (
+                                        <button
+                                          onClick={() => openLegislativeReference(flag.legalReference)}
+                                          className="font-sans text-brand-700 hover:text-brand-900 font-bold text-xs bg-brand-50 hover:bg-brand-100 border border-brand-200 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer shadow-2xs"
+                                          title="Open the statute reference for this citation"
+                                        >
+                                          <Scale className="w-3.5 h-3.5 text-brand-600" /> Statute reference: {flag.legalReference} ↗
+                                        </button>
+                                      )}
+                                    </div>
+                                    {flag.phraseDetected && (
+                                      <div className="space-y-1.5 bg-slate-50/80 p-3 border border-slate-200/80 rounded-xl">
+                                        <div className="flex justify-between items-center">
+                                          <span className="text-[10px] font-sans font-bold text-slate-500 uppercase tracking-wider">Phrase in Document:</span>
+                                          <button
+                                            onClick={() => {
+                                              setSearchQuery(flag.phraseDetected);
+                                              const docViewer = document.getElementById("file-plain-content-viewer") || document.getElementById("file-plain-viewer");
+                                              if (docViewer) {
+                                                docViewer.scrollIntoView({ behavior: "smooth", block: "center" });
+                                              }
+                                            }}
+                                            className="text-xs font-sans text-brand-700 bg-brand-50 hover:bg-brand-100 hover:text-brand-900 font-semibold px-2.5 py-1 rounded-md border border-brand-200 transition-colors cursor-pointer"
+                                          >
+                                            🔍 Locate Phrase
+                                          </button>
+                                        </div>
+                                        <p className="italic text-slate-800 leading-relaxed font-sans bg-white p-3 border-l-4 border-amber-400 rounded-r-lg border-y border-r border-slate-200 text-xs shadow-2xs">
+                                          "{flag.phraseDetected}"
+                                        </p>
+                                        {(() => {
+                                          const display = QUOTE_DISPLAY[effectiveQuoteStatus(flag)];
+                                          const page = flag.quoteLocation?.page;
+                                          return display.verified ? (
+                                            <p className="text-[10.5px] font-sans text-emerald-700 flex items-center gap-1">
+                                              <Check className="w-3 h-3 shrink-0" /> {display.label}{page ? ` (page ${page})` : ""}
+                                            </p>
+                                          ) : (
+                                            <p className="text-[10.5px] font-sans font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2 py-1">
+                                              ⚠️ {display.label}{page ? ` (page ${page})` : ""}
+                                            </p>
+                                          );
+                                        })()}
+                                        {flag.verificationNote && (
+                                          <p className="text-[10.5px] font-sans font-semibold text-amber-800">{flag.verificationNote}</p>
+                                        )}
+                                        {flag.classificationCaveat && (
+                                          <p className="text-[10.5px] font-sans font-semibold text-amber-800">{flag.classificationCaveat}</p>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {flag.forensicVerification?.note && (
+                                      <div className="text-[11px] font-sans text-slate-700 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                                        <strong>Independent second review:</strong> {flag.forensicVerification.note}
+                                        {flag.originalSeverity && flag.originalSeverity !== flag.severity && (
+                                          <span className="block mt-1 text-slate-500">Severity adjusted from "{flag.originalSeverity}" after review.</span>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    <div className="text-slate-700 leading-relaxed text-xs space-y-1 font-sans">
+                                      <span className="font-bold text-slate-900 block text-xs">Evidentiary Assessment:</span>
+                                      <FormattedReportText content={flag.explanation} />
+                                    </div>
+
+                                    {flag.locationInDocument && (
+                                      <div className="flex items-center gap-1.5 p-2 bg-brand-50/50 border border-brand-100/60 rounded-lg text-xs font-sans text-brand-950">
+                                        <span className="shrink-0">📌</span>
+                                        <span><strong>Verification Locator:</strong> <span className="underline font-semibold">{flag.locationInDocument}</span></span>
+                                      </div>
+                                    )}
+
+                                    {(flag.parentActionStep || flag.verifyRequirement) && (
+                                      <div className="p-3.5 bg-brand-50/70 border border-brand-100 rounded-xl text-xs text-brand-950 font-sans space-y-1.5">
+                                        <div className="font-bold text-brand-900 border-b border-brand-100 pb-1 flex items-center gap-1.5 text-xs">
+                                          <span>💡</span> Parent Action &amp; Defense Step:
+                                        </div>
+                                        <FormattedReportText content={flag.parentActionStep || flag.verifyRequirement} />
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                              {(!displayedReport.redFlags || displayedReport.redFlags.length === 0) && (
+                                <div className="p-4 bg-emerald-50 text-emerald-800 text-xs rounded-xl border border-emerald-100 font-medium flex items-center gap-2">
+                                  <Check className="w-4 h-4" /> No severe hearsay or timeline objections flagged.
+                                </div>
+                              )}
+                            </div>
+                          </FoldableSection>
+                        </div>
+                      )}
+
+                      {/* ============================================================ */}
+                      {/* SECTION 3: CHRONOLOGY                                         */}
+                      {/* ============================================================ */}
+                      {(
                         <div className="space-y-5 animate-fadeIn">
                           {((displayedReport.chronology?.length ?? 0) > 0 || (displayedReport.contradictions?.length ?? 0) > 0) ? (
                             <div className="bg-white border border-gray-200 rounded-xl p-4 space-y-4 text-xs font-sans" id="report-chronology">
@@ -5111,68 +5263,9 @@ export default function DocumentAnalyzerTab() {
                       )}
 
                       {/* ============================================================ */}
-                      {/* TAB 3: EVIDENCE & HEARSAY                                     */}
+                      {/* SECTION 4: CYFSA THRESHOLDS                                   */}
                       {/* ============================================================ */}
-                      {reportWorkspaceTab === "evidence" && (
-                        <div className="space-y-4 animate-fadeIn">
-                          <FoldableSection 
-                            title={
-                              <div className="flex items-center justify-between w-full">
-                                <span>Evidence Objections & Hearsay ({displayedReport.redFlags?.length || 0})</span>
-                                <div className="flex items-center gap-2" onClick={(e) => e.stopPropagation()}>
-                                   <SectionListenButton 
-                                     sectionId="redFlags" 
-                                     segments={reportSegments} 
-                                     sectionTitle="Evidence Findings" 
-                                     label="Listen to Findings" 
-                                   />
-                                   <input type="checkbox" checked={factCheckEnabled} onChange={() => setFactCheckEnabled(!factCheckEnabled)} />
-                                   <span className="text-[9px]">Fact-Check</span>
-                                </div>
-                              </div>
-                            }
-                            icon={<ShieldAlert className="w-4 h-4 text-rose-600 animate-pulse" />} 
-                            isOpen={openReportSections.redFlags}
-                            onToggle={() => setOpenReportSections(prev => ({ ...prev, redFlags: !prev.redFlags }))}
-                          >
-                            <div className="space-y-4">
-                              {/* Platform-Level Explanation: Parents Rights & Court Formalities */}
-                              <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-xl flex items-start gap-2.5 text-xs text-slate-700">
-                                <Info className="w-4 h-4 text-brand-600 shrink-0 mt-0.5" />
-                                <div className="leading-relaxed">
-                                  <strong className="text-slate-900 font-bold">Platform Educational Guidance:</strong> CYFSA Navigator analyzes document evidence and connects findings to official Ontario court forms for educational purposes. Parents have the legal right to represent themselves without a lawyer; legal representation is optional. However, specific court formalities are legally mandatory: affidavits (Forms 14A and 35.1A) must be sworn or affirmed before an authorized commissioner (available free of charge at Ontario family court counters), and all materials must adhere to strict Family Law Rules filing and service timelines.
-                                </div>
-                              </div>
-
-                              {(displayedReport.redFlags || []).map((flag: any, idx: number) => {
-                                const flagId = flag.id || `rf-${idx + 1}`;
-                                const isFlagActive = narration.isSegmentActive(`rf-${flagId}`);
-                                return (
-                                  <FindingPresentationCard
-                                    key={flagId}
-                                    flag={flag}
-                                    idx={idx}
-                                    narrationActive={isFlagActive}
-                                    factCheckEnabled={factCheckEnabled}
-                                    openLegislativeReference={openLegislativeReference}
-                                    setSearchQuery={setSearchQuery}
-                                  />
-                                );
-                              })}
-                              {(!displayedReport.redFlags || displayedReport.redFlags.length === 0) && (
-                                <div className="p-4 bg-emerald-50 text-emerald-800 text-xs rounded-xl border border-emerald-100 font-medium flex items-center gap-2">
-                                  <Check className="w-4 h-4" /> No severe hearsay or timeline objections flagged.
-                                </div>
-                              )}
-                            </div>
-                          </FoldableSection>
-                        </div>
-                      )}
-
-                      {/* ============================================================ */}
-                      {/* TAB 4: CYFSA THRESHOLDS                                       */}
-                      {/* ============================================================ */}
-                      {reportWorkspaceTab === "thresholds" && (
+                      {(
                         <div className="space-y-5 animate-fadeIn">
                           {/* Immediate Life-Safety Protection Thresholds */}
                           <FoldableSection
@@ -5337,9 +5430,9 @@ export default function DocumentAnalyzerTab() {
                       )}
 
                       {/* ============================================================ */}
-                      {/* TAB 5: FINDINGS & LEGAL ASSESSMENT                            */}
+                      {/* SECTION 5: FINDINGS & LEGAL ASSESSMENT                        */}
                       {/* ============================================================ */}
-                      {reportWorkspaceTab === "findings" && (
+                      {(
                         <div className="space-y-5 animate-fadeIn">
                           {/* Section Header Explanation */}
                           <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-1">
@@ -5553,9 +5646,9 @@ export default function DocumentAnalyzerTab() {
                       )}
 
                       {/* ============================================================ */}
-                      {/* TAB 6: AGENCY COMPLIANCE MATRIX                              */}
+                      {/* SECTION 6: AGENCY COMPLIANCE MATRIX                          */}
                       {/* ============================================================ */}
-                      {reportWorkspaceTab === "compliance" && (
+                      {(
                         <div className="space-y-5 animate-fadeIn">
                           <AgencyComplianceMatrixView
                             matrix={displayedReport.complianceMatrix}

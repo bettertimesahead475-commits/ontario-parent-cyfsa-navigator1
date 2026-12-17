@@ -157,16 +157,8 @@ const FIFTEEN_QUESTIONS_CONFIG: QuestionConfig[] = [
   { num: 15, label: "Missing Records to Verify", key: "q15_whatRecordsAreMissing" },
 ];
 
-export const AgencyComplianceMatrixView: React.FC<AgencyComplianceMatrixViewProps> = ({
-  matrix,
-  openLegislativeReference,
-}) => {
-  const [activeCategory, setActiveCategory] = useState<string>("ALL");
-  const [activeMode, setActiveMode] = useState<"educational" | "courtroom">("educational");
-  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
-  const [showParentAssistanceCard, setShowParentAssistanceCard] = useState<boolean>(true);
-  const [activeAssessmentIndex, setActiveAssessmentIndex] = useState<number>(0);
-
+export const AgencyComplianceMatrixView: React.FC<AgencyComplianceMatrixViewProps> = (props) => {
+  const { matrix } = props;
   if (!matrix || !matrix.items || matrix.items.length === 0) {
     return (
       <div className="p-6 bg-slate-50 border border-slate-200 rounded-2xl text-center space-y-2">
@@ -178,6 +170,20 @@ export const AgencyComplianceMatrixView: React.FC<AgencyComplianceMatrixViewProp
       </div>
     );
   }
+
+  // The populated view keeps all of its hooks in its own component, so they run in the same order on every render.
+  return <AgencyComplianceMatrixContent {...props} matrix={matrix} />;
+};
+
+const AgencyComplianceMatrixContent: React.FC<AgencyComplianceMatrixViewProps & { matrix: ComplianceMatrixReport }> = ({
+  matrix,
+  openLegislativeReference,
+}) => {
+  const [activeCategory, setActiveCategory] = useState<string>("ALL");
+  const [activeMode, setActiveMode] = useState<"educational" | "courtroom">("educational");
+  const [expandedItems, setExpandedItems] = useState<Record<string, boolean>>({});
+  const [showParentAssistanceCard, setShowParentAssistanceCard] = useState<boolean>(true);
+  const [activeAssessmentIndex, setActiveAssessmentIndex] = useState<number>(0);
 
   const filteredItems = useMemo(() => {
     if (activeCategory === "ALL") return matrix.items;
