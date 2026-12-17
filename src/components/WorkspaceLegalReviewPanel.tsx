@@ -269,7 +269,7 @@ function CaseReview({ owner, caseId }: { owner: string; caseId: string }) {
       <h2 className="text-base font-bold">Legal Assistant: ask about your case</h2>
       <p>Ask about your documents or ask a general Ontario child-protection question, such as what to expect at a hearing. If the files do not answer your question, the assistant can give general guidance and say what the record does not establish. This is legal information, not legal advice.</p>
       <p className="text-xs text-slate-600">
-        Original files stay in this browser. Navigator receives the names and extracted text of the files you choose.
+        Original files are not sent for this review. Navigator receives the names and extracted text of the files you choose.
         The AI provider receives selected text and any analysis notes shown in the case brief below, your question, and up to two previous turns for that selection. It does not attach the original file or send the filename as a separate field. The selected text can still contain personal details.
         The provider may keep that information under its own rules, separate from Navigator’s temporary Analyzer storage policy.
       </p>

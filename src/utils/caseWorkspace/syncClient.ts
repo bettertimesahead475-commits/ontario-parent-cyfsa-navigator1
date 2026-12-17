@@ -179,8 +179,21 @@ export const browserSyncStorage: SyncStorage = {
   remove: key => { if (typeof localStorage !== 'undefined') localStorage.removeItem(key); },
 };
 
-const ATTACHABLE_TYPES = new Set(['application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+const ATTACHABLE_TYPES = new Set([
+  'application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif',
+]);
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * True when a file can be kept with the account as it is: a supported type and its original bytes in hand.
+ * Lets callers skip files that never could be (an audio recording's transcript, say) without queueing a job
+ * that would only show up as a failed save.
+ */
+export function canAttachOriginal(input: { mimeType: string; originalContent: string | null | undefined }): boolean {
+  if (!ATTACHABLE_TYPES.has(input.mimeType) || !input.originalContent) return false;
+  return input.mimeType === 'text/plain' || BASE64.test(input.originalContent.slice(0, 4096));
+}
 
 export type AttachOutcome =
   | { status: 'attached'; documentId: string | null; duplicate: boolean }

@@ -77,7 +77,7 @@ beforeEach(() => {
   vi.spyOn(console, "warn").mockImplementation(() => {});
 });
 
-it("automatically files every batch upload and report in the initially selected case in this browser only", async () => {
+it("automatically files every batch upload and report in the initially selected case and hands each to the account save", async () => {
   mockAuth.currentUser = { uid: "synthetic-bulk-owner" };
   setQueueOwnerProvider(() => mockAuth.currentUser?.uid ?? null);
   writeLocalSelectedCase("synthetic-bulk-owner", "selected-synthetic-case");
@@ -105,7 +105,8 @@ it("automatically files every batch upload and report in the initially selected 
     expect(analyzeCalls()).toHaveLength(2);
     expect(saved.map(r => r.filename).sort()).toEqual(["first-synthetic.txt", "second-synthetic.txt"]);
     expect(saved.every(r => r.originalContent && r.reports.basic)).toBe(true);
-    expect(mockApiFetch.mock.calls.some(([url]) => String(url).startsWith("/api/workspace/cases"))).toBe(false);
+    // Each file is also handed to the account save queue, so it follows the parent to other devices.
+    await waitFor(() => expect(mockApiFetch.mock.calls.some(([url]) => /^\/api\/(workspace\/cases|review-matters)/.test(String(url)))).toBe(true));
   } finally {
     setQueueOwnerProvider(() => null);
   }
@@ -143,7 +144,8 @@ it("serializes rapid separate picker selections without duplicate requests and p
     expect(analyzeCalls()).toHaveLength(2);
     const requestIds = analyzeCalls().map(([, init]) => new Headers(init?.headers).get("X-Analysis-Id"));
     expect(new Set(requestIds).size).toBe(2);
-    expect(mockApiFetch.mock.calls.some(([url]) => String(url).startsWith("/api/workspace/cases"))).toBe(false);
+    // Each file is also handed to the account save queue, so it follows the parent to other devices.
+    await waitFor(() => expect(mockApiFetch.mock.calls.some(([url]) => /^\/api\/(workspace\/cases|review-matters)/.test(String(url)))).toBe(true));
   } finally { setQueueOwnerProvider(() => null); }
 });
 

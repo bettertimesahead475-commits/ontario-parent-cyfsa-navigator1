@@ -41,7 +41,7 @@ describe("attachOriginalDocument", () => {
 
   it("skips files it cannot keep rather than sending something unknown", async () => {
     const apiFetch = route(() => json({}, 201));
-    expect(await attachOriginalDocument({ ...base, mimeType: "image/png", originalContent: PDF_B64 }, { apiFetch, storage: memory() })).toEqual({ status: "skipped", reason: "unsupported-type" });
+    expect(await attachOriginalDocument({ ...base, mimeType: "audio/mpeg", originalContent: PDF_B64 }, { apiFetch, storage: memory() })).toEqual({ status: "skipped", reason: "unsupported-type" });
     expect(await attachOriginalDocument({ ...base, originalContent: null }, { apiFetch, storage: memory() })).toEqual({ status: "skipped", reason: "no-original" });
     expect(await attachOriginalDocument({ ...base, originalContent: "not base64 !!" }, { apiFetch, storage: memory() })).toEqual({ status: "skipped", reason: "original-not-base64" });
     expect(apiFetch).not.toHaveBeenCalled();

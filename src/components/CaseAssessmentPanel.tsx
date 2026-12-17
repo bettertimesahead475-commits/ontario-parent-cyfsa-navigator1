@@ -210,7 +210,7 @@ function CaseAssessment({ matterId, browserBinder, owner }: { matterId: string; 
             </p>
             {browserBinder && <p className="text-sm">
               Confirming sends the names and extracted text of the {selected.length} selected files for AI processing.
-              The original files stay in this browser. Navigator can recover an encrypted copy for 24 hours, then schedules it for deletion,
+              The original files are not sent to the AI provider. Navigator can recover an encrypted copy for 24 hours, then schedules it for deletion,
               and saves your copy in this browser. The AI provider’s own retention rules may differ.
             </p>}
             <div className="flex gap-2">

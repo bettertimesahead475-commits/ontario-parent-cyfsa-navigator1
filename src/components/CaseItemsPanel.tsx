@@ -140,7 +140,7 @@ export default function CaseItemsPanel({ matterId }: { matterId: string }) {
   const documentSection = (documents.length > 0 || docNotice) && (
     <section aria-labelledby="case-documents-heading" className="space-y-2">
       <h2 id="case-documents-heading" className="text-base font-bold text-slate-900">Saved documents</h2>
-      <p className="text-xs text-slate-600">Deleting a document removes its original and the points taken from it. This cannot be undone.</p>
+      <p className="text-xs text-slate-600">These are saved to your account and open on any device you sign in from. Deleting one removes its original, its saved reports and the points taken from it from your account. This cannot be undone. A copy already in this browser's binder stays until you clear this browser's data.</p>
       {docNotice && <p role="status" className="text-xs text-slate-700">{docNotice}</p>}
       {documents.length > 0 && <ul className="space-y-2">
         {documents.map(doc => (

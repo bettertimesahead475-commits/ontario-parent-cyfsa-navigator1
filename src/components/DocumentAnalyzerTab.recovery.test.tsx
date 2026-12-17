@@ -111,7 +111,8 @@ it("files a resumed report only against its matching analyzed document and start
   });
   expect(docs[0].filename).toBe("right-file.txt");
   expect(docs[0].originalContent).toBe(content);
-  expect(mockApiFetch.mock.calls.some(([url]) => String(url).startsWith("/api/workspace/cases"))).toBe(false);
+  // Each file is also handed to the account save queue, so it follows the parent to other devices.
+  await waitFor(() => expect(mockApiFetch.mock.calls.some(([url]) => /^\/api\/(workspace\/cases|review-matters)/.test(String(url)))).toBe(true));
   await waitFor(() => {
     const saved = JSON.parse(localStorage.getItem(progressKey) || "{}").organizedFiles;
     expect(saved.map((f: { analysisStatus: string }) => f.analysisStatus)).toEqual(["completed", "analyzing"]);
