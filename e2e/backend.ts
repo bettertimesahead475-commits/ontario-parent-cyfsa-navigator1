@@ -432,7 +432,7 @@ export class E2EBackend {
           const prompt = String(params?.messages?.[0]?.content?.[0]?.text ?? "");
           this.lastAssistantPrompt = prompt;
           this.assistantPrompts.push(prompt);
-          if (this.assistantHold) await this.assistantHold;
+          if (this.assistantHold !== null) await this.assistantHold;
           return { text: (this.assistantScript ?? scriptedAssistantReply)(prompt), model: "e2e-scripted", durationMs: 1 };
         },
       });

@@ -10,7 +10,8 @@
 import { clean, escapeRegExp, matchForm, stripChars } from './text';
 
 const W = '[\\p{L}\\p{N}_]';
-const ELLIPSIS = /\s*(?:\[\s*\.\.\.\s*\]|\.\.\.)\s*/g;
+// Spaces around an ellipsis do not matter: each fragment is trimmed after the split.
+const ELLIPSIS = /\[\s*\.\.\.\s*\]|\.\.\./g;
 const BRACKET = /\[[^\]\n]{1,40}\]/;
 const BRACKET_ALL = /\[[^\]\n]{1,40}\]/g;
 const SPACE_HYPHEN = /([\p{L}\p{N}_])- (?=[a-z])/gu;
