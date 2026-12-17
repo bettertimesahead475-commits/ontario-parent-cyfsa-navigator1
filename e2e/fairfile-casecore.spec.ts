@@ -152,7 +152,16 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
   test("analyses the three files together, checks every citation, and opens one back to its source", async () => {
     await showCase(page, CASE_A, [AFFIDAVIT, LETTER, NOTE]);
     const panel = page.getByRole("region", { name: "Case assessment" });
-    await page.getByRole("button", { name: "Case assessment from your documents" }).click();
+    // The panel starts over once Firebase finishes signing in, which can close it again; reopen until it lists the files.
+    const toggle = panel.getByRole("button", { name: "Case assessment from your documents" });
+    try {
+      await expect(async () => {
+        if (await toggle.getAttribute("aria-expanded") !== "true") await toggle.click();
+        await expect(panel.getByRole("checkbox", { name: AFFIDAVIT })).toBeVisible({ timeout: 2_000 });
+      }).toPass({ timeout: 30_000 });
+    } catch (error) {
+      throw new Error(`The assessment panel never listed the files. It showed: ${await panel.innerText()}`, { cause: error });
+    }
     for (const f of [AFFIDAVIT, LETTER, NOTE]) await expect(panel.getByRole("checkbox", { name: f })).toBeChecked();
     await expect(panel.getByRole("checkbox", { name: OTHER_NOTE })).toHaveCount(0);
     await page.getByRole("button", { name: "Generate assessment" }).click();
