@@ -36,6 +36,7 @@ import type { GenerateFn } from '../../api/services/analyzerSections';
 import type { StoredReport } from './_case-assessment';
 import { referenceOf } from '../../src/utils/caseWorkspace/caseSourcePacket';
 import { loadKnowledgeBaseFromD1, type D1Like } from '../../shared/legal-intelligence/d1-kb';
+import { qaScriptedGenerate, type QaScriptedEnv } from './_qa-scripted-model';
 import {
   ASSISTANT_DISCLAIMER,
   ASSISTANT_LIMITS,
@@ -51,7 +52,7 @@ import {
   type HistoryTurn,
 } from '../../shared/caseAssistant';
 
-export type CaseAssistantEnv = CaseEnv & ModelAdapterEnv & OpaCoachEnv & {
+export type CaseAssistantEnv = CaseEnv & ModelAdapterEnv & OpaCoachEnv & QaScriptedEnv & {
   /** Messages per signed-in account per 24 hours. Default 50; 0 switches the assistant off for signed-in users. */
   CASE_ASSISTANT_DAILY_LIMIT?: string;
   /** Messages per visitor IP per 24 hours for people who are not signed in. Default 10; 0 means sign-in is required. */
@@ -444,7 +445,7 @@ export async function handleCaseAssistant(request: Request, env: CaseAssistantEn
   const law = await (deps.loadLaw ? deps.loadLaw().catch(() => []) : loadLawSections(env, now));
   const context = buildAssistantContext({ query, history, documents: material.documents, findings: material.findings, law });
   try {
-    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher);
+    const generate = deps.generate || qaScriptedGenerate(env, request, 'assistant') || createCloudflareGenerateFn(env, fetcher);
     const result = await generate(
       {
         system: buildAssistantSystemPrompt(),
