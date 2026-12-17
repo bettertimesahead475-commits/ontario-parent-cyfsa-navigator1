@@ -120,13 +120,14 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "
     const [download] = await Promise.all([page.waitForEvent("download"), docRow.getByRole("button", { name: "Download original" }).click()]);
     expect(download.suggestedFilename()).toBe(FILE);
     expect(readFileSync(await download.path(), "utf8")).toBe(TEXT);
+    // The original is saved privately to this account before another account signs in on the same browser.
+    await expect.poll(() => privateWrites.some(path => path.endsWith("/documents"))).toBe(true);
+    await expect.poll(() => backend.tables.navigator_case_documents.map((row: { filename: string }) => row.filename)).toContain(FILE);
     await page.evaluate(uid => localStorage.setItem("e2e_identity", JSON.stringify({ uid, email: "other.e2e@example.test" })), E2E_OTHER_UID);
     await page.reload();
     await expect(docs.getByText("No files saved for this case yet.", { exact: false })).toBeVisible();
     await expect(savedButtons.getByRole("button")).toHaveCount(0);
     await expect(selectedPanel).toHaveCount(0);
-    expect(privateWrites.some(path => path.endsWith("/documents"))).toBe(true);
-    await expect.poll(() => backend.tables.navigator_case_documents.map((row: { filename: string }) => row.filename)).toContain(FILE);
     expect(backend.analyzeCalls).toBe(analyzedCount);
   });
 }
