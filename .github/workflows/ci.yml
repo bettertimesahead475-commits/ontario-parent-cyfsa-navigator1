@@ -116,3 +116,8 @@ jobs:
         env:
           VITE_CASE_ASSESSMENT_BROWSER_ENABLED: 'true'
         run: npm run test:e2e -- e2e/binder-final-assessment.spec.ts
+
+      - name: Parent report branding (synthetic data, mocked AI)
+        env:
+          VITE_PARENT_REPORT_UI: 'true'
+        run: npm run test:e2e -- e2e/analyzer-report-branding.spec.ts
