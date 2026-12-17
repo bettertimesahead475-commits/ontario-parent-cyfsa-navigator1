@@ -46,9 +46,17 @@ describe('Cloudflare analyzer worker release isolation', () => {
   // a config with it cannot be deployed. Restoring it is a deliberate change made together with the plan upgrade.
   it('the live executor config sets no CPU limit while the account is on the Workers Free plan', () => {
     expect(stagingExecutor.limits?.cpu_ms).toBeUndefined();
+    expect(preflight.limits?.cpu_ms).toBeUndefined();
+    expect(retired.limits?.cpu_ms).toBeUndefined();
   });
 
-  it('the (undeployed) production consumer config keeps its explicit CPU limit for a paid plan', () => {
+  it('preserves standard forensic output, job checkpoints, and the 4-run claim cap on the live executor', () => {
+    expect(stagingExecutor.vars.ANALYZER_FORENSIC_OUTPUT).not.toBe('compact');
+    expect(stagingExecutor.vars.ANALYZER_JOB_CHECKPOINTS).toBe('on');
+    expect(stagingExecutor.vars.ANALYZER_MAX_JOB_CLAIMS).toBe('4');
+  });
+
+  it('the (undeployed) production consumer config keeps its explicit CPU limit for a paid plan (not Free-plan compatible)', () => {
     expect(production.limits?.cpu_ms).toBeGreaterThanOrEqual(30000);
   });
 });
