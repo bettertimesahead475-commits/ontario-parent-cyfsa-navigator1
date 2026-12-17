@@ -25,7 +25,11 @@ import { stableHash } from '../../src/utils/caseWorkspace/analysisToWorkspace';
 export const CASE_DOCUMENT_BUCKET = 'case_documents';
 export const MAX_ORIGINAL_BYTES = 15 * 1024 * 1024;
 export const MAX_TEXT_CHARS = 2_000_000;
-const ALLOWED_TYPES = new Set(['application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document']);
+const ALLOWED_TYPES = new Set([
+  'application/pdf', 'text/plain', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  // Photos of letters and court papers. The analyzer reads them by OCR; the case keeps the photo itself.
+  'image/png', 'image/jpeg', 'image/webp', 'image/heic', 'image/heif',
+]);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 type Deps = Parameters<typeof run>[2] & { store?: ObjectStore };
@@ -46,13 +50,13 @@ export function supabaseObjectStore(env: CaseEnv, fetcher: typeof fetch): Object
   return {
     async put(objectKey, bytes, mimeType) {
       const res = await fetcher(url(objectKey), {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(20000),
         headers: { ...headers, 'Content-Type': mimeType, 'x-upsert': 'false' }, body: bytes,
       });
       if (!res.ok) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');
     },
     async get(objectKey) {
-      const res = await fetcher(url(objectKey), { method: 'GET', redirect: 'error', signal: AbortSignal.timeout(20000), headers });
+      const res = await fetcher(url(objectKey), { method: 'GET', redirect: 'manual', signal: AbortSignal.timeout(20000), headers });
       if (res.status === 404) return null;
       if (!res.ok) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');
       return res;
@@ -60,7 +64,7 @@ export function supabaseObjectStore(env: CaseEnv, fetcher: typeof fetch): Object
     async remove(keys) {
       if (keys.length === 0) return;
       const res = await fetcher(`${base.replace(/\/$/, '')}/storage/v1/object/${CASE_DOCUMENT_BUCKET}`, {
-        method: 'DELETE', redirect: 'error', signal: AbortSignal.timeout(20000),
+        method: 'DELETE', redirect: 'manual', signal: AbortSignal.timeout(20000),
         headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ prefixes: keys }),
       });
       if (!res.ok) throw new CaseError(503, 'CASE_STORAGE_UNAVAILABLE');
@@ -81,6 +85,28 @@ export function verifyContent(bytes: Uint8Array, mimeType: string): void {
   }
   if (mimeType === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') {
     if (!(bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04)) throw new CaseError(415, 'UNSUPPORTED_FILE', 'This file is not a Word document.');
+    return;
+  }
+  if (mimeType === 'image/png') {
+    if (!(bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47)) throw new CaseError(415, 'UNSUPPORTED_FILE', 'This file is not a PNG image.');
+    return;
+  }
+  if (mimeType === 'image/jpeg') {
+    if (!(bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff)) throw new CaseError(415, 'UNSUPPORTED_FILE', 'This file is not a JPEG image.');
+    return;
+  }
+  if (mimeType === 'image/webp') {
+    const riff = String.fromCharCode(...bytes.slice(0, 4)) === 'RIFF' && String.fromCharCode(...bytes.slice(8, 12)) === 'WEBP';
+    if (!riff) throw new CaseError(415, 'UNSUPPORTED_FILE', 'This file is not a WebP image.');
+    return;
+  }
+  if (mimeType === 'image/heic' || mimeType === 'image/heif') {
+    // ISO base media file: a box size, then 'ftyp', then a HEIF brand.
+    const box = String.fromCharCode(...bytes.slice(4, 8));
+    const brand = String.fromCharCode(...bytes.slice(8, 12));
+    if (box !== 'ftyp' || !/^(heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|msf1)$/.test(brand)) {
+      throw new CaseError(415, 'UNSUPPORTED_FILE', 'This file is not a HEIC photo.');
+    }
     return;
   }
   if (mimeType === 'text/plain') {
@@ -149,7 +175,11 @@ export async function uploadDocument(rest: Rest, store: ObjectStore, uid: string
   const sha = await sha256Hex(bytes);
 
   const existing = await rest('GET', `navigator_case_documents?select=*&matter_id=eq.${matterId}&sha256=eq.${sha}&deleted_at=is.null&limit=1`);
-  if (Array.isArray(existing) && existing[0]) return { document: publicRecord(existing[0]), duplicate: true };
+  if (Array.isArray(existing) && existing[0]) {
+    // A document saved at upload time has no text yet. When the analysis later sends the text, it is added once.
+    const added = await addMissingText(rest, store, account.id, matterId, existing[0], body.extractedText);
+    return { document: publicRecord(added ?? existing[0]), duplicate: true };
+  }
 
   let textPath: string | null = null;
   let textBytes: Uint8Array | null = null;
@@ -182,6 +212,50 @@ export async function uploadDocument(rest: Rest, store: ObjectStore, uid: string
     await store.remove([path, ...(textPath ? [textPath] : [])]).catch(() => undefined);
     throw error;
   }
+}
+
+/**
+ * Adds extracted text to an existing record that has none. A record that already has text keeps it: the text a
+ * report was saved against never changes underneath it. Returns the updated row, or null when nothing changed.
+ */
+export async function addMissingText(rest: Rest, store: ObjectStore, accountId: string, matterId: string, row: Record<string, any>, extractedText: unknown) {
+  if (row.text_storage_path || typeof extractedText !== 'string' || !extractedText.trim()) return null;
+  if (row.account_id !== accountId) return null;
+  if (extractedText.length > MAX_TEXT_CHARS) throw new CaseError(413, 'TEXT_TOO_LARGE', 'The extracted text is too large.');
+  const textPath = textKey(accountId, matterId, String(row.sha256));
+  await store.put(textPath, new TextEncoder().encode(extractedText), 'text/plain; charset=utf-8');
+  const pointKey = pointDocumentKey(extractedText);
+  try {
+    const updated = await rest('PATCH',
+      `navigator_case_documents?id=eq.${row.id}&account_id=eq.${accountId}&text_storage_path=is.null&select=*`,
+      { text_storage_path: textPath, point_key: pointKey }, 'return=representation');
+    const next = Array.isArray(updated) ? updated[0] : null;
+    if (!next) {
+      // Another request added text first. Ours is not referenced by any record, so it is removed.
+      await store.remove([textPath]).catch(() => undefined);
+      return null;
+    }
+    await rest('PATCH', `navigator_case_items?matter_id=eq.${matterId}&account_id=eq.${accountId}&document_id=eq.${encodeURIComponent(pointKey)}&document_record_id=is.null&select=id`,
+      { document_record_id: next.id }, 'return=minimal');
+    return next;
+  } catch (error) {
+    await store.remove([textPath]).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** Owner-only read of the text extracted from a document, so another device can show and analyse it. */
+export async function documentText(rest: Rest, store: ObjectStore, uid: string, email: string | null, matterId: string, docId: string) {
+  if (!UUID.test(docId)) throw new CaseError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
+  const account = await resolveActiveAccount(rest, uid, email);
+  await requireOwnedMatter(rest, account.id, matterId);
+  const rows = await rest('GET', `navigator_case_documents?select=*&id=eq.${docId}&matter_id=eq.${matterId}&account_id=eq.${account.id}&deleted_at=is.null&limit=1`);
+  const row = Array.isArray(rows) ? rows[0] : null;
+  if (!row) throw new CaseError(404, 'DOCUMENT_NOT_FOUND', 'Document not found.');
+  if (!row.text_storage_path) throw new CaseError(404, 'TEXT_NOT_FOUND', 'This document has no extracted text yet.');
+  const object = await store.get(row.text_storage_path);
+  if (!object) throw new CaseError(404, 'TEXT_NOT_FOUND', 'This document has no extracted text yet.');
+  return { text: await object.text() };
 }
 
 /**
@@ -292,6 +366,9 @@ export function handleUploadDocument(request: Request, env: CaseEnv, matterId: s
 }
 export function handleListDocuments(request: Request, env: CaseEnv, matterId: string, deps: Deps = {}): Promise<Response> {
   return run(request, env, deps, (rest, uid, email) => listDocuments(rest, uid, email, matterId));
+}
+export function handleDocumentText(request: Request, env: CaseEnv, matterId: string, docId: string, deps: Deps = {}): Promise<Response> {
+  return run(request, env, deps, (rest, uid, email) => documentText(rest, storeFor(env, deps), uid, email, matterId, docId));
 }
 export function handleDeleteDocument(request: Request, env: CaseEnv, matterId: string, docId: string, deps: Deps = {}): Promise<Response> {
   return run(request, env, deps, (rest, uid, email) => deleteDocument(rest, storeFor(env, deps), uid, email, matterId, docId));

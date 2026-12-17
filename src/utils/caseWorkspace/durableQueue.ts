@@ -74,10 +74,15 @@ export function currentQueueOwner(): string | null {
   }
 }
 
-/** Same file, same content, same key. Filename is part of it, so two files with the same text stay separate. */
+/**
+ * Same file, same content, same key. Filename is part of it, so two files with the same text stay separate.
+ * A save that carries the document's text gets its own key, so the save made at upload (no text yet) never blocks
+ * the save made after analysis, which adds the text to the account's copy.
+ */
 export function jobKeyFor(input: AttachInput): string {
   const content = input.originalContent ?? '';
-  return `att-${stableHash(input.filename)}-${stableHash(content)}-${content.length}`;
+  const withText = input.extractedText && input.extractedText.trim() ? '-t' : '';
+  return `att-${stableHash(input.filename)}-${stableHash(content)}-${content.length}${withText}`;
 }
 
 /** One analysis sync per analysis id and document. The server also recognises a repeat by analysisId. */
