@@ -12,3 +12,4 @@ supabase/.temp/
 # Playwright E2E output
 test-results/
 playwright-report/
+.qa-fairfile-casecore.state.json
