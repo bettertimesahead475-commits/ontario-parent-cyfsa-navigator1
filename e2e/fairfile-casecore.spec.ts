@@ -130,7 +130,9 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
     backend.caseReview = true;
     backend.assessmentScript = walkthroughAssessment;
     backend.assistantScript = walkthroughAssistantReply;
-    const { baseURL, viewport } = testInfo.project.use;
+    const { baseURL } = testInfo.project.use;
+    // CI runs this walkthrough twice: at the project's desktop width, and with E2E_FAIRFILE_PHONE=1 at a phone's.
+    const viewport = process.env.E2E_FAIRFILE_PHONE === "1" ? { width: 390, height: 844 } : testInfo.project.use.viewport;
     context = await browser.newContext({ baseURL, viewport });
     page = await context.newPage();
     await startTab(page);

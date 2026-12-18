@@ -124,6 +124,13 @@ jobs:
           VITE_CASE_ASSESSMENT_BROWSER_ENABLED: 'true'
         run: npm run test:e2e -- e2e/fairfile-casecore.spec.ts
 
+      - name: FairFile walkthrough at a phone's width (fictional files, scripted answers)
+        if: ${{ !cancelled() }}
+        env:
+          VITE_CASE_ASSESSMENT_BROWSER_ENABLED: 'true'
+          E2E_FAIRFILE_PHONE: '1'
+        run: npm run test:e2e -- e2e/fairfile-casecore.spec.ts
+
       - name: Parent report branding (synthetic data, mocked AI)
         env:
           VITE_PARENT_REPORT_UI: 'true'
