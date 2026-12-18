@@ -43,26 +43,52 @@ const stop = message => {
   process.exit(1);
 };
 const ok = message => console.log(`  ok  ${message}`);
-const npx = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+// Each tool runs as `node <its own script>` from this checkout's node_modules, never through npx, npx.cmd or a shell,
+// so Windows needs no cmd.exe quoting and PowerShell's script policy does not apply.
+const BINS = { wrangler: 'node_modules/wrangler/bin/wrangler.js', vite: 'node_modules/vite/bin/vite.js', playwright: 'node_modules/@playwright/test/cli.js' };
+const tool = name => {
+  const file = join(process.cwd(), BINS[name]);
+  if (!existsSync(file)) stop(`${BINS[name]} is missing. Run \`npm.cmd ci --ignore-scripts\` (Windows) or \`npm ci --ignore-scripts\` in this folder first.`);
+  return file;
+};
 const cleanEnv = () => {
   const env = { ...process.env };
   for (const k of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CLOUDFLARE_EMAIL', 'CF_API_TOKEN', 'CF_API_KEY']) delete env[k];
   return env;
 };
-const run = (cmd, args, extra = {}) => {
-  const r = spawnSync(cmd, args, { stdio: 'inherit', env: { ...cleanEnv(), ...(extra.env ?? {}) }, cwd: extra.cwd, shell: process.platform === 'win32' });
-  if (r.status !== 0) stop(`${cmd} ${args[0] ?? ''} failed`);
+const run = (name, args, extra = {}) => {
+  const script = name === 'node' ? args.shift() : tool(name);
+  const r = spawnSync(process.execPath, [script, ...args], { stdio: 'inherit', env: { ...cleanEnv(), ...(extra.env ?? {}) }, cwd: extra.cwd });
+  if (r.status !== 0) stop(`${name} ${args[0] ?? ''} failed`);
 };
+
+/** Reads `wrangler auth token --json` (Wrangler 4.167 prints it as indented JSON over several lines, CRLF on Windows). */
+function parseAuthJson(stdout) {
+  const text = String(stdout ?? '').replace(/\r/g, '');
+  const first = text.indexOf('{');
+  const last = text.lastIndexOf('}');
+  if (first < 0 || last < first) return null;
+  try { return JSON.parse(text.slice(first, last + 1)); } catch { return null; }
+}
 
 function loginToken() {
   for (const k of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_API_KEY', 'CF_API_TOKEN']) {
     if (process.env[k]) stop(`${k} is set in this shell. Unset it; this script only uses your own \`wrangler login\`.`);
   }
-  const r = spawnSync(npx, ['--no-install', 'wrangler', 'auth', 'token', '--json'], { env: cleanEnv(), encoding: 'utf8', shell: process.platform === 'win32' });
-  const line = (r.stdout ?? '').trim().split('\n').reverse().find(l => l.trim().startsWith('{'));
-  let parsed = null;
-  try { parsed = JSON.parse(line); } catch { /* handled below */ }
-  if (!parsed || parsed.type !== 'oauth' || !parsed.token) stop('not signed in with `npx wrangler login` (an API token or key is not accepted here)');
+  const r = spawnSync(process.execPath, [tool('wrangler'), 'auth', 'token', '--json'], { env: { ...cleanEnv(), WRANGLER_SEND_METRICS: 'false' }, encoding: 'utf8' });
+  // Never print stdout: on success it holds the sign-in token.
+  if (r.error) stop(`could not start Wrangler (${r.error.code ?? 'unknown error'})`);
+  if (r.status !== 0) {
+    const notLoggedIn = /not logged in/i.test(r.stderr ?? '');
+    stop(notLoggedIn
+      ? 'Wrangler says this computer is not signed in. Run `npx.cmd wrangler login` (Windows) or `npx wrangler login` in this folder, then try again.'
+      : `Wrangler could not read your sign-in (exit code ${r.status}). Run \`npx.cmd wrangler whoami\` in this folder to see why.`);
+  }
+  const parsed = parseAuthJson(r.stdout);
+  if (!parsed) stop('Wrangler answered, but not with the sign-in details this script expects. Nothing was changed.');
+  if (parsed.type !== 'oauth') stop(`Wrangler is using a ${parsed.type === 'api_key' ? 'global API key' : 'API token'}, not your own \`wrangler login\`; this script only accepts the login.`);
+  if (typeof parsed.token !== 'string' || !parsed.token) stop('Wrangler reported a login but no token. Run `npx.cmd wrangler login` again.');
+  ok('signed in to Cloudflare with your own `wrangler login`');
   return parsed.token;
 }
 
@@ -120,12 +146,61 @@ async function checkProject(token, { requireCleanPreview }) {
   return { project, prev };
 }
 
+const QA_REF = host(QA_SUPABASE_URL).split('.')[0];
+
+/** Headers for the QA database: a legacy service_role key (a JWT) goes in both headers, a new secret key in apikey only. */
+const dbHeaders = key => (key.startsWith('eyJ') ? { apikey: key, Authorization: `Bearer ${key}` } : { apikey: key });
+
+/** What kind of key this is, from its shape and, for a JWT, its public claims. Never returns or prints the key. */
+function describeKey(key) {
+  if (key.startsWith('sb_secret_')) return { ok: true, kind: 'secret key' };
+  if (key.startsWith('sb_publishable_')) return { ok: false, why: 'this is the publishable key; use the secret key (or the legacy service_role key)' };
+  if (key.startsWith('eyJ')) {
+    let claims = null;
+    try { claims = JSON.parse(Buffer.from(key.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')); } catch { /* below */ }
+    if (!claims) return { ok: false, why: 'it looks like a legacy key but could not be read; copy it again' };
+    if (claims.ref && claims.ref !== QA_REF) return { ok: false, why: `it belongs to Supabase project ${claims.ref}, not the QA project ${QA_REF}` };
+    if (claims.role !== 'service_role') return { ok: false, why: `it is the ${claims.role ?? 'unknown'} key, not the service_role key` };
+    return { ok: true, kind: 'legacy service_role key' };
+  }
+  if (/[<>]|service key from/i.test(key)) return { ok: false, why: 'it is still the placeholder text, not a key' };
+  return { ok: false, why: `it does not look like a Supabase key (${key.length} characters, starting with neither sb_secret_ nor eyJ)` };
+}
+
 async function checkQaDatabaseKey() {
-  const key = process.env.QA_SUPABASE_SERVICE_ROLE_KEY;
-  if (!key) stop('set QA_SUPABASE_SERVICE_ROLE_KEY (the QA project ebdnxzcvcyogjaiqydkt service key) in this shell first');
-  const r = await fetch(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions?select=id&limit=1`, { headers: { apikey: key, Authorization: `Bearer ${key}` } });
-  if (!r.ok) stop('QA_SUPABASE_SERVICE_ROLE_KEY does not open the QA database');
-  ok(`QA_SUPABASE_SERVICE_ROLE_KEY opens the QA database ${host(QA_SUPABASE_URL)}`);
+  const key = (process.env.QA_SUPABASE_SERVICE_ROLE_KEY ?? '').trim();
+  if (!key) stop(`set QA_SUPABASE_SERVICE_ROLE_KEY (a secret key of the QA project ${QA_REF}) in this shell first`);
+  const shape = describeKey(key);
+  if (!shape.ok) stop(`QA_SUPABASE_SERVICE_ROLE_KEY was not used: ${shape.why}. Nothing was sent.`);
+  let r;
+  try {
+    r = await fetch(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions?select=id&limit=1`, { headers: dbHeaders(key), signal: AbortSignal.timeout(20000) });
+  } catch (e) {
+    stop(`could not reach the QA database ${host(QA_SUPABASE_URL)} (${e?.name === 'TimeoutError' ? 'timed out' : e?.cause?.code ?? 'network error'})`);
+  }
+  // Only the status and the database's error code are shown, never the response body or the key.
+  let code = '';
+  if (!r.ok) { try { code = String((await r.json())?.code ?? ''); } catch { /* no JSON body */ } }
+  const detail = `HTTP ${r.status}${code && /^[\w-]{1,12}$/.test(code) ? `, ${code}` : ''}`;
+  if (r.status === 401 || (r.status === 403 && code !== '42501')) stop(`the QA database refused the key (${detail}): it is not a valid secret key for project ${QA_REF}. Copy the secret key from that project again.`);
+  if (code === '42501') stop(`the key opened the QA database, but it may not read navigator_paid_sessions (${detail}). The key is not the problem; that table's permissions are.`);
+  if (r.status === 404 || code === 'PGRST205' || code === '42P01') stop(`the key opened the QA database, but navigator_paid_sessions is missing there (${detail}). The key is not the problem.`);
+  if (!r.ok) stop(`the QA database answered ${detail} for navigator_paid_sessions.`);
+  ok(`QA_SUPABASE_SERVICE_ROLE_KEY (${shape.kind}) opens the QA database ${host(QA_SUPABASE_URL)} and reads navigator_paid_sessions`);
+
+  // #305 keeps saved case files in the private case_documents bucket; without it the fresh-browser check cannot pass.
+  let b;
+  try {
+    b = await fetch(`${QA_SUPABASE_URL}/storage/v1/bucket/case_documents`, { headers: dbHeaders(key), signal: AbortSignal.timeout(20000) });
+  } catch (e) {
+    stop(`could not reach QA file storage (${e?.name === 'TimeoutError' ? 'timed out' : e?.cause?.code ?? 'network error'})`);
+  }
+  let bucket = null;
+  try { bucket = await b.json(); } catch { /* no JSON body */ }
+  if (b.ok && bucket?.id === 'case_documents' && bucket.public === false) ok('QA file storage has the private case_documents bucket (#305)');
+  else if (b.ok && bucket?.public !== false) stop('the QA case_documents bucket is public; it must be private.');
+  else if (/not found/i.test(String(bucket?.error ?? bucket?.message ?? '')) || String(bucket?.statusCode) === '404') stop(`the QA project ${QA_REF} has no case_documents bucket yet (HTTP ${b.status}). Run #305's private-bucket SQL in that project's SQL Editor, then run this again.`);
+  else stop(`could not confirm the private case_documents bucket in QA file storage (HTTP ${b.status}).`);
   return key;
 }
 
@@ -141,7 +216,7 @@ async function qaFirebaseConfig() {
 
 async function up() {
   if (!existsSync('package.json') || !existsSync('e2e/qa/fairfile-casecore.qa.spec.ts')) stop('run this from the repository root on branch qa/fairfile-casecore');
-  if (!existsSync('node_modules/.bin/wrangler') && !existsSync('node_modules/.bin/wrangler.cmd')) stop('run `npm ci --ignore-scripts` first');
+  for (const name of Object.keys(BINS)) tool(name);
   const token = loginToken();
   const { prev } = await checkProject(token, { requireCleanPreview: true });
   const serviceKey = await checkQaDatabaseKey();
@@ -149,9 +224,9 @@ async function up() {
 
   console.log('\nBuilding with the Binder case review switched on');
   const buildEnv = { VITE_STAGING_FIREBASE_CONFIG: JSON.stringify(firebase), VITE_CASE_ASSESSMENT_BROWSER_ENABLED: 'true' };
-  run(npx, ['--no-install', 'vite', 'build'], { env: buildEnv });
+  run('vite', ['build'], { env: buildEnv });
   run('node', ['scripts/prerender.mjs'], { env: buildEnv });
-  run(npx, ['--no-install', 'wrangler', 'pages', 'functions', 'build', 'functions', '--outdir=dist/_worker.js', '--build-output-directory=dist', '--compatibility-date=2026-11-04']);
+  run('wrangler', ['pages', 'functions', 'build', 'functions', '--outdir=dist/_worker.js', '--build-output-directory=dist', '--compatibility-date=2026-11-04']);
 
   // Save the preview's current plain settings so `down` can put back exactly what was there.
   const original = Object.fromEntries(Object.entries(prev.env_vars ?? {}).filter(([, v]) => v?.type === 'plain_text').map(([k, v]) => [k, v.value]));
@@ -171,9 +246,7 @@ async function up() {
   cpSync('dist', dir, { recursive: true });
   if (readdirSync(dir).some(f => /^wrangler\.(toml|json|jsonc)$/.test(f))) stop('a Wrangler config file is in the upload; it would replace the project settings');
   const sha = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
-  const wrangler = join(process.cwd(), 'node_modules', '.bin', process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler');
-  // Quoted on Windows, where the command runs through cmd.exe and a folder name can hold a space.
-  run(process.platform === 'win32' ? `"${wrangler}"` : wrangler, ['pages', 'deploy', '.', `--project-name=${QA_PROJECT}`, `--branch=${BRANCH}`, `--commit-hash=${sha}`, '--commit-dirty=false'], { cwd: dir });
+  run('wrangler', ['pages', 'deploy', '.', `--project-name=${QA_PROJECT}`, `--branch=${BRANCH}`, `--commit-hash=${sha}`, '--commit-dirty=false'], { cwd: dir });
   rmSync(dir, { recursive: true, force: true });
 
   const page = await fetch(QA_BASE_URL, { signal: AbortSignal.timeout(30000) }).catch(() => null);
@@ -185,7 +258,7 @@ async function up() {
 async function test() {
   const serviceKey = await checkQaDatabaseKey();
   const firebase = await qaFirebaseConfig();
-  const h = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' };
+  const h = { ...dbHeaders(serviceKey), 'Content-Type': 'application/json', Prefer: 'return=minimal' };
   const identity = p => `https://identitytoolkit.googleapis.com/v1/${p}?key=${firebase.apiKey}`;
   const post = (url, body, headers = { 'Content-Type': 'application/json' }) => fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
   // Two fictional accounts on the test Firebase project, each with a 2-hour QA-only plan: the walkthrough's, and a
@@ -214,8 +287,8 @@ async function test() {
   }
   ok('two fictional test accounts, each with a 2-hour QA-only plan');
   const [one, two] = accounts;
-  const result = spawnSync(npx, ['--no-install', 'playwright', 'test', '--config=e2e/qa/playwright.qa.config.ts'], {
-    stdio: 'inherit', shell: process.platform === 'win32',
+  const result = spawnSync(process.execPath, [tool('playwright'), 'test', '--config=e2e/qa/playwright.qa.config.ts'], {
+    stdio: 'inherit',
     env: {
       ...cleanEnv(), QA_BASE_URL, QA_EMAIL: one.email, QA_PASSWORD: one.password, QA_UID: one.uid, QA_SESSION: one.session,
       QA_OTHER_EMAIL: two.email, QA_OTHER_PASSWORD: two.password, QA_OTHER_UID: two.uid, QA_OTHER_SESSION: two.session, QA_OTHER_ID_TOKEN: two.idToken,
@@ -257,7 +330,7 @@ async function down() {
   console.log('\nDone. The QA preview is back to how it was.');
 }
 
-export { checkProject };
+export { checkProject, checkQaDatabaseKey, describeKey, loginToken, parseAuthJson };
 const command = import.meta.url === pathToFileURL(process.argv[1] ?? '').href ? process.argv[2] : null;
 if (command === null) { /* imported */ } else if (command === 'check') {
   await checkProject(loginToken(), { requireCleanPreview: true });
