@@ -48,7 +48,8 @@ const SEEDED_TEXT = "[Page 1]\nThe applicant states the parent missed visits in 
  */
 function goodAssessment(prompt: string): string {
   const blocks = prompt.split(/\n(?=\[S\d+\] )/);
-  const hit = blocks.find((b) => /no warrant was produced/i.test(b));
+  // Only the numbered sources count: the conversation so far, which comes first, can repeat an earlier answer.
+  const hit = blocks.find((b) => /^\[S\d+\] /.test(b.trim()) && /no warrant was produced/i.test(b));
   const id = /^\[(S\d+)\]/.exec(hit?.trim() ?? "")?.[1] ?? "S2";
   return JSON.stringify({
     rights_concerns: [{ text: "No warrant is shown in the record.", basis: "legal_concern", sources: [id] }],
@@ -63,7 +64,8 @@ function goodAssessment(prompt: string): string {
  */
 function scriptedAssistantReply(prompt: string): string {
   const blocks = prompt.split(/\n(?=\[S\d+\] )/);
-  const hit = blocks.find((b) => /no warrant was produced/i.test(b));
+  // Only the numbered sources count: the conversation so far, which comes first, can repeat an earlier answer.
+  const hit = blocks.find((b) => /^\[S\d+\] /.test(b.trim()) && /no warrant was produced/i.test(b));
   const id = /^\[(S\d+)\]/.exec(hit?.trim() ?? "")?.[1];
   if (!id) return "Your documents here don't show that.";
   const quote = /no warrant was produced to the respondent\./i.exec(hit ?? "")?.[0] ?? "";
