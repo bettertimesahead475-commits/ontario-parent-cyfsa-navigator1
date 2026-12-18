@@ -49,7 +49,7 @@ test("two Analyzer files reach the Binder and one cited Final Case Assessment, w
     });
   })).toBe(2);
   await page.goto("/case-workspace");
-  const binder = page.getByRole("region", { name: "Files saved in this browser" });
+  const binder = page.getByRole("region", { name: "Your saved case files" });
   const panel = page.getByRole("region", { name: "Case assessment" });
   const savedDocuments = binder.getByRole("navigation", { name: "Saved documents" });
   for (const filename of filenames) await expect(savedDocuments.getByRole("button", { name: filename, exact: true })).toBeVisible();
@@ -77,7 +77,9 @@ test("two Analyzer files reach the Binder and one cited Final Case Assessment, w
       expect(post.browserDocuments).toContainEqual({ name: filenames[i], text: expect.stringContaining(texts[i]) });
     }
   }
-  expect(cloudDocuments).toEqual([]);
+  // Both originals are also saved privately to the parent's account, so they follow the parent to other devices.
+  await expect.poll(() => cloudDocuments.filter(path => path.endsWith("/documents")).length).toBeGreaterThan(0);
+  await expect.poll(() => [...new Set(backend.tables.navigator_case_documents.map((row: { filename: string }) => row.filename))].sort()).toEqual([...filenames].sort());
   expect(backend.modelCalls).toBe(1);
   expect(backend.ledger.reserved).toHaveLength(1);
   expect(backend.ledger.finalized).toHaveLength(1);

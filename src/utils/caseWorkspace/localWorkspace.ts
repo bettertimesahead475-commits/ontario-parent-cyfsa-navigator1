@@ -124,6 +124,11 @@ export async function saveBrowserWorkspaceDocument(
 }
 
 export async function listBrowserWorkspaceDocuments(owner: string, caseId: string | null): Promise<LocalWorkspaceRecord[]> {
+  return (await listAllBrowserWorkspaceDocuments(owner)).filter(row => row.caseId === null || row.caseId === caseId);
+}
+
+/** Every file this signed-in person filed in this browser, in any case. */
+export async function listAllBrowserWorkspaceDocuments(owner: string): Promise<LocalWorkspaceRecord[]> {
   if (owner !== currentQueueOwner()) return [];
   let storage: IDBDatabase | null;
   try { storage = await openDb(); } catch { storage = null; }
@@ -134,6 +139,6 @@ export async function listBrowserWorkspaceDocuments(owner: string, caseId: strin
     req.onerror = () => reject(req.error);
   }) : readFallback(owner);
   if (owner !== currentQueueOwner()) return [];
-  return records.filter(row => row.owner === owner && (row.caseId === null || row.caseId === caseId))
+  return records.filter(row => row.owner === owner)
     .sort((a, b) => (a.uploadedAt || a.savedAt).localeCompare(b.uploadedAt || b.savedAt));
 }

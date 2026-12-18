@@ -854,6 +854,9 @@ export default function CaseActionWorkspace({ initialMatterId }: CaseActionWorks
           {matterId && <div className="mb-6"><CaseItemsPanel matterId={matterId} /></div>}
         </> : <>
           <LocalCaseDocuments matterId={matterId || null} />
+          {/* Copies saved to the parent's account: shown here so they can be downloaded or deleted from any device. */}
+          <CaseSaveStatus />
+          {matterId && <div className="mb-6"><CaseItemsPanel matterId={matterId} /></div>}
           <WorkspaceLegalReviewPanel caseId={matterId} />
         </>}
         {matterId ? <div className="mb-6"><CaseAssessmentPanel matterId={matterId}

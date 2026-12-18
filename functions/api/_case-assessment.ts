@@ -30,11 +30,19 @@ import type { GenerateFn } from '../../api/services/analyzerSections';
 import { extractSessionId } from './analyze';
 import { buildSourcePacket, type CaseDocumentText, type SourcePacket } from '../../src/utils/caseWorkspace/caseSourcePacket';
 import {
-  AssessmentRejected, buildCaseAssessmentRequest, buildParentView, buildProfessionalView,
+  AssessmentRejected, buildCaseAssessmentRequest, buildParentView, buildProfessionalView, buildSourceIndex,
   validateCaseAssessment, type CaseAssessmentSections,
 } from '../../src/utils/caseWorkspace/caseAssessment';
+import { FIREWALL_INSTRUCTIONS, firewallCaseAssessment, type FirewallSummary } from '../../src/utils/caseWorkspace/caseFirewall';
+import { qaScriptedGenerate, type QaScriptedEnv } from './_qa-scripted-model';
 
-export type AssessmentEnv = BrowserAssessmentEnv & ModelAdapterEnv & { ANALYZER_ENABLED?: string };
+/**
+ * CASECORE_CASE_REVIEW="true" turns on FairFile's Citation Firewall and cross-document checks for new assessments.
+ * Off (the default), the strict validator decides as before, so the current analyzer stays as the fallback.
+ * The cost is unchanged either way: one call, one credit, same limits.
+ */
+export type AssessmentEnv = BrowserAssessmentEnv & ModelAdapterEnv & QaScriptedEnv & { ANALYZER_ENABLED?: string; CASECORE_CASE_REVIEW?: string };
+export const caseReviewEnabled = (env: { CASECORE_CASE_REVIEW?: string }) => env.CASECORE_CASE_REVIEW === 'true';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,128}$/;
@@ -87,6 +95,8 @@ export interface StoredReport {
   sections: CaseAssessmentSections;
   packet: SourcePacket;
   documentsWithoutText: string[];
+  /** Present when the Citation Firewall reviewed the answer. */
+  firewall?: FirewallSummary;
 }
 
 interface Row {
@@ -300,6 +310,13 @@ function views(report: StoredReport, snippetsOnly = false) {
     sourceCount: report.packet.sources.length,
     documentsWithoutText: report.documentsWithoutText,
     unpaginated: report.packet.unpaginated,
+    sources: buildSourceIndex(report.sections, report.packet),
+    ...(report.firewall ? {
+      firewall: {
+        verified: report.firewall.verified, relocated: report.firewall.relocated, partlySupported: report.firewall.partlySupported,
+        unverified: report.firewall.unverified, missingAttachments: report.firewall.missingAttachments,
+      },
+    } : {}),
   };
 }
 
@@ -442,8 +459,9 @@ export async function handleRequestCaseAssessment(
 
     // 3. Generate from the case's own sources only. One call, no automatic retry: retries are the customer's
     // explicit choice and are bounded by the breaker and the per-source-set limit.
-    const generate = deps.generate || createCloudflareGenerateFn(env, fetcher);
-    const prompt = buildCaseAssessmentRequest(packet);
+    const generate = deps.generate || qaScriptedGenerate(env, request, 'assessment') || createCloudflareGenerateFn(env, fetcher);
+    const firewallOn = caseReviewEnabled(env);
+    const prompt = buildCaseAssessmentRequest(packet, firewallOn ? { firewall: true, extra: FIREWALL_INSTRUCTIONS } : {});
     let result;
     modelCalled = true;
     try {
@@ -464,8 +482,11 @@ export async function handleRequestCaseAssessment(
 
     // 4. Validate every citation and quotation against the packet before anything is saved.
     let sections: CaseAssessmentSections;
+    let firewall: FirewallSummary | undefined;
     try {
-      sections = validateCaseAssessment(JSON.parse(stripFence(result.text)), packet);
+      const answer = JSON.parse(stripFence(result.text));
+      if (firewallOn) ({ sections, summary: firewall } = firewallCaseAssessment(answer, packet));
+      else sections = validateCaseAssessment(answer, packet);
       if (browser) {
         const points = Object.values(sections).flat();
         if (points.some(point => point.sources.length > 8)) throw new AssessmentRejected('too-many-citations');
@@ -484,7 +505,9 @@ export async function handleRequestCaseAssessment(
     }
 
     // 5. Save, then settle the credit. A saved report is never regenerated if settlement fails.
-    const report: StoredReport = { matterId, createdAt: new Date().toISOString(), sections, packet, documentsWithoutText: withoutText };
+    const report: StoredReport = {
+      matterId, createdAt: new Date().toISOString(), sections, packet, documentsWithoutText: withoutText, ...(firewall ? { firewall } : {}),
+    };
     const view = views(report, browser);
     const saved = secret ? await saveBrowserReport(env, fetcher, accountId, matterId, secret, view) : report;
     // The ledger stores only expiry/object metadata for Binder files, never their text or report.

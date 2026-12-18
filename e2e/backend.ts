@@ -6,7 +6,7 @@
  *  - Paid session and tier: synthetic Pro sessions for the uids in `paidUids`.
  *  - Database: an in-memory PostgREST-compatible store with the production table names, the filter grammar the
  *    routes use, upserts with on_conflict, and the create-matter RPC.
- *  - Object storage: an in-memory map for original and extracted-text objects.
+ *  - Object storage: an in-memory map for original and extracted-text objects, and one for saved full reports.
  *  - Credit ledger: an in-memory reserve / finalize / release model.
  *  - AI: scripted. /api/analyze returns a mocked report chosen from the synthetic document text; the assessment
  *    model is scripted by the test. No network, no paid call.
@@ -16,10 +16,14 @@ import { randomUUID } from "node:crypto";
 import {
   handleGetCaseAssessment, handleRequestCaseAssessment, type AssessmentEnv, type CaseAssessmentDeps,
 } from "../functions/api/_case-assessment";
-import { handleAnalysisSync, handleListItems, handleSetParentNote } from "../functions/api/_case-items";
+import { handleAnalysisSync, handleCreateAssistantItem, handleListItems, handleSetParentNote } from "../functions/api/_case-items";
+import { handleCaseAssistant } from "../functions/api/_case-assistant";
+import { mockedAnalysisFor } from "../shared/qaAnalyzerScript";
+export { DEEP_ONLY_CHECK, MOCK_CHRONOLOGY, MOCK_REQUIREMENTS, mockedAnalysisFor } from "../shared/qaAnalyzerScript";
 import {
-  handleDeleteDocument, handleDocumentFile, handleListDocuments, handleUploadDocument,
+  handleDeleteDocument, handleDocumentFile, handleDocumentText, handleListDocuments, handleUploadDocument,
 } from "../functions/api/_case-documents";
+import { handleListAnalysisReports, handleSaveAnalysisReport, type ReportStore } from "../functions/api/_case-analysis-reports";
 import { handleCreateCase, handleListCases, type CaseEnv } from "../functions/api/_parent-cases";
 
 export const E2E_UID = "e2e-synthetic-owner";
@@ -44,7 +48,8 @@ const SEEDED_TEXT = "[Page 1]\nThe applicant states the parent missed visits in 
  */
 function goodAssessment(prompt: string): string {
   const blocks = prompt.split(/\n(?=\[S\d+\] )/);
-  const hit = blocks.find((b) => /no warrant was produced/i.test(b));
+  // Only the numbered sources count: the conversation so far, which comes first, can repeat an earlier answer.
+  const hit = blocks.find((b) => /^\[S\d+\] /.test(b.trim()) && /no warrant was produced/i.test(b));
   const id = /^\[(S\d+)\]/.exec(hit?.trim() ?? "")?.[1] ?? "S2";
   return JSON.stringify({
     rights_concerns: [{ text: "No warrant is shown in the record.", basis: "legal_concern", sources: [id] }],
@@ -53,64 +58,53 @@ function goodAssessment(prompt: string): string {
   });
 }
 
+/**
+ * The Case Assistant's scripted model: it cites the source that holds the warrant passage and proposes one lawyer
+ * question quoting it, as a correct model would. The server still checks the citation and the quotation.
+ */
+function scriptedAssistantReply(prompt: string): string {
+  const blocks = prompt.split(/\n(?=\[S\d+\] )/);
+  // Only the numbered sources count: the conversation so far, which comes first, can repeat an earlier answer.
+  const hit = blocks.find((b) => /^\[S\d+\] /.test(b.trim()) && /no warrant was produced/i.test(b));
+  const id = /^\[(S\d+)\]/.exec(hit?.trim() ?? "")?.[1];
+  if (!id) return "Your documents here don't show that.";
+  const quote = /no warrant was produced to the respondent\./i.exec(hit ?? "")?.[0] ?? "";
+  return `Your affidavit says no warrant was produced [${id}]. That is what the worker wrote; it is not a finding by a court.\n\n` +
+    "```workspace-suggestions\n" +
+    JSON.stringify([{ kind: "QUESTION_FOR_LAWYER", title: "Ask about the removal without a warrant", details: "The affidavit says no warrant was produced. Ask your lawyer what that means for your case.", sourceIds: [id], quote, date: "" }]) +
+    "\n```";
+}
+
 export type ModelMode = "good" | "invalid" | "down";
 type Row = Record<string, any>;
-
-/** Phrases the synthetic documents contain, each with the category the mocked analysis gives it. */
-const MOCK_FINDINGS: Array<{ phrase: string; category: string; explanation: string }> = [
-  { phrase: "No warrant was produced to the Respondent.", category: "Procedural concern", explanation: "The affidavit says no warrant was produced to the respondent." },
-  { phrase: "A warrant was produced to the Respondent on March 4.", category: "Procedural concern", explanation: "The second record says a warrant was produced on March 4." },
-  { phrase: "The parent missed the scheduled visits in March.", category: "Procedural concern", explanation: "The parent missed the scheduled visits in March." },
-  { phrase: "The parent attended the scheduled visits in March.", category: "Procedural concern", explanation: "The parent attended the scheduled visits in March." },
-];
-
-/**
- * Dated events the mocked analyzers report, keyed by the sentence in the synthetic document that states them.
- * Each date is stated in the document (the fixtures say all dates are in 2026), so the timeline must reproduce it.
- */
-export const MOCK_CHRONOLOGY: Array<{ phrase: string; date: string; event: string; location: string }> = [
-  { phrase: "The worker attended on 2026-03-02 and did not show a warrant.", date: "2026-03-02", event: "Worker attended the visit and did not show a warrant", location: "Page 1, paragraph 2" },
-  { phrase: "A warrant was produced to the Respondent on March 4.", date: "2026-03-04", event: "Warrant produced to the Respondent (case note)", location: "Page 1, paragraph 1" },
-  { phrase: "The parent missed the scheduled visits on 2026-03-09.", date: "2026-03-09", event: "Parent recorded as missing the scheduled visits (applicant's account)", location: "Page 1, paragraph 4" },
-  { phrase: "The parent attended the scheduled visits in March.", date: "2026-03-12", event: "Parent recorded as attending the scheduled visits (visit note)", location: "Page 1" },
-];
-
-/** Outstanding requirements the record states, each with the wording the mocked analyzer reports. */
-export const MOCK_REQUIREMENTS: Array<{ phrase: string; requirement: string }> = [
-  { phrase: "Outstanding requirement: the signed warrant", requirement: "Produce the signed warrant and the date it was served on the Respondent" },
-  { phrase: "Outstanding requirement: the visit log for March", requirement: "Produce the March visit log showing who attended and when" },
-];
-
-/** Wording only a Forensic Deep Scan adds, so the test can prove the deep analyzer ran and its result was kept. */
-export const DEEP_ONLY_CHECK = "Deep scan: confirm each dated event against the original court file";
-
-/** Synthetic analysis report for a document, chosen by the text the browser sent. Quotations are copied verbatim. */
-export function mockedAnalysisFor(text: string, mode: string): Record<string, unknown> {
-  const deep = mode === "full";
-  const redFlags = MOCK_FINDINGS.filter(f => text.includes(f.phrase)).map(f => ({
-    category: f.category, explanation: f.explanation, phraseDetected: f.phrase, locationInDocument: "Page 1, paragraph 1", severity: "high",
-  }));
-  const chronology = MOCK_CHRONOLOGY.filter(c => text.includes(c.phrase)).map(c => ({
-    date: c.date, event: c.event, locationInDocument: c.location,
-  }));
-  const missingEvidence = MOCK_REQUIREMENTS.filter(r => text.includes(r.phrase)).map(r => r.requirement);
-  const whatToVerify = deep && redFlags.length > 0 ? [DEEP_ONLY_CHECK] : [];
-  return { mode, redFlags, chronology, missingEvidence, whatToVerify, metadata: { modelUsed: "e2e-scripted" } };
-}
 
 export class E2EBackend {
   tables: Record<string, Row[]> = {};
   objects = new Map<string, { bytes: Uint8Array; mimeType: string }>();
+  /** Full analysis reports saved to the account (the private reports folder), by key. */
+  reports = new Map<string, string>();
   /** Uids whose account has a paid Pro session. */
   paidUids = new Set<string>([E2E_UID]);
   modelMode: ModelMode = "good";
   modelCalls = 0;
+  assistantCalls = 0;
+  lastAssistantPrompt = "";
   analyzeCalls = 0;
   /** Forensic Deep Scan requests served (the Basic Review path counts in analyzeCalls). */
   deepCalls = 0;
   /** Scripted faults: the next N sync writes or analyses fail with a transient error. */
   faults = { sync: 0, analyze: 0 };
   ledger: { reserved: string[]; finalized: string[]; released: string[] } = { reserved: [], finalized: [], released: [] };
+  /** Turns on the FairFile case review (Citation Firewall) for assessments, as CASECORE_CASE_REVIEW does in a deploy. */
+  caseReview = false;
+  /** Replaces the scripted assessment answer. Gets the prompt the model would see. */
+  assessmentScript: ((prompt: string) => string) | null = null;
+  /** Replaces the scripted Case Assistant answer. Gets the prompt the model would see. */
+  assistantScript: ((prompt: string) => string) | null = null;
+  /** Every prompt the Case Assistant's model was given, oldest first. */
+  assistantPrompts: string[] = [];
+  /** While set, Case Assistant answers wait for it, so a test can act while an answer is pending. */
+  private assistantHold: Promise<void> | null = null;
   private seq = 0;
 
   constructor() { this.reset(); }
@@ -130,14 +124,33 @@ export class E2EBackend {
       navigator_case_assessments: [],
       navigator_settlement_exceptions: [],
     };
+    this.reports = new Map();
     this.objects = new Map([["text/doc-1.txt", { bytes: new TextEncoder().encode(SEEDED_TEXT), mimeType: "text/plain" }]]);
     this.paidUids = new Set([E2E_UID]);
     this.modelMode = "good";
     this.modelCalls = 0;
+    this.assistantCalls = 0;
+    this.lastAssistantPrompt = "";
     this.analyzeCalls = 0;
     this.deepCalls = 0;
     this.faults = { sync: 0, analyze: 0 };
     this.ledger = { reserved: [], finalized: [], released: [] };
+    this.caseReview = false;
+    this.assessmentScript = null;
+    this.assistantScript = null;
+    this.assistantPrompts = [];
+    this.assistantHold = null;
+  }
+
+  /** Holds every Case Assistant answer until the returned function is called. */
+  holdAssistant(): () => void {
+    let release!: () => void;
+    this.assistantHold = new Promise<void>(r => { release = r; });
+    return () => { this.assistantHold = null; release(); };
+  }
+
+  private assessmentEnv(): AssessmentEnv & CaseEnv {
+    return this.caseReview ? { ...ENV, CASECORE_CASE_REVIEW: "true" } : ENV;
   }
 
   /** Test helper: seed failed rows for the owner's account, as earlier attempts would have left them. */
@@ -293,10 +306,16 @@ export class E2EBackend {
       },
       remove: async (keys: string[]) => { for (const k of keys) this.objects.delete(k); },
     };
+    const reportStore: ReportStore = {
+      putOnce: async (key, json) => { if (this.reports.has(key)) return "exists"; this.reports.set(key, json); return "created"; },
+      list: async (prefix, limit) => [...this.reports.keys()].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length)).slice(0, limit),
+      get: async key => { const v = this.reports.get(key); return v === undefined ? null : JSON.parse(v); },
+    };
     return {
       fetcher,
       authenticate: async (request: Request) => this.identityOf(request),
       store,
+      reportStore,
       readPaidSession: async () => (this.paidUids.has(uid)
         ? {
           status: "verified" as const,
@@ -316,7 +335,7 @@ export class E2EBackend {
         const binder = JSON.stringify({ contradictions: [{
           text: "The fictional accounts disagree about the March visit.", basis: "disputed", sources,
         }] });
-        const text = this.modelMode === "invalid" ? "not json" : sources.length ? binder : goodAssessment(prompt);
+        const text = this.modelMode === "invalid" ? "not json" : sources.length ? binder : (this.assessmentScript ?? goodAssessment)(prompt);
         return { text, model: "e2e-scripted", durationMs: 1 };
       },
     };
@@ -352,23 +371,41 @@ export class E2EBackend {
       const rest = m[2] ?? "";
       if (rest === "/assessment") {
         return request.method === "POST"
-          ? handleRequestCaseAssessment(request, ENV, matterId, deps as unknown as CaseAssessmentDeps)
-          : handleGetCaseAssessment(request, ENV, matterId, deps as unknown as CaseAssessmentDeps);
+          ? handleRequestCaseAssessment(request, this.assessmentEnv(), matterId, deps as unknown as CaseAssessmentDeps)
+          : handleGetCaseAssessment(request, this.assessmentEnv(), matterId, deps as unknown as CaseAssessmentDeps);
       }
       if (rest === "/documents" && request.method === "GET") return handleListDocuments(request, ENV, matterId, deps);
       if (rest === "/documents" && request.method === "POST") return this.guardSync(() => handleUploadDocument(request, ENV, matterId, deps));
-      const doc = /^\/documents\/([^/]+)(\/file)?$/.exec(rest);
+      const doc = /^\/documents\/([^/]+)(\/file|\/text)?$/.exec(rest);
       if (doc) {
         const docId = decodeURIComponent(doc[1]);
-        if (doc[2] && request.method === "GET") return handleDocumentFile(request, ENV, matterId, docId, deps);
+        if (doc[2] === "/file" && request.method === "GET") return handleDocumentFile(request, ENV, matterId, docId, deps);
+        if (doc[2] === "/text" && request.method === "GET") return handleDocumentText(request, ENV, matterId, docId, deps);
         if (!doc[2] && request.method === "DELETE") return handleDeleteDocument(request, ENV, matterId, docId, deps);
       }
+      if (rest === "/analysis-reports" && request.method === "POST") return handleSaveAnalysisReport(request, ENV, matterId, deps);
+      if (rest === "/analysis-reports" && request.method === "GET") return handleListAnalysisReports(request, ENV, matterId, deps);
       if (rest === "/analysis-sync" && request.method === "POST") {
         return this.guardSync(() => handleAnalysisSync(request, ENV, matterId, deps));
       }
       if (rest === "/items" && request.method === "GET") return handleListItems(request, ENV, matterId, deps);
+      if (rest === "/items" && request.method === "POST") return handleCreateAssistantItem(request, ENV, matterId, { ...deps, reader: deps.store });
       const item = /^\/items\/([^/]+)$/.exec(rest);
       if (item && request.method === "PATCH") return handleSetParentNote(request, ENV, matterId, decodeURIComponent(item[1]), deps);
+    }
+
+    if (p === "/api/case-assistant" && request.method === "POST") {
+      return handleCaseAssistant(request, ENV as any, {
+        ...deps,
+        generate: async (params: any) => {
+          this.assistantCalls++;
+          const prompt = String(params?.messages?.[0]?.content?.[0]?.text ?? "");
+          this.lastAssistantPrompt = prompt;
+          this.assistantPrompts.push(prompt);
+          if (this.assistantHold !== null) await this.assistantHold;
+          return { text: (this.assistantScript ?? scriptedAssistantReply)(prompt), model: "e2e-scripted", durationMs: 1 };
+        },
+      });
     }
 
     if (p === "/api/analyze" && request.method === "POST") {
