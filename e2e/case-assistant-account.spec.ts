@@ -61,6 +61,23 @@ async function ask(panel: Locator, question: string) {
   await expect.poll(() => backend.assistantCalls, { timeout: 30_000 }).toBe(before + 1);
 }
 
+/** Files this browser's Parent Case Binder holds under the case (an origin-local browser database). */
+function binderFiles(page: Page, caseId: string): Promise<string[]> {
+  return page.evaluate(async ([uid, id]) => {
+    if (!(await indexedDB.databases()).some(db => db.name === "cyfsa-local-case-workspace")) return [];
+    return await new Promise<string[]>((resolve, reject) => {
+      const open = indexedDB.open("cyfsa-local-case-workspace", 1);
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const all = db.transaction("documents", "readonly").objectStore("documents").getAll();
+        all.onsuccess = () => { resolve(all.result.filter(r => r.owner === uid && r.caseId === id).map(r => String(r.filename)).sort()); db.close(); };
+        all.onerror = () => { reject(all.error); db.close(); };
+      };
+    });
+  }, [E2E_UID, caseId] as const);
+}
+
 const savedQuestions = (matterId: string) =>
   backend.tables.navigator_case_items.filter(r => r.analysis_id === "assistant-chat" && r.matter_id === matterId);
 
@@ -92,6 +109,8 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "
     const page = b.page;
     await page.goto("/document-analyzer");
     await expect(page.getByText("1 document saved to your account was added here.")).toBeVisible({ timeout: 60_000 });
+    // Filed in this browser's binder under the case it was saved to, before the page is left.
+    await expect.poll(() => binderFiles(page, E2E_MATTER), { timeout: 30_000 }).toEqual([FILE]);
     await page.goto("/case-workspace");
     const caseSelect = page.getByRole("combobox", { name: "Your case:" });
     await expect(caseSelect.locator("option:checked")).toHaveText(CASE_A, { timeout: 30_000 });
@@ -132,6 +151,7 @@ for (const viewport of [{ name: "desktop", width: 1280, height: 900 }, { name: "
     await caseSelect.selectOption({ label: CASE_B });
     await expect(caseSelect.locator("option:checked")).toHaveText(CASE_B);
     await expect(page.getByText(QUESTION_TITLE)).toHaveCount(0, { timeout: 30_000 });
+    await expect(fileButton).toHaveCount(0);
     await caseSelect.selectOption({ label: CASE_A });
     await expect(page.getByText(QUESTION_TITLE)).toHaveCount(1, { timeout: 30_000 });
 

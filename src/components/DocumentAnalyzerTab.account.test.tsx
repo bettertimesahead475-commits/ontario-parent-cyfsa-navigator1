@@ -77,6 +77,32 @@ it("adds documents saved to the account to the cabinet and this browser's binder
   expect(mockApiFetch.mock.calls.some(([url]) => ["/api/analyze", "/api/deep-scan"].includes(String(url)))).toBe(false);
 });
 
+it("files the account's documents under the case they were saved to when this browser has no case selected yet", async () => {
+  const uid = "synthetic-fresh-browser";
+  mockAuth.currentUser = { uid };
+  setQueueOwnerProvider(() => mockAuth.currentUser?.uid ?? null);
+  mockApiFetch.mockImplementation(async (url: string) => {
+    if (url === "/api/review-matters") return jsonResponse(200, { items: [{ id: "case-1" }, { id: "case-2" }] });
+    if (url === "/api/workspace/cases/case-1/documents") return jsonResponse(200, { items: [{
+      id: "doc-1", filename: "synthetic-note.txt", mimeType: "text/plain", sizeBytes: TEXT.length,
+      createdAt: "2026-12-16T12:00:00.000Z", hasExtractedText: true, documentKey: documentKeyFor(TEXT),
+    }] });
+    if (url === "/api/workspace/cases/case-1/documents/doc-1/text") return jsonResponse(200, { text: TEXT });
+    if (url.startsWith("/api/workspace/cases/case-1/analysis-reports")) {
+      return jsonResponse(200, { reports: [{ mode: "basic", report: REPORT, savedAt: "2026-12-16T12:05:00.000Z" }] });
+    }
+    return jsonResponse(404, {});
+  });
+
+  render(<DocumentAnalyzerTab />);
+
+  expect(await screen.findByText("1 document saved to your account was added here.")).toBeTruthy();
+  await waitFor(async () => {
+    expect((await listBrowserWorkspaceDocuments(uid, "case-1")).map(r => r.filename)).toEqual(["synthetic-note.txt"]);
+  });
+  expect(await listBrowserWorkspaceDocuments(uid, "case-2")).toHaveLength(0);
+});
+
 it("loads nothing from the account and shows no notice when nobody is signed in", async () => {
   render(<DocumentAnalyzerTab />);
   await new Promise(resolve => setTimeout(resolve, 50));

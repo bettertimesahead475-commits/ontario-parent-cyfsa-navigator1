@@ -42,7 +42,7 @@ export interface AccountCabinetState {
 export async function runAccountCabinetSync(
   deps: AccountCabinetDeps,
   current: { files: CabinetFile[]; deepReports: Record<string, unknown> },
-  onLoaded: (documents: LoadedDocument[]) => void,
+  onLoaded: (documents: LoadedDocument[], caseId: string) => void,
 ): Promise<AccountCabinetState> {
   const uid = deps.uid();
   if (!uid) return { status: 'idle', added: 0, moving: 0, unreadable: 0 };
@@ -51,7 +51,8 @@ export async function runAccountCabinetSync(
   // The account may have changed while the requests ran; never mix one account's documents into another's cabinet.
   if (deps.uid() !== uid) return { status: 'idle', added: 0, moving: 0, unreadable: 0 };
   const documents = outcome.status === 'loaded' ? outcome.documents : [];
-  if (documents.length) onLoaded(documents);
+  // The case they were saved under, not whichever case this browser happens to have selected.
+  if (outcome.status === 'loaded' && documents.length) onLoaded(documents, outcome.caseId);
 
   const listed = outcome.status === 'loaded' ? outcome.listed : [];
   const plan = planMove(uid, deps.storage, current.files, current.deepReports, listed);
@@ -70,7 +71,7 @@ export async function runAccountCabinetSync(
  */
 export function useAccountCabinet(
   getCurrent: () => { files: CabinetFile[]; deepReports: Record<string, unknown> },
-  onLoaded: (documents: LoadedDocument[]) => void,
+  onLoaded: (documents: LoadedDocument[], caseId: string) => void,
   deps: AccountCabinetDeps = defaultDeps(),
 ): AccountCabinetState {
   const [state, setState] = useState<AccountCabinetState>({ status: 'idle', added: 0, moving: 0, unreadable: 0 });
@@ -84,7 +85,7 @@ export function useAccountCabinet(
     ran.current = uid;
     let live = true;
     setState(s => ({ ...s, status: 'loading' }));
-    runAccountCabinetSync(latest.current.deps, latest.current.getCurrent(), docs => { if (live) latest.current.onLoaded(docs); })
+    runAccountCabinetSync(latest.current.deps, latest.current.getCurrent(), (docs, caseId) => { if (live) latest.current.onLoaded(docs, caseId); })
       .then(result => { if (live) setState(result); })
       .catch(() => { if (live) setState({ status: 'failed', added: 0, moving: 0, unreadable: 0 }); });
     return () => { live = false; ran.current = null; };

@@ -691,7 +691,7 @@ export default function DocumentAnalyzerTab() {
   // hand this browser's own documents to the account once. Nothing here runs an analysis or spends credit.
   const accountCabinet = useAccountCabinet(
     () => ({ files: organizedFiles as unknown as CabinetFile[], deepReports: deepScanReports }),
-    (documents) => {
+    (documents, caseId) => {
       setOrganizedFiles(prev => mergeLoaded(prev as unknown as CabinetFile[], documents) as unknown as OrganizedFile[]);
       const deep = Object.fromEntries(documents.filter(d => d.deepReport).map(d => [d.file.id, d.deepReport]));
       if (Object.keys(deep).length) {
@@ -702,7 +702,9 @@ export default function DocumentAnalyzerTab() {
           return updated;
         });
       }
-      const target = captureAnalysisWorkspaceTarget();
+      // File them under the case the account keeps them in. A fresh browser may have no case selected yet, or another one.
+      const owner = currentQueueOwner();
+      const target = owner ? { owner, caseId } : null;
       for (const document of documents) saveLoadedToBrowserBinder(target, document);
     },
   );
