@@ -3,7 +3,9 @@
  * isolated test Firebase project, the QA database, and scripted model answers (QA_SCRIPTED_MODEL), so no paid model is
  * reached. The same fictional files as e2e/fairfile-casecore.spec.ts. The workflow supplies one fictional test account
  * (QA_EMAIL, QA_PASSWORD, QA_UID) with a QA-only plan (QA_SESSION), and deletes it afterwards.
- * Nothing here reads server tables: every check is what the browser sees or sends.
+ * Nothing here reads server tables: every check is what the browser sees or sends. Files are also saved privately to
+ * the account (#305), so the last check opens them in a fresh browser; that needs the private case_documents bucket on
+ * the QA database.
  */
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import path from "node:path";
@@ -71,7 +73,7 @@ async function createCase(page: Page, title: string) {
 async function showCase(page: Page, title: string, files: string[]) {
   await page.goto("/case-workspace");
   await caseSelect(page).selectOption({ label: title });
-  const saved = page.getByRole("region", { name: "Files saved in this browser" }).getByRole("navigation", { name: "Saved documents" });
+  const saved = page.getByRole("region", { name: "Your saved case files" }).getByRole("navigation", { name: "Saved documents" });
   for (const f of files) await expect(saved.getByRole("button", { name: f, exact: true })).toBeVisible({ timeout: 30_000 });
 }
 
@@ -180,8 +182,13 @@ test.describe.serial("FairFile on the isolated QA preview", () => {
     await expect(panel.getByText(`Saved to ${CASE_A}.`)).toBeVisible();
     await page.keyboard.press("Escape");
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Questions for your lawyer" })).toBeVisible({ timeout: 30_000 });
-    await expect(page.getByText("Ask for the daycare's incident report")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Questions for your lawyer" }).first()).toBeVisible({ timeout: 30_000 });
+    // Shown once, in this case only.
+    await expect(page.getByText("Ask for the daycare's incident report")).toHaveCount(1);
+    await caseSelect(page).selectOption({ label: CASE_B });
+    await expect(page.getByText("Ask for the daycare's incident report")).toHaveCount(0);
+    await caseSelect(page).selectOption({ label: CASE_A });
+    await expect(page.getByText("Ask for the daycare's incident report")).toHaveCount(1);
   });
 
   test("switching cases mid-answer keeps the answer and its citations in the original case", async () => {
@@ -226,5 +233,26 @@ test.describe.serial("FairFile on the isolated QA preview", () => {
     await expect(panel.getByText(AFFIDAVIT).first()).toBeVisible();
     await expect(panel.getByText(OTHER_NOTE)).toHaveCount(0);
     await page.unroute("**/api/case-assistant");
+  });
+
+  test("a fresh browser on the same account opens the files saved from the first browser and the chat cites them", async ({ browser }) => {
+    const context = await browser.newContext();
+    try {
+      const fresh = await context.newPage();
+      await signIn(fresh);
+      // Nothing in this browser's Binder: the files come from the account.
+      expect(await binderFilesIn(fresh, caseA)).toEqual([]);
+      await showCase(fresh, CASE_A, [AFFIDAVIT, LETTER, NOTE]);
+      await expect(fresh.getByText("Ask for the daycare's incident report")).toHaveCount(1);
+      const panel = await openAssistant(fresh);
+      await expect(panel.getByLabel("Case")).toHaveValue(caseA, { timeout: 30_000 });
+      await ask(fresh, panel, "What exactly is CAS alleging?");
+      await expect(panel.getByText(/The affidavit alleges Sam had a bruise on his left arm/).last()).toBeVisible({ timeout: 60_000 });
+      await panel.getByRole("button", { name: /Where this comes from/ }).last().click();
+      await expect(panel.getByText(AFFIDAVIT).first()).toBeVisible();
+      await expect(panel.getByText(OTHER_NOTE)).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
   });
 });
