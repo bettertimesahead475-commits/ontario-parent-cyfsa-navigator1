@@ -172,7 +172,8 @@ async function up() {
   if (readdirSync(dir).some(f => /^wrangler\.(toml|json|jsonc)$/.test(f))) stop('a Wrangler config file is in the upload; it would replace the project settings');
   const sha = spawnSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).stdout.trim();
   const wrangler = join(process.cwd(), 'node_modules', '.bin', process.platform === 'win32' ? 'wrangler.cmd' : 'wrangler');
-  run(wrangler, ['pages', 'deploy', '.', `--project-name=${QA_PROJECT}`, `--branch=${BRANCH}`, `--commit-hash=${sha}`, '--commit-dirty=false'], { cwd: dir });
+  // Quoted on Windows, where the command runs through cmd.exe and a folder name can hold a space.
+  run(process.platform === 'win32' ? `"${wrangler}"` : wrangler, ['pages', 'deploy', '.', `--project-name=${QA_PROJECT}`, `--branch=${BRANCH}`, `--commit-hash=${sha}`, '--commit-dirty=false'], { cwd: dir });
   rmSync(dir, { recursive: true, force: true });
 
   const page = await fetch(QA_BASE_URL, { signal: AbortSignal.timeout(30000) }).catch(() => null);
@@ -184,24 +185,44 @@ async function up() {
 async function test() {
   const serviceKey = await checkQaDatabaseKey();
   const firebase = await qaFirebaseConfig();
-  const email = `qa-fairfile-local-${randomBytes(4).toString('hex')}@example.com`;
-  const password = randomBytes(18).toString('base64url');
-  const signUp = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${firebase.apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) });
-  const account = await signUp.json();
-  if (!signUp.ok || !account.localId) stop('the test Firebase project would not create a test account');
-  const session = randomUUID();
   const h = { apikey: serviceKey, Authorization: `Bearer ${serviceKey}`, 'Content-Type': 'application/json', Prefer: 'return=minimal' };
-  const plan = await fetch(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions`, { method: 'POST', headers: h, body: JSON.stringify({ id: session, firebase_uid: account.localId, email, tier: 'Pro', expires_at: new Date(Date.now() + 2 * 3600_000).toISOString() }) });
-  if (!plan.ok) stop('could not add the QA-only test plan');
-  ok('fictional test account with a 2-hour QA-only plan');
+  const identity = p => `https://identitytoolkit.googleapis.com/v1/${p}?key=${firebase.apiKey}`;
+  const post = (url, body, headers = { 'Content-Type': 'application/json' }) => fetch(url, { method: 'POST', headers, body: JSON.stringify(body) });
+  // Two fictional accounts on the test Firebase project, each with a 2-hour QA-only plan: the walkthrough's, and a
+  // second one that must not see any of the first one's cases, files or chat.
+  const accounts = [];
+  const cleanup = async () => {
+    for (const a of accounts) {
+      if (a.session) await fetch(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions?id=eq.${a.session}`, { method: 'PATCH', headers: h, body: JSON.stringify({ revoked_at: new Date().toISOString(), revocation_reason: 'qa walkthrough finished' }) });
+      const again = await (await post(identity('accounts:signInWithPassword'), { email: a.email, password: a.password, returnSecureToken: true })).json();
+      const del = await post(identity('accounts:delete'), { idToken: again.idToken });
+      ok(`test plan revoked and test account ${a.label} deleted: ${del.ok}`);
+    }
+  };
+  for (const label of ['one', 'two']) {
+    const email = `qa-fairfile-local-${randomBytes(4).toString('hex')}@example.com`;
+    const password = randomBytes(18).toString('base64url');
+    const signUp = await post(identity('accounts:signUp'), { email, password, returnSecureToken: true });
+    const account = await signUp.json();
+    if (!signUp.ok || !account.localId) { await cleanup(); stop('the test Firebase project would not create a test account'); }
+    const entry = { label, email, password, uid: account.localId, idToken: account.idToken, session: null };
+    accounts.push(entry);
+    const session = randomUUID();
+    const plan = await post(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions`, { id: session, firebase_uid: entry.uid, email, tier: 'Pro', expires_at: new Date(Date.now() + 2 * 3600_000).toISOString() }, h);
+    if (!plan.ok) { await cleanup(); stop('could not add the QA-only test plan'); }
+    entry.session = session;
+  }
+  ok('two fictional test accounts, each with a 2-hour QA-only plan');
+  const [one, two] = accounts;
   const result = spawnSync(npx, ['--no-install', 'playwright', 'test', '--config=e2e/qa/playwright.qa.config.ts'], {
     stdio: 'inherit', shell: process.platform === 'win32',
-    env: { ...cleanEnv(), QA_BASE_URL, QA_EMAIL: email, QA_PASSWORD: password, QA_UID: account.localId, QA_SESSION: session },
+    env: {
+      ...cleanEnv(), QA_BASE_URL, QA_EMAIL: one.email, QA_PASSWORD: one.password, QA_UID: one.uid, QA_SESSION: one.session,
+      QA_OTHER_EMAIL: two.email, QA_OTHER_PASSWORD: two.password, QA_OTHER_UID: two.uid, QA_OTHER_SESSION: two.session, QA_OTHER_ID_TOKEN: two.idToken,
+    },
   });
-  await fetch(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions?id=eq.${session}`, { method: 'PATCH', headers: h, body: JSON.stringify({ revoked_at: new Date().toISOString(), revocation_reason: 'qa walkthrough finished' }) });
-  const again = await (await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${firebase.apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password, returnSecureToken: true }) })).json();
-  const del = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${firebase.apiKey}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: again.idToken }) });
-  ok(`test plan revoked and test account deleted: ${del.ok}`);
+  await cleanup();
+  console.log(result.status === 0 ? '\nWALKTHROUGH PASSED' : '\nWALKTHROUGH FAILED');
   process.exit(result.status ?? 1);
 }
 

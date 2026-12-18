@@ -20,6 +20,7 @@ const RUN = process.env.GITHUB_RUN_ID ?? String(Date.now());
 const CASE_A = `Avery walkthrough (synthetic ${RUN})`;
 const CASE_B = `Northfield walkthrough (synthetic ${RUN})`;
 const { QA_EMAIL = "", QA_PASSWORD = "", QA_UID = "", QA_SESSION = "" } = process.env;
+const { QA_OTHER_EMAIL = "", QA_OTHER_PASSWORD = "", QA_OTHER_UID = "", QA_OTHER_SESSION = "", QA_OTHER_ID_TOKEN = "" } = process.env;
 
 test.skip(!QA_EMAIL || !QA_PASSWORD || !QA_UID || !QA_SESSION, "needs the workflow's fictional QA account");
 
@@ -52,13 +53,13 @@ function binderFilesIn(page: Page, caseId: string): Promise<string[]> {
   }, [QA_UID, caseId] as const);
 }
 
-async function signIn(page: Page) {
-  await page.addInitScript(([key, value]) => { localStorage.setItem(key, value); }, [`ps_session_token_${QA_UID}`, QA_SESSION] as const);
+async function signIn(page: Page, who = { uid: QA_UID, session: QA_SESSION, email: QA_EMAIL, password: QA_PASSWORD }) {
+  await page.addInitScript(([key, value]) => { localStorage.setItem(key, value); }, [`ps_session_token_${who.uid}`, who.session] as const);
   await page.goto("/case-workspace");
   const button = page.getByRole("button", { name: "Sign in to staging" });
   await expect(button).toBeVisible({ timeout: 60_000 });
-  await page.getByLabel("Email").fill(QA_EMAIL);
-  await page.getByLabel("Password").fill(QA_PASSWORD);
+  await page.getByLabel("Email").fill(who.email);
+  await page.getByLabel("Password").fill(who.password);
   await button.click();
   await expect(page.getByRole("heading", { name: "Parent Case-Action Workspace" })).toBeVisible({ timeout: 60_000 });
 }
@@ -251,6 +252,38 @@ test.describe.serial("FairFile on the isolated QA preview", () => {
       await panel.getByRole("button", { name: /Where this comes from/ }).last().click();
       await expect(panel.getByText(AFFIDAVIT).first()).toBeVisible();
       await expect(panel.getByText(OTHER_NOTE)).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test("a second account sees none of the first account's cases, files or chat, in the page or through the API", async ({ browser }) => {
+    test.skip(!QA_OTHER_EMAIL || !QA_OTHER_PASSWORD || !QA_OTHER_UID || !QA_OTHER_SESSION || !QA_OTHER_ID_TOKEN, "needs the second fictional QA account");
+    const context = await browser.newContext();
+    try {
+      const other = await context.newPage();
+      await signIn(other, { uid: QA_OTHER_UID, session: QA_OTHER_SESSION, email: QA_OTHER_EMAIL, password: QA_OTHER_PASSWORD });
+      for (const title of [CASE_A, CASE_B]) await expect(caseSelect(other).locator("option", { hasText: title })).toHaveCount(0);
+      for (const f of [AFFIDAVIT, LETTER, NOTE, OTHER_NOTE]) await expect(other.getByText(f)).toHaveCount(0);
+      const panel = await openAssistant(other);
+      const cases = (await panel.getByLabel("Case").locator("option").allTextContents()).map(t => t.trim());
+      for (const title of [CASE_A, CASE_B]) expect(cases).not.toContain(title);
+      await expect(panel.getByText(/family friend's report about drinking|A case note describes an access visit/)).toHaveCount(0);
+
+      // The second account's own sign-in, asking directly for the first account's case.
+      const headers = { Authorization: `Bearer ${QA_OTHER_ID_TOKEN}`, "X-PS-Session": QA_OTHER_SESSION, "Content-Type": "application/json" };
+      const replies = [
+        await other.request.post("/api/case-assistant", { headers, data: { query: "What exactly is CAS alleging?", caseId: caseA, history: [] } }),
+        await other.request.get(`/api/workspace/cases/${caseA}/documents`, { headers }),
+        await other.request.get(`/api/workspace/cases/${caseA}/items`, { headers }),
+        await other.request.get(`/api/workspace/cases/${caseA}/assessment`, { headers }),
+        await other.request.get(`/api/workspace/cases/${caseA}/analysis-reports`, { headers }),
+      ];
+      for (const r of replies) {
+        expect([403, 404], `${new URL(r.url()).pathname} answered ${r.status()}`).toContain(r.status());
+        const body = await r.text();
+        for (const word of [AFFIDAVIT, LETTER, NOTE, "Avery", "Hillcrest", "bruise", "drinking"]) expect(body, new URL(r.url()).pathname).not.toContain(word);
+      }
     } finally {
       await context.close();
     }
