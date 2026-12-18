@@ -6,7 +6,7 @@
  *  - Paid session and tier: synthetic Pro sessions for the uids in `paidUids`.
  *  - Database: an in-memory PostgREST-compatible store with the production table names, the filter grammar the
  *    routes use, upserts with on_conflict, and the create-matter RPC.
- *  - Object storage: an in-memory map for original and extracted-text objects.
+ *  - Object storage: an in-memory map for original and extracted-text objects, and one for saved full reports.
  *  - Credit ledger: an in-memory reserve / finalize / release model.
  *  - AI: scripted. /api/analyze returns a mocked report chosen from the synthetic document text; the assessment
  *    model is scripted by the test. No network, no paid call.
@@ -21,8 +21,9 @@ import { handleCaseAssistant } from "../functions/api/_case-assistant";
 import { mockedAnalysisFor } from "../shared/qaAnalyzerScript";
 export { DEEP_ONLY_CHECK, MOCK_CHRONOLOGY, MOCK_REQUIREMENTS, mockedAnalysisFor } from "../shared/qaAnalyzerScript";
 import {
-  handleDeleteDocument, handleDocumentFile, handleListDocuments, handleUploadDocument,
+  handleDeleteDocument, handleDocumentFile, handleDocumentText, handleListDocuments, handleUploadDocument,
 } from "../functions/api/_case-documents";
+import { handleListAnalysisReports, handleSaveAnalysisReport, type ReportStore } from "../functions/api/_case-analysis-reports";
 import { handleCreateCase, handleListCases, type CaseEnv } from "../functions/api/_parent-cases";
 
 export const E2E_UID = "e2e-synthetic-owner";
@@ -78,6 +79,8 @@ type Row = Record<string, any>;
 export class E2EBackend {
   tables: Record<string, Row[]> = {};
   objects = new Map<string, { bytes: Uint8Array; mimeType: string }>();
+  /** Full analysis reports saved to the account (the private reports folder), by key. */
+  reports = new Map<string, string>();
   /** Uids whose account has a paid Pro session. */
   paidUids = new Set<string>([E2E_UID]);
   modelMode: ModelMode = "good";
@@ -119,6 +122,7 @@ export class E2EBackend {
       navigator_case_assessments: [],
       navigator_settlement_exceptions: [],
     };
+    this.reports = new Map();
     this.objects = new Map([["text/doc-1.txt", { bytes: new TextEncoder().encode(SEEDED_TEXT), mimeType: "text/plain" }]]);
     this.paidUids = new Set([E2E_UID]);
     this.modelMode = "good";
@@ -300,10 +304,16 @@ export class E2EBackend {
       },
       remove: async (keys: string[]) => { for (const k of keys) this.objects.delete(k); },
     };
+    const reportStore: ReportStore = {
+      putOnce: async (key, json) => { if (this.reports.has(key)) return "exists"; this.reports.set(key, json); return "created"; },
+      list: async (prefix, limit) => [...this.reports.keys()].filter(k => k.startsWith(prefix)).map(k => k.slice(prefix.length)).slice(0, limit),
+      get: async key => { const v = this.reports.get(key); return v === undefined ? null : JSON.parse(v); },
+    };
     return {
       fetcher,
       authenticate: async (request: Request) => this.identityOf(request),
       store,
+      reportStore,
       readPaidSession: async () => (this.paidUids.has(uid)
         ? {
           status: "verified" as const,
@@ -364,12 +374,15 @@ export class E2EBackend {
       }
       if (rest === "/documents" && request.method === "GET") return handleListDocuments(request, ENV, matterId, deps);
       if (rest === "/documents" && request.method === "POST") return this.guardSync(() => handleUploadDocument(request, ENV, matterId, deps));
-      const doc = /^\/documents\/([^/]+)(\/file)?$/.exec(rest);
+      const doc = /^\/documents\/([^/]+)(\/file|\/text)?$/.exec(rest);
       if (doc) {
         const docId = decodeURIComponent(doc[1]);
-        if (doc[2] && request.method === "GET") return handleDocumentFile(request, ENV, matterId, docId, deps);
+        if (doc[2] === "/file" && request.method === "GET") return handleDocumentFile(request, ENV, matterId, docId, deps);
+        if (doc[2] === "/text" && request.method === "GET") return handleDocumentText(request, ENV, matterId, docId, deps);
         if (!doc[2] && request.method === "DELETE") return handleDeleteDocument(request, ENV, matterId, docId, deps);
       }
+      if (rest === "/analysis-reports" && request.method === "POST") return handleSaveAnalysisReport(request, ENV, matterId, deps);
+      if (rest === "/analysis-reports" && request.method === "GET") return handleListAnalysisReports(request, ENV, matterId, deps);
       if (rest === "/analysis-sync" && request.method === "POST") {
         return this.guardSync(() => handleAnalysisSync(request, ENV, matterId, deps));
       }

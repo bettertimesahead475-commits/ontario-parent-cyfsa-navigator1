@@ -4,8 +4,9 @@
  * is enclosed (it is not uploaded), and a later case note that changes the circumstances. A fourth fictional note goes
  * to a second case to check that nothing crosses between cases.
  *
- * On this branch the files stay in the browser (the Parent Case Binder): nothing is uploaded to the server, the case
- * review is sent the selected Binder files, and the original opens from the browser's own copy. The first four tests
+ * Each file is kept in the browser (the Parent Case Binder) and also saved privately to the parent's account under its
+ * own case (#305). The case review is sent the selected Binder files, and the original opens from the browser's own
+ * copy. The first four tests
  * share one browser so the Binder carries over; the last uses a separate browser for a second account.
  *
  * Only the external edges are replaced (see backend.ts): the stub sign-in, the in-memory database and file store, and
@@ -92,7 +93,7 @@ async function createCase(page: Page, title: string) {
 async function showCase(page: Page, title: string, files: string[]) {
   await page.goto("/case-workspace");
   await caseSelect(page).selectOption({ label: title });
-  const saved = page.getByRole("region", { name: "Files saved in this browser" }).getByRole("navigation", { name: "Saved documents" });
+  const saved = page.getByRole("region", { name: "Your saved case files" }).getByRole("navigation", { name: "Saved documents" });
   for (const f of files) await expect(saved.getByRole("button", { name: f, exact: true })).toBeVisible({ timeout: 30_000 });
 }
 
@@ -146,10 +147,14 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
     await upload(page, OTHER_NOTE, CASE_B);
     expect(await binderFilesIn(page, CASE_B)).toEqual([OTHER_NOTE]);
     expect(await binderFilesIn(page, CASE_A)).toHaveLength(3);
-    // The files stay in the browser: none of the four is uploaded to the server.
+    // Each file is also saved privately to the account, under its own case and no other.
     // (The shared test server may hold documents that other specs seeded.)
     const ours = [AFFIDAVIT, LETTER, NOTE, OTHER_NOTE];
-    expect(serverDocs().filter(d => ours.includes(d.filename))).toEqual([]);
+    const savedIn = (title: string) => serverDocs()
+      .filter(d => ours.includes(d.filename) && d.matter_id === matterId(title)).map(d => String(d.filename)).sort();
+    await expect.poll(() => savedIn(CASE_A), { timeout: 60_000 }).toEqual([LETTER, AFFIDAVIT, NOTE].sort());
+    await expect.poll(() => savedIn(CASE_B), { timeout: 60_000 }).toEqual([OTHER_NOTE]);
+    expect(serverDocs().filter(d => ours.includes(d.filename))).toHaveLength(4);
   });
 
   test("analyses the three files together, checks every citation, and opens one back to its source", async () => {
@@ -216,7 +221,7 @@ test.describe.serial("FairFile case review and case chat in Navigator", () => {
     // The quotation cited to the wrong paragraph is corrected and says so.
     await expect(panel.locator('[data-check="relocated"]')).toContainText(`The quotation is in ${LETTER}, page 1, paragraph 6`);
 
-    // Open a citation back to its source paragraph, then the original file from this browser's own copy.
+    // Open a citation back to its source paragraph, then the original file from this browser's own copy, not the account's.
     await section(panel, "Records that are missing").getByRole("button", { name: `Open source: ${LETTER}, page 1, paragraph 7` }).first().click();
     const cited = panel.getByRole("dialog", { name: "Cited source" });
     await expect(cited.getByTestId("cited-paragraph")).toHaveText("Our incident report dated February 20, 2026 is enclosed with this letter.");
