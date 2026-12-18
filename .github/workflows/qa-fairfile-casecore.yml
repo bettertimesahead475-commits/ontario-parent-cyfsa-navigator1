@@ -1,29 +1,26 @@
-name: FairFile walkthrough on an isolated QA preview
-# Uploads this branch (PR #308 + #310) as a PREVIEW of the isolated QA Pages project, never its production site and
-# never the live project. QA previews hold no model key; the walkthrough uses scripted answers (QA_SCRIPTED_MODEL).
-# Every setting and the one fictional test account added for the run are removed afterwards, pass or fail.
-# Runs only when Chris creates or pushes the branch qa/fairfile-casecore-run himself. Pushing qa/fairfile-casecore runs nothing.
-# It uses QA_PAGES_DEPLOY_TOKEN, a short-lived Pages-only token Chris makes for this run, never the account-wide CLOUDFLARE_API_TOKEN.
+name: FairFile walkthrough on the QA preview (no Cloudflare key)
+# Runs the browser walkthrough against https://fairfile-casecore.cyfsa-navigator-staging.pages.dev after Chris has
+# uploaded it himself with scripts/qa/fairfile-casecore-qa.mjs up (his own wrangler login). This workflow holds no
+# Cloudflare key and changes nothing in Cloudflare. It only makes one fictional test account in the test Firebase
+# project with a 2-hour QA-only plan in the QA database, and removes both afterwards, pass or fail.
+# It starts only on a push to qa/fairfile-casecore-run.
 on:
   push:
     branches: [qa/fairfile-casecore-run]
 permissions:
   contents: read
 concurrency:
-  group: cyfsa-cloudflare-staging
+  group: qa-fairfile-casecore-walkthrough
   cancel-in-progress: false
 env:
-  CLOUDFLARE_ACCOUNT_ID: '6dea4d69ac820b3b1736b302971190df'
-  QA_PROJECT: cyfsa-navigator-staging
-  QA_PREVIEW_BRANCH: fairfile-casecore
+  QA_BASE_URL: https://fairfile-casecore.cyfsa-navigator-staging.pages.dev
   QA_FIREBASE_PROJECT: cyfsa-navigator-e2e-20261108
   QA_SUPABASE_URL: https://ebdnxzcvcyogjaiqydkt.supabase.co
-  QA_LEGAL_KB_DB: 56544c9b-196e-4d7c-9243-35a7b1cb6a48
 jobs:
   walkthrough:
     runs-on: ubuntu-24.04
     environment: cloudflare-staging
-    timeout-minutes: 40
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,72 +28,11 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      - name: Stop unless the deploy token is Pages-only and expires within a day
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.QA_PAGES_DEPLOY_TOKEN }}
-        run: |
-          node --input-type=module <<'JS'
-          const fail = m => { console.error('STOP: ' + m); process.exit(1); };
-          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: acct } = process.env;
-          if (!token) fail('QA_PAGES_DEPLOY_TOKEN is not set');
-          const h = { Authorization: 'Bearer ' + token };
-          const api = path => fetch('https://api.cloudflare.com/client/v4' + path, { headers: h });
-          let v = await api(`/accounts/${acct}/tokens/verify`);
-          if (!v.ok) v = await api('/user/tokens/verify');
-          if (!v.ok) fail('token could not be verified');
-          const t = (await v.json()).result ?? {};
-          if (t.status !== 'active') fail('token is not active');
-          const left = t.expires_on ? Date.parse(t.expires_on) - Date.now() : Infinity;
-          if (!(left > 0 && left <= 24 * 3600 * 1000)) fail('token must expire within 24 hours (set a TTL when you create it)');
-          // A Pages-only token cannot reach Workers, D1, R2, queues, KV or DNS. The account-wide key can, so it stops here.
-          for (const [what, path] of [['Workers', `/accounts/${acct}/workers/scripts`], ['D1', `/accounts/${acct}/d1/database`], ['R2', `/accounts/${acct}/r2/buckets`], ['Queues', `/accounts/${acct}/queues`], ['KV', `/accounts/${acct}/storage/kv/namespaces`]]) {
-            const r = await api(path);
-            if (r.ok) fail(`token can reach ${what}; use a token with only "Cloudflare Pages: Edit"`);
-          }
-          const z = await api('/zones?per_page=5');
-          if (z.ok && ((await z.json()).result ?? []).length) fail('token can reach DNS zones; use a token with only "Cloudflare Pages: Edit"');
-          console.log('Deploy token is Pages-only and expires in', Math.round(left / 60000), 'minutes.');
-          JS
-
-      - name: Verify the QA project, its preview settings and the QA database key before any change
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.QA_PAGES_DEPLOY_TOKEN }}
-          QA_SERVICE_KEY: ${{ secrets.QA_SUPABASE_SERVICE_ROLE_KEY }}
-        run: |
-          node --input-type=module <<'JS'
-          const fail = m => { console.error('STOP: ' + m); process.exit(1); };
-          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: acct, QA_PROJECT, QA_FIREBASE_PROJECT, QA_SUPABASE_URL, QA_SERVICE_KEY } = process.env;
-          if (!token || !QA_SERVICE_KEY) fail('a required secret is missing');
-          const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/pages/projects/${QA_PROJECT}`, { headers: { Authorization: 'Bearer ' + token } });
-          if (!r.ok) fail('QA project not readable');
-          const p = (await r.json()).result;
-          const prod = p.deployment_configs?.production ?? {}, prev = p.deployment_configs?.preview ?? {};
-          const host = v => { try { return new URL(v).hostname; } catch { return ''; } };
-          if (p.name !== QA_PROJECT) fail('wrong project');
-          if (JSON.stringify(p.domains) !== JSON.stringify(['cyfsa-navigator-staging.pages.dev'])) fail('QA domains changed');
-          if (p.production_branch !== 'migration/cloudflare-staging-20261029') fail('QA production branch changed');
-          if (prod.env_vars?.FIREBASE_PROJECT_ID?.value !== QA_FIREBASE_PROJECT || prev.env_vars?.FIREBASE_PROJECT_ID?.value !== QA_FIREBASE_PROJECT) fail('QA Firebase project changed');
-          if (host(prod.env_vars?.STAGING_SUPABASE_URL?.value) !== host(QA_SUPABASE_URL)) fail('QA database changed');
-          if (prod.d1_databases?.LEGAL_KB_DB?.id !== process.env.QA_LEGAL_KB_DB) fail('QA law library changed');
-          const modelKeys = Object.keys(prev.env_vars ?? {}).filter(k => /ANTHROPIC|GEMINI|OPENAI|_API_KEY$/.test(k));
-          if (modelKeys.length) fail('the QA preview holds a model key: ' + modelKeys.join(','));
-          if (Object.keys(prev.services ?? {}).length || Object.keys(prev.queue_producers ?? {}).length) fail('the QA preview has a service or queue bound');
-          if (Object.keys(prev.r2_buckets ?? {}).length || Object.keys(prev.kv_namespaces ?? {}).length || Object.keys(prev.durable_object_namespaces ?? {}).length) fail('the QA preview has storage bound');
-          const extraD1 = Object.keys(prev.d1_databases ?? {}).filter(k => !['CAMPAIGN_DB', 'TRAFFIC_DB'].includes(k));
-          if (extraD1.length) fail('the QA preview has an unexpected database: ' + extraD1.join(','));
-          if (prev.d1_databases?.CAMPAIGN_DB && prev.d1_databases.CAMPAIGN_DB.id !== prod.d1_databases?.CAMPAIGN_DB?.id) fail('the QA preview campaign database is not the QA one');
-          if (prev.env_vars?.STAGING_SUPABASE_URL || prev.env_vars?.SUPABASE_URL) fail('the QA preview already points at a database');
-          // The QA database key must open the QA database (and nothing here can point it elsewhere: the URL is pinned above).
-          const db = await fetch(`${QA_SUPABASE_URL}/rest/v1/navigator_paid_sessions?select=id&limit=1`, { headers: { apikey: QA_SERVICE_KEY, Authorization: 'Bearer ' + QA_SERVICE_KEY } });
-          if (!db.ok) fail('the QA database key does not open the QA database');
-          console.log('QA project, preview settings and database key verified. Preview holds no model key.');
-          JS
-
-      - name: Resolve the isolated Firebase web configuration from the QA site
+      - name: Check the QA preview is up and signs in only with the test Firebase project
         run: |
           node --input-type=module <<'JS'
           import { appendFileSync } from 'node:fs';
-          const project = process.env.QA_FIREBASE_PROJECT, origin = 'https://cyfsa-navigator-staging.pages.dev';
+          const project = process.env.QA_FIREBASE_PROJECT, origin = process.env.QA_BASE_URL;
           const read = async p => { const r = await fetch(origin + p, { redirect: 'error', signal: AbortSignal.timeout(12000) }); if (!r.ok) throw new Error(); return r.text(); };
           const html = await read('/');
           const js = await read(html.match(/src="(\/assets\/index-[\w-]+\.js)"/)[1]);
@@ -109,52 +45,6 @@ jobs:
 
       - run: npm ci --ignore-scripts
       - run: npx --no-install playwright install chromium
-
-      - name: Build with the Binder case review switched on
-        env:
-          VITE_STAGING_FIREBASE_CONFIG: ${{ env.QA_FIREBASE_BUILD_CONFIG }}
-          VITE_CASE_ASSESSMENT_BROWSER_ENABLED: 'true'
-        run: |
-          npx --no-install vite build
-          node scripts/prerender.mjs
-          npx --no-install wrangler pages functions build functions --outdir=dist/_worker.js --build-output-directory=dist --compatibility-date=2026-11-04
-
-      - name: Add the walkthrough settings to the QA preview
-        id: settings
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.QA_PAGES_DEPLOY_TOKEN }}
-          QA_SERVICE_KEY: ${{ secrets.QA_SUPABASE_SERVICE_ROLE_KEY }}
-        run: |
-          node --input-type=module <<'JS'
-          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: acct, QA_PROJECT, QA_SUPABASE_URL, QA_SERVICE_KEY, QA_LEGAL_KB_DB } = process.env;
-          const plain = value => ({ type: 'plain_text', value });
-          const body = { deployment_configs: { preview: {
-            env_vars: {
-              ANALYZER_ENABLED: plain('true'), QA_SCRIPTED_MODEL: plain('true'), APP_ENVIRONMENT: plain('qa'),
-              CASECORE_CASE_REVIEW: plain('true'), CASE_ASSESSMENT_BROWSER_ENABLED: plain('true'),
-              CASE_ASSESSMENT_BROWSER_RETENTION_CONFIRMED: plain('true'),
-              STAGING_SUPABASE_URL: plain(QA_SUPABASE_URL),
-              STAGING_SUPABASE_SERVICE_ROLE_KEY: { type: 'secret_text', value: QA_SERVICE_KEY },
-            },
-            d1_databases: { LEGAL_KB_DB: { id: QA_LEGAL_KB_DB } },
-          } } };
-          const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/pages/projects/${QA_PROJECT}`, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-          if (!r.ok) { console.error('STOP: could not update the QA preview settings', r.status); process.exit(1); }
-          const prev = (await r.json()).result.deployment_configs.preview;
-          if (Object.keys(prev.env_vars ?? {}).some(k => /ANTHROPIC|GEMINI|OPENAI|_API_KEY$/.test(k))) { console.error('STOP: a model key appeared in the preview'); process.exit(1); }
-          console.log('QA preview settings added for the walkthrough.');
-          JS
-
-      - name: Upload the preview (QA project, preview branch only)
-        id: upload
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.QA_PAGES_DEPLOY_TOKEN }}
-        run: |
-          release_directory="$(mktemp -d)"
-          cp -a dist/. "$release_directory"
-          cd "$release_directory"
-          "$GITHUB_WORKSPACE/node_modules/.bin/wrangler" pages deploy . --project-name="$QA_PROJECT" --branch="$QA_PREVIEW_BRANCH" --commit-hash="$GITHUB_SHA" --commit-dirty=false
-          echo "QA_BASE_URL=https://${QA_PREVIEW_BRANCH}.${QA_PROJECT}.pages.dev" >> "$GITHUB_ENV"
 
       - name: Make one fictional QA test account with a QA-only plan
         id: account
@@ -200,44 +90,4 @@ jobs:
           const d = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:delete?key=${key}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idToken: tj.idToken }) });
           console.log('Firebase test account deleted:', d.ok);
           if (!s.ok || !d.ok) process.exit(1);
-          JS
-
-      - name: Delete this run's preview upload
-        # Only after an upload was attempted, so a token that failed the checks above is never used here.
-        if: ${{ always() && steps.upload.outcome != 'skipped' }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.QA_PAGES_DEPLOY_TOKEN }}
-        run: |
-          node --input-type=module <<'JS'
-          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: acct, QA_PROJECT, QA_PREVIEW_BRANCH, GITHUB_SHA } = process.env;
-          const base = `https://api.cloudflare.com/client/v4/accounts/${acct}/pages/projects/${QA_PROJECT}/deployments`;
-          const h = { Authorization: 'Bearer ' + token };
-          const list = await (await fetch(`${base}?env=preview&per_page=25`, { headers: h })).json();
-          const ours = (list.result ?? []).filter(d => d.environment === 'preview' && d.deployment_trigger?.metadata?.branch === QA_PREVIEW_BRANCH && d.deployment_trigger?.metadata?.commit_hash === GITHUB_SHA);
-          let ok = true;
-          for (const d of ours) { const r = await fetch(`${base}/${d.id}?force=true`, { method: 'DELETE', headers: h }); console.log('preview upload deleted:', r.ok); ok &&= r.ok; }
-          if (!ours.length) console.log('no preview upload from this run');
-          if (!ok) process.exit(1);
-          JS
-
-      - name: Remove the walkthrough settings from the QA preview
-        if: ${{ always() && steps.settings.outcome != 'skipped' }}
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.QA_PAGES_DEPLOY_TOKEN }}
-        run: |
-          node --input-type=module <<'JS'
-          const { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: acct, QA_PROJECT } = process.env;
-          const body = { deployment_configs: { preview: {
-            env_vars: {
-              ANALYZER_ENABLED: { type: 'plain_text', value: 'false' }, QA_SCRIPTED_MODEL: null, APP_ENVIRONMENT: null, CASECORE_CASE_REVIEW: null,
-              CASE_ASSESSMENT_BROWSER_ENABLED: null, CASE_ASSESSMENT_BROWSER_RETENTION_CONFIRMED: null,
-              STAGING_SUPABASE_URL: null, STAGING_SUPABASE_SERVICE_ROLE_KEY: null,
-            },
-            d1_databases: { LEGAL_KB_DB: null },
-          } } };
-          const r = await fetch(`https://api.cloudflare.com/client/v4/accounts/${acct}/pages/projects/${QA_PROJECT}`, { method: 'PATCH', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-          const prev = r.ok ? (await r.json()).result.deployment_configs.preview : null;
-          const left = prev ? Object.keys(prev.env_vars ?? {}).filter(k => ['QA_SCRIPTED_MODEL','APP_ENVIRONMENT','CASECORE_CASE_REVIEW','STAGING_SUPABASE_URL','STAGING_SUPABASE_SERVICE_ROLE_KEY','CASE_ASSESSMENT_BROWSER_ENABLED','CASE_ASSESSMENT_BROWSER_RETENTION_CONFIRMED'].includes(k)) : ['(unreadable)'];
-          console.log('QA preview settings restored:', r.ok && !left.length && prev.env_vars?.ANALYZER_ENABLED?.value === 'false' && !prev.d1_databases?.LEGAL_KB_DB, left.join(','));
-          if (!r.ok || left.length) process.exit(1);
           JS
