@@ -16,6 +16,9 @@ import { apiFetch, safeReadJson, ApiResponseError, readAnalysisEventStream, read
 import { attachOriginalToWorkspace, currentQueueOwner, syncAnalysisToWorkspace } from "../utils/caseWorkspace/durableQueue";
 import { legacyWorkspaceFixtureEnabled } from "../utils/caseWorkspace/legacyE2EHarness";
 import { captureAnalysisWorkspaceTarget, localDocumentIdentity, saveBrowserWorkspaceDocument, type AnalysisWorkspaceTarget, type LocalDocument } from "../utils/caseWorkspace/localWorkspace";
+import { useAccountCabinet } from "../hooks/useAccountCabinet";
+import { mergeLoaded, type CabinetFile, type LoadedDocument } from "../utils/caseWorkspace/accountCabinet";
+import { canAttachOriginal } from "../utils/caseWorkspace/syncClient";
 import { forgetAnalysisRecoveryTarget, readAnalysisRecoveryTarget, saveAnalysisRecoveryTarget, verifiedDocumentKey } from "../utils/caseWorkspace/analysisRecoveryTarget";
 import { aggregateCaseTimeline } from "../utils/caseWorkspace/timelineAggregation";
 import { signInMinimal } from "../utils/firebase";
@@ -178,12 +181,32 @@ function toLocalDocument(file: OrganizedFile): LocalDocument {
   return { filename: file.name, mimeType: file.mimeType, originalContent, uploadedAt: file.uploadedAt };
 }
 
+/** Saves the original to the signed-in parent's account, so it is there on any device they sign in from. */
+function saveOriginalToAccount(target: AnalysisWorkspaceTarget | null, document: LocalDocument, extractedText: string): void {
+  if (!target || target.owner !== currentQueueOwner()) return;
+  const original = { ...document, extractedText };
+  if (canAttachOriginal(original)) attachOriginalToWorkspace(original, apiFetch);
+}
+
 function saveUploadedToWorkspace(target: AnalysisWorkspaceTarget | null, file: OrganizedFile): string {
   if (!target) return file.id;
   const document = toLocalDocument(file);
   const documentId = localDocumentIdentity(document, file.id)!;
   void saveBrowserWorkspaceDocument(target, documentId, document);
+  saveOriginalToAccount(target, document, document.mimeType === "text/plain" ? document.originalContent ?? "" : "");
   return documentId;
+}
+
+/** Files a document loaded from the account into this browser's Parent Case Binder, with its reports. */
+function saveLoadedToBrowserBinder(target: AnalysisWorkspaceTarget | null, loaded: LoadedDocument): void {
+  if (!target) return;
+  const file = loaded.file as unknown as OrganizedFile;
+  const document = toLocalDocument(file);
+  const documentId = localDocumentIdentity(document, file.id);
+  const text = verifiedDocumentKey(file.content) ? file.content : "";
+  if (file.analysisReport) void saveBrowserWorkspaceDocument(target, documentId, document, text, { mode: "basic", report: file.analysisReport as AnalysisReport });
+  if (loaded.deepReport) void saveBrowserWorkspaceDocument(target, documentId, document, text, { mode: "deep", report: loaded.deepReport as unknown as AnalysisReport });
+  if (!file.analysisReport && !loaded.deepReport) void saveBrowserWorkspaceDocument(target, documentId, document, text);
 }
 
 function saveCompletedToWorkspace(
@@ -193,10 +216,11 @@ function saveCompletedToWorkspace(
   const readableText = verifiedDocumentKey(text) ? text : "";
   const document = file && toLocalDocument(file);
   const documentId = recoveredDocumentId ?? (file && document ? localDocumentIdentity(document, file.id) : undefined);
-  if (import.meta.env.DEV && legacyWorkspaceFixtureEnabled()) {
-    // Legacy integration tests use synthetic Firebase accounts and a fake in-memory backend only.
-    syncAnalysisToWorkspace({ mode, report, text: readableText }, apiFetch);
-    if (document) attachOriginalToWorkspace({ ...document, extractedText: readableText }, apiFetch);
+  // The parent's account keeps the report and the original, so they follow the parent to every device.
+  // This browser keeps its own copy too, so the binder still opens offline.
+  if (target && target.owner === currentQueueOwner()) {
+    syncAnalysisToWorkspace({ mode, report: report as Record<string, any>, text: readableText }, apiFetch);
+    if (document) saveOriginalToAccount(target, document, readableText);
   }
   return saveBrowserWorkspaceDocument(target, documentId, document, readableText, { mode, report });
 }
@@ -662,6 +686,26 @@ export default function DocumentAnalyzerTab() {
     try { return JSON.parse(localStorage.getItem(getUserKey("OPA_QUICK_REVIEW_SNAPSHOTS") || "OPA_QUICK_REVIEW_SNAPSHOTS") || "{}"); }
     catch { return {}; }
   });
+
+  // Documents saved to the parent's account follow them to every device: load the ones this browser lacks and
+  // hand this browser's own documents to the account once. Nothing here runs an analysis or spends credit.
+  const accountCabinet = useAccountCabinet(
+    () => ({ files: organizedFiles as unknown as CabinetFile[], deepReports: deepScanReports }),
+    (documents) => {
+      setOrganizedFiles(prev => mergeLoaded(prev as unknown as CabinetFile[], documents) as unknown as OrganizedFile[]);
+      const deep = Object.fromEntries(documents.filter(d => d.deepReport).map(d => [d.file.id, d.deepReport]));
+      if (Object.keys(deep).length) {
+        setDeepScanReports(prev => {
+          const updated = { ...deep, ...prev };
+          try { localStorage.setItem(getUserKey("OPA_DEEPSCAN_REPORTS") || "OPA_DEEPSCAN_REPORTS", JSON.stringify(updated)); }
+          catch { /* storage full: the reports stay in the account and load again next visit */ }
+          return updated;
+        });
+      }
+      const target = captureAnalysisWorkspaceTarget();
+      for (const document of documents) saveLoadedToBrowserBinder(target, document);
+    },
+  );
 
   // Professional 5-Tab Report Workspace state & independent report mode selection
   const [reportWorkspaceTab, setReportWorkspaceTab] = useState<"brief" | "chronology" | "evidence" | "thresholds" | "findings" | "compliance">("brief");
@@ -3401,11 +3445,21 @@ export default function DocumentAnalyzerTab() {
     <div className="space-y-3 w-full max-w-full overflow-x-hidden break-words font-sans analyzer-reading-workspace" id="document-analyzer-tab">
       {import.meta.env.VITE_ANALYZER_TEMP_RETENTION_ENABLED === 'true' && (
         <p className="rounded-md border border-slate-200 bg-slate-50 p-3 text-sm text-slate-700">
-          Save or download your report after the scan. Temporary server copies are scheduled for deletion after the recovery window;
-          new Case Workspace files stay in this browser. <a href="/privacy" className="underline">Read the privacy notice</a>.
+          Temporary analysis copies are scheduled for deletion after the recovery window. Your case files and reports are
+          saved privately to your account until you delete them. <a href="/privacy" className="underline">Read the privacy notice</a>.
         </p>
       )}
       {import.meta.env.DEV && legacyWorkspaceFixtureEnabled() ? <CaseReportRestore /> : <LocalCaseDocuments compact />}
+      {accountCabinet.added > 0 && (
+        <p className="text-sm text-emerald-800" role="status">
+          {accountCabinet.added === 1 ? "1 document saved to your account was added here." : `${accountCabinet.added} documents saved to your account were added here.`}
+        </p>
+      )}
+      {accountCabinet.unreadable > 0 && (
+        <p className="text-sm text-amber-800" role="status">
+          {accountCabinet.unreadable === 1 ? "1 document in your account couldn't be opened right now. It will try again next time." : `${accountCabinet.unreadable} documents in your account couldn't be opened right now. They will try again next time.`}
+        </p>
+      )}
       
       <FinalCaseAssessment redactionEnabled={redactionEnabled} />
       {/* Platform Sub-Header Banner */}

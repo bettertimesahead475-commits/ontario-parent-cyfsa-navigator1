@@ -1,6 +1,6 @@
 # Temporary Analyzer storage and cleanup release gates
 
-The Analyzer still needs short-lived Supabase Storage copies of extracted input, queue checkpoints, and finished reports. Browser-local Case Workspace independently stores new originals and reports on the device. None are written to a Navigator Case Workspace bucket. Direct analysis does not require a stored original binary in this bucket. No Google Drive scopes or new processing providers are added here.
+The Analyzer still needs short-lived Supabase Storage copies of extracted input, queue checkpoints, and finished reports. Case Workspace stores originals and reports in the signed-in parent's account (the private `case_documents` bucket, owner-only routes) so they appear on every device, and keeps a browser copy for offline use. That account storage is not part of this temporary cleanup. Direct analysis does not require a stored original binary in this bucket. No Google Drive scopes or new processing providers are added here.
 
 ## Lifecycle
 
